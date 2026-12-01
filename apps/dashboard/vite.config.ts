@@ -27,6 +27,8 @@ export default defineConfig({
   ],
   server: {
     port: 4173,
+    strictPort: true,
+    host: "127.0.0.1",
     fs: {
       allow: [
         searchForWorkspaceRoot(fileURLToPath(new URL(".", import.meta.url))),

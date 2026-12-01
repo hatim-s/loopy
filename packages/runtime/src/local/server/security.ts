@@ -7,11 +7,14 @@ import { errorResponse } from "../../service";
 export function rejectForeign(request: Request, origin: string): Response | undefined {
   const url = new URL(request.url);
 
-  if (url.origin !== origin || request.headers.get("host") !== url.host) {
+  const namedDashboard =
+    origin === "http://127.0.0.1:4310" && url.origin === "http://loopy.localhost";
+
+  if ((!namedDashboard && url.origin !== origin) || request.headers.get("host") !== url.host) {
     return errorResponse("forbidden", "Invalid host.");
   }
 
   const from = request.headers.get("origin");
 
-  return from !== null && from !== origin ? errorResponse("forbidden") : undefined;
+  return from !== null && from !== url.origin ? errorResponse("forbidden") : undefined;
 }

@@ -267,3 +267,9 @@ For dashboard work, `bun run --cwd apps/dashboard demo` seeds a throwaway daemon
 Cloud development tooling lives under `apps/cloud/dev`, with its tests under `apps/cloud/_tests_/dev`. It includes reusable fixture journeys, workload comparisons and approval-gated provider probes. The frozen-source and provider approval guards still apply. Root `scripts/` contains only build and global-install orchestration.
 
 Run `bun run acceptance:package` to build and install a tarball into an isolated temporary consumer, typecheck the public exports, and run the packaged compiler, parser and execution worker. It also checks dashboard assets and CLI daemon autostart. It uses package-registry installation, never a global install or a live provider.
+
+## Named localhost
+
+With Vercel Portless installed, run `portless proxy start --unprivileged` and
+`portless alias loopy 4310` once. Start the dashboard with `loopy ui` and
+open [http://loopy.localhost](http://loopy.localhost). Paste the address printed by `loopy ui` into the dashboard to authenticate this browser tab.

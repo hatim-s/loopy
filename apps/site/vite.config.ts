@@ -17,5 +17,5 @@ export default defineConfig({
       ],
     },
   ],
-  server: { port: 4280 },
+  server: { host: "127.0.0.1", port: 4280, strictPort: true },
 });
