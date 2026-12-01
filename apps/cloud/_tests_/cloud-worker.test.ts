@@ -53,6 +53,16 @@ function api(
 }
 
 test("Worker derives workspace from credentials and rejects workspace/header/origin spoofing", async () => {
+  const namedHealth = "http://api.cloud.loopy.localhost/health";
+  const otherHealth = "http://other.localhost/health";
+  const namedApi = "http://api.cloud.loopy.localhost/api/cursor";
+
+  const requestOrigin = (url: string) =>
+    runtime.dispatchFetch(url, { headers: { "MF-Original-URL": url } });
+
+  expect((await requestOrigin(namedHealth)).status).toBe(200);
+  expect((await requestOrigin(otherHealth)).status).toBe(403);
+  expect((await requestOrigin(namedApi)).status).toBe(401);
   expect((await api("/cursor", { token: "invalid" })).status).toBe(401);
   const status = await api(cloudRoutes.status.path, { headers: { [WORKSPACE_HEADER]: "bravo" } });
   expect(status.status).toBe(200);

@@ -273,3 +273,5 @@ Run `bun run acceptance:package` to build and install a tarball into an isolated
 With Vercel Portless installed, run `portless proxy start --unprivileged` and
 `portless alias loopy 4310` once. Start the dashboard with `loopy ui` and
 open [http://loopy.localhost](http://loopy.localhost). Paste the address printed by `loopy ui` into the dashboard to authenticate this browser tab.
+
+The local Cloud stack uses `portless alias cloud.loopy 14872` for the dashboard and `portless alias api.cloud.loopy 14870` for the worker. Start both with `bun apps/cloud/dev/dev.ts`. Open the [Cloud dashboard](http://cloud.loopy.localhost) or [worker health endpoint](http://api.cloud.loopy.localhost/health). Worker API calls still require their workspace credentials.

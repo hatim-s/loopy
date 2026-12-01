@@ -73,7 +73,10 @@ export type CloudConfig = {
 
 /** The phase 2 approval boundary: only the local stage on a loopback host is served. */
 export function servesLocally(env: Pick<Environment, "LOOPY_STAGE">, url: URL): boolean {
-  return env.LOOPY_STAGE === "local" && isLoopbackUrl(url);
+  return (
+    env.LOOPY_STAGE === "local" &&
+    (isLoopbackUrl(url) || url.origin === "http://api.cloud.loopy.localhost")
+  );
 }
 
 function localEndpoint(value: string): URL {
