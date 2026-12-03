@@ -9,7 +9,7 @@ const AGENTS = [
 ] as const;
 
 const FACTS = [
-  "Source, credentials and subprocesses stay on your machine.",
+  "Save a workflow once and run it by name from any directory.",
   "Run state lives in SQLite on disk, behind a local daemon and dashboard.",
   "Runs default to sandbox mode, and a loopy gets only the secrets it declares.",
   "Open source under Apache-2.0.",

@@ -55,8 +55,8 @@ const CONTROLS: Control[] = [
     ),
   },
   {
-    title: "Resume and cancel",
-    body: "Resume wakes a run whose owner stopped. Cancel ends a run with no execution in flight.",
+    title: "Stop and resume",
+    body: "Stop lets the current work finish. Resume continues the same run after a restart.",
     icon: (
       <>
         <path className="s" d="M2 14h40" />
