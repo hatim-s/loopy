@@ -113,10 +113,7 @@ test("complete log records keep keys and values that end in a secret prefix", ()
     data: { s: 1, su: 2, sup: 3, kept: "pass" },
   };
 
-  for (const failure of [
-    undefined,
-    { code: "output_limit" as const, message: "Capture limit" },
-  ]) {
+  for (const failure of [undefined, { code: "output_limit" as const, message: "Capture limit" }]) {
     const result = bundleResult(
       {
         stdout: JSON.stringify({ ok: true }),
@@ -202,10 +199,7 @@ test("a thrown module error is available in the run diagnostic after redaction",
     child.exited,
   ]);
   expect(exitCode).toBe(1);
-  const result = bundleResult(
-    { stdout, stderr, exitCode },
-    secretRedactor(["test-token"]),
-  );
+  const result = bundleResult({ stdout, stderr, exitCode }, secretRedactor(["test-token"]));
   expect(result).toMatchObject({
     kind: "failed",
     error: {
