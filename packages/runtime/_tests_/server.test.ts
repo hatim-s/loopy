@@ -137,7 +137,7 @@ test("API distinguishes invalid cursors from registry failures", async () => {
     expect(decodeBoundary(errorBodySchema)(await response.json()).error.code).toBe("bad_request");
   }
 
-  writeFileSync(join(f.cwd, ".loopy", "loopies", "server-errors.json"), "invalid JSON");
+  writeFileSync(join(f.home, "loopies", "server-errors.json"), "invalid JSON");
   const failed = await fetch(`${url.origin}/api/loopies`, { headers });
   expect(failed.status).toBe(500);
   expect(decodeBoundary(errorBodySchema)(await failed.json()).error.code).toBe("internal");
@@ -253,7 +253,7 @@ test("SPA routes fall back to pinned index but missing files stay 404", async ()
 test("native definition routes return 404 for absence and 500 for corrupt saved data", async () => {
   const f = fixture(loopy("corrupt-definition", { input: {}, run: () => 1 }));
   await save(f);
-  writeFileSync(join(f.cwd, ".loopy", "loopies", "corrupt-definition.json"), "{invalid");
+  writeFileSync(join(f.home, "loopies", "corrupt-definition.json"), "{invalid");
   const server = await startDaemon({ ...f, port: 0 });
   const origin = new URL(server.url).origin;
   const headers = { Authorization: `Bearer ${readDaemonFile(f.home)!.token}` };

@@ -9,7 +9,7 @@ import { qualityTestRoot } from "./fixtures/quality-test-root";
 
 function fixture() {
   const root = qualityTestRoot("save-compiled");
-  const registry = Effect.runSync(Registry.make(join(root, "home"), root));
+  const registry = Effect.runSync(Registry.make(join(root, "home")));
 
   return { root, registry };
 }

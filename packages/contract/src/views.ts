@@ -69,7 +69,7 @@ export type ScheduleView = Schema.Schema.Type<typeof scheduleViewSchema>;
 
 export const loopyViewSchema = struct({
   slug: Schema.String,
-  // The project root whose registry resolved this entry; graph and start requests send it back.
+  // The selected workspace; graph and start requests send it back.
   workspace: Schema.String,
   description: Schema.NullOr(Schema.String),
   scope: Schema.Literals(LOOPY_SCOPES),

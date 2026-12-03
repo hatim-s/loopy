@@ -2,7 +2,7 @@
 
 Each local Loopy home has one catalog at `<home>/loopies`. A new `loopy save` registers the compiled graph there, including when its author file declares `scope: "project"`. The graph keeps its original metadata and the slug belongs to the saved canonical source path. A save from a different source needs `--replace`.
 
-Use `loopy graph <slug>` to inspect a saved graph from any directory. Use `loopy --cwd <directory> run <slug>` to choose where a run executes. Without `--cwd`, the run uses the current directory. Schedules keep their existing workspace keys and run in the recorded workspace. To manage an existing schedule, invoke `loopy schedule` from its workspace or pass the workspace with `--cwd`.
+Use `loopy list` and `loopy graph <slug>` from any directory. Both read the selected home's global catalog. Use `loopy --cwd <directory> run <slug>` to choose where a run executes. Without `--cwd`, the run uses the current directory. New schedules use that same directory selection. Existing schedules keep their recorded workspace keys, which may be the project root. To manage one, use its recorded workspace with `--cwd`.
 
 ## Preview and apply
 
@@ -23,10 +23,22 @@ A report gives each migration's status and its original and current revisions. `
 - Version 3 entries keep their revision. The version 2 upgrade removes redundant graph fields and fills the command defaults required by the current graph format. An updated graph gets a new revision, and runs pinned to the old revision still read the original graph. Migration verifies graph hashes and bundle bytes before updating a registration.
 - A missing author file is fine when the saved graph and every referenced bundle can be verified. An existing captured source stays pinned. The migration also carries it forward to the updated revision when it is available. Restore missing or corrupt bundles from the original home, or port and save the source with the current SDK. Earlier registrations without a supported compiled graph need a source port. To reuse a slug held by one of these entries, back up its registration outside `<home>/loopies` before saving the port.
 - A project import does not overwrite a global entry owned by another source or pointing to a different revision. An old global entry of the same slug must be upgraded first. Review the owners before choosing a new slug or explicitly saving a different revision.
-- Legacy project registrations stay on disk. If a different source already owns the global slug, the legacy project registration continues to resolve inside its original project. This keeps that workspace's schedule tied to its definition during collision resolution. Once the same source is saved or imported globally, the global revision takes precedence.
+- Legacy project files stay on disk as inputs for explicit imports.
 - Secrets, schedule records, run history, and receipts stay in the selected home. A copy of only the catalog and compiled artifacts is enough for a migration rehearsal. It does not transfer secrets or database state to a different home.
 
 After applying an import, run `loopy graph <slug>` from an unrelated directory to verify the registration. You can check the revision of an existing run with `loopy inspect <run-id>`.
+
+## Rebind existing schedules
+
+Schedules created before the global catalog recorded a workspace and slug. When one is next due, Loopy disables it and records a failure asking you to verify the intended global definition and save the schedule again. This also applies after a successful project import, because the old schedule contains no source identity. The schedule keeps its input, cron, time zone, and workspace.
+
+Review existing rows in the dashboard's Schedules view. Import or save each intended definition, then save its schedule again using the recorded workspace and settings.
+
+```sh
+loopy --cwd /recorded/workspace schedule <slug> --cron '<cron>' --tz '<zone>' --input-json '<json>'
+```
+
+Saving a schedule binds it to the global registration's canonical source path. It follows new revisions from that source. If `loopy save --replace` transfers the slug to another source, firing disables the schedule until you rebind it. The enable toggle only changes whether the schedule is due to fire. Remove the legacy unbound handling once every retained local schedule has been resaved or removed.
 
 ## Roll back a slug
 

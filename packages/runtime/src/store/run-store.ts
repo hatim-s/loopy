@@ -15,7 +15,6 @@ import {
   type Json,
   type RunRecord,
   type RuntimeEvent,
-  type Schedule,
   type Store,
   type StoreEffect,
 } from "@loopy/core";
@@ -244,7 +243,7 @@ export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
     return this.write("resolveWait", (write) => resolveWait(write, options));
   }
 
-  putSchedule(schedule: Omit<Schedule, "version">) {
+  putSchedule(schedule: Parameters<Store["putSchedule"]>[0]) {
     return this.write("putSchedule", (write) => putSchedule(write, schedule));
   }
 

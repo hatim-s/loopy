@@ -19,7 +19,7 @@ async function fixture(options: { concurrency?: number } = {}) {
   await mkdir(home);
   const source = join(root, "workflow.ts");
   await writeFile(source, "export default null;");
-  const registry = await Effect.runPromise(Registry.make(home, root));
+  const registry = await Effect.runPromise(Registry.make(home));
   const store = await runScoped(makeSqliteRunStore(join(home, "runs.sqlite")));
 
   const body = await compiledBody("workflow", source);

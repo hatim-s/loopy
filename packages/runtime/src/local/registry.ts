@@ -41,45 +41,20 @@ const registryPromise = <A>(operation: string, run: () => Promise<A>) =>
   });
 
 export class Registry implements ArtifactRegistry {
-  readonly project: string;
-  readonly projectDirectory: string;
   readonly globalDirectory: string;
 
-  static make(home: string, cwd: string) {
-    return registrySync("open registry", () => new Registry(canonicalPath(home), projectRoot(cwd)));
+  static make(home: string) {
+    return registrySync("open registry", () => new Registry(canonicalPath(home)));
   }
 
-  private constructor(
-    readonly home: string,
-    project: string,
-  ) {
-    this.project = project;
-    this.projectDirectory = canonicalPath(join(this.project, ".loopy", "loopies"));
+  private constructor(readonly home: string) {
     this.globalDirectory = canonicalPath(join(home, "loopies"));
   }
 
-  private registration(slug: string) {
-    const globalFile = registrationPath(this.globalDirectory, slug);
-    const projectFile = registrationPath(this.projectDirectory, slug);
-    const global = readRegistration(globalFile);
-    const project = projectFile === globalFile ? null : readRegistration(projectFile);
-
-    // Retain a different legacy project owner, including for that workspace's saved schedule.
-    if (project && (!global || project.source === null || project.source !== global.source)) {
-      return { file: projectFile, scope: "project", registration: project } as const;
-    }
-
-    return global && { file: globalFile, scope: "global" as const, registration: global };
-  }
-
-  workspace() {
-    return Effect.succeed(this.project);
-  }
-
   listSummaries() {
-    return this.entries().pipe(
+    return this.list().pipe(
       Effect.map((entries) =>
-        entries.map(({ entry, scope }) => ({ ...definitionSummary(entry), scope })),
+        entries.map((entry) => ({ ...definitionSummary(entry), scope: "global" as const })),
       ),
     );
   }
@@ -91,35 +66,25 @@ export class Registry implements ArtifactRegistry {
 
   get(slug: string) {
     return registrySync("read definition", () => {
-      const selected = this.registration(slug);
+      const file = registrationPath(this.globalDirectory, slug);
+      const registration = readRegistration(file);
 
-      if (selected?.registration.kind === "legacy") {
-        throw migrationRequired(selected.file);
+      if (registration?.kind === "legacy") {
+        throw migrationRequired(file);
       }
 
-      return selected?.registration.entry ?? null;
+      return registration?.entry ?? null;
     });
   }
 
   list() {
-    return this.entries().pipe(Effect.map((entries) => entries.map(({ entry }) => entry)));
-  }
+    return registrySync("list definitions", () =>
+      registrationNames(this.globalDirectory).flatMap((slug) => {
+        const registration = readRegistration(registrationPath(this.globalDirectory, slug));
 
-  private entries() {
-    return registrySync("list definitions", () => {
-      const names = new Set([
-        ...registrationNames(this.globalDirectory),
-        ...registrationNames(this.projectDirectory),
-      ]);
-
-      return [...names].sort().flatMap((slug) => {
-        const selected = this.registration(slug);
-
-        return selected?.registration.kind === "current"
-          ? [{ entry: selected.registration.entry, scope: selected.scope }]
-          : [];
-      });
-    });
+        return registration?.kind === "current" ? [registration.entry] : [];
+      }),
+    );
   }
 
   bundlePath(hash: string): string {
@@ -197,23 +162,5 @@ export class Registry implements ArtifactRegistry {
 
       return yield* registryPromise("decode graph", () => readHistoricalGraph(contents, revision));
     });
-  }
-}
-
-export function projectRoot(cwd: string): string {
-  let directory = canonicalPath(cwd);
-
-  while (true) {
-    if (existsSync(join(directory, ".loopy", "loopies"))) {
-      return directory;
-    }
-
-    const parent = dirname(directory);
-
-    if (parent === directory) {
-      return canonicalPath(cwd);
-    }
-
-    directory = parent;
   }
 }

@@ -15,52 +15,47 @@ function fixture() {
   const source = join(project, "saved.loopy.ts");
   writeFileSync(source, "");
 
-  return { root, home, project, source };
+  return { home, project, source };
 }
 
 const run = Effect.runPromise;
 
 test("both authored scopes publish globally and keep the compiled graph intact", async () => {
   const f = fixture();
-  const author = await run(Registry.make(f.home, f.project));
-  const unrelated = await run(Registry.make(f.home, f.root));
+  const registry = await run(Registry.make(f.home));
   const first = await compiledBody("saved", f.source);
   const second = await compiledBody("saved", f.source, { scope: "global" });
 
   for (const body of [first, second]) {
-    const saved = await run(saveCompiled(author, body));
-    expect(await run(unrelated.get("saved"))).toEqual(saved);
+    const saved = await run(saveCompiled(registry, body));
+    expect(await run(registry.get("saved"))).toEqual(saved);
     expect(saved.graph).toEqual(body.graph);
-    expect(await run(author.listSummaries())).toMatchObject([{ scope: "global" }]);
-    expect(existsSync(join(author.projectDirectory, "saved.json"))).toBe(false);
+    expect(await run(registry.listSummaries())).toMatchObject([{ scope: "global" }]);
+    expect(existsSync(join(f.project, ".loopy", "loopies", "saved.json"))).toBe(false);
   }
 
-  expect(await run(unrelated.revisionGraph(first.revision))).toEqual(first.graph);
+  expect(await run(registry.revisionGraph(first.revision))).toEqual(first.graph);
 });
 
-test("a save from the owner supersedes its legacy project registration without removing it", async () => {
+test("saving a new revision leaves the legacy registration in place for offline import", async () => {
   const f = fixture();
-  const author = await run(Registry.make(f.home, f.project));
-  const child = join(f.project, "nested");
-  mkdirSync(child);
-  const nested = await run(Registry.make(f.home, child));
+  const registry = await run(Registry.make(f.home));
   const first = await compiledBody("saved", f.source);
-  const saved = await run(saveCompiled(author, first));
+  const saved = await run(saveCompiled(registry, first));
 
-  const legacyFile = join(author.projectDirectory, "saved.json");
+  const legacyFile = join(f.project, ".loopy", "loopies", "saved.json");
   const before = JSON.stringify(saved);
   writeFileSync(legacyFile, before);
 
   const second = await compiledBody("saved", f.source, { description: "edited in place" });
-  expect(await run(saveCompiled(nested, second))).toMatchObject({ revision: second.revision });
-  expect(await run(author.get("saved"))).toMatchObject({ revision: second.revision });
-  expect(await run(nested.workspace())).toBe(f.project);
+  expect(await run(saveCompiled(registry, second))).toMatchObject({ revision: second.revision });
+  expect(await run(registry.get("saved"))).toMatchObject({ revision: second.revision });
   expect(readFileSync(legacyFile, "utf8")).toBe(before);
 });
 
 test("legacy formats leave current entries listable and are protected from a save by slug", async () => {
   const f = fixture();
-  const registry = await run(Registry.make(f.home, f.project));
+  const registry = await run(Registry.make(f.home));
   await run(registry.save(await compiledBody("current", f.source)));
   const file = join(registry.globalDirectory, "old.json");
   const contents = JSON.stringify({ version: 1, slug: "old", source: f.source });

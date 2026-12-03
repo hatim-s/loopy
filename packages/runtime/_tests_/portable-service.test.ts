@@ -46,7 +46,6 @@ function fixture(isAlive = () => false) {
   const sources = new Map<string, SourceArtifact>();
 
   const registry: ArtifactRegistry = {
-    workspace: () => Effect.succeed("cloud-workspace"),
     listSummaries: () => Effect.sync(() => [...entries.values()].map(definitionSummary)),
     get: (slug) => Effect.sync(() => entries.get(slug) ?? null),
     revisionGraph: (hash) =>
@@ -94,7 +93,8 @@ function fixture(isAlive = () => false) {
   const service = makeService({
     store,
     registry: () => Effect.succeed(registry),
-    canonicalWorkspace: (workspace) => Effect.succeed(workspace),
+    canonicalWorkspace: (workspace) =>
+      Effect.succeed(workspace === "alias" ? "cloud-workspace" : workspace),
     secrets: { list: unsupported, set: unsupported, remove: unsupported },
     generateTypes: unsupported,
   });
@@ -164,7 +164,7 @@ test("portable service validates input and pins graph/source revisions through a
   ]);
 });
 
-test("portable schedules use registry workspace identity", async () => {
+test("portable schedules use canonical workspace identity", async () => {
   const { service } = fixture();
 
   const body = await compiledBody("portable", "/virtual/portable.ts", {

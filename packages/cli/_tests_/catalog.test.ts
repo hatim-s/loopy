@@ -13,7 +13,7 @@ test("catalog reports a mixed preview, imports one slug explicitly and rolls it 
   const project = join(cwd, "old-project");
   const directory = join(project, ".loopy", "loopies");
   mkdirSync(directory, { recursive: true });
-  const registry = await Effect.runPromise(Registry.make(home, cwd));
+  const registry = await Effect.runPromise(Registry.make(home));
   await Effect.runPromise(registry.save(await compiledBody("demo", join(project, "missing.ts"))));
   const file = join(registry.globalDirectory, "demo.json");
   renameSync(file, join(directory, "demo.json"));

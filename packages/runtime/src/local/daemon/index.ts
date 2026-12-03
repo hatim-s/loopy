@@ -39,18 +39,37 @@ type DaemonOptions = {
 /** The caller's scope must outlive requests and close before the store scope. */
 export const localDaemon = (options: DaemonOptions) =>
   Effect.gen(function* () {
+    const registry = yield* Registry.make(options.home).pipe(
+      Effect.mapError(
+        (cause) => new LocalDaemonError({ operation: "start", reason: "failed", cause }),
+      ),
+    );
+
     const daemon = yield* makeDaemon({
       store: options.store,
       concurrency: options.concurrency,
       onError: options.onError,
-      definitionFor: (schedule) =>
-        Registry.make(options.home, schedule.workspace).pipe(
-          Effect.flatMap((registry) => requireDefinition(registry, schedule.slug)),
-          Effect.mapError((cause) => new ScheduleDefinitionError({ cause })),
-        ),
+      definitionFor: ({ slug, definitionSource }) =>
+        Effect.gen(function* () {
+          const rebind =
+            "Verify the global definition and save the schedule again from its recorded workspace using loopy schedule.";
+
+          if (definitionSource === undefined) {
+            return {
+              blocked: `Schedule disabled because its original source was never recorded. ${rebind}`,
+            };
+          }
+
+          const saved = yield* requireDefinition(registry, slug);
+
+          return saved.source === definitionSource
+            ? saved
+            : {
+                blocked: `Schedule disabled because the global slug belongs to a different source. ${rebind}`,
+              };
+        }).pipe(Effect.mapError((cause) => new ScheduleDefinitionError({ cause }))),
       prepare: (run) =>
         Effect.gen(function* () {
-          const registry = yield* Registry.make(options.home, run.workspace);
           const graph = yield* registry.revisionGraph(run.revision);
 
           return {

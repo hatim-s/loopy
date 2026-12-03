@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type RunRecord, revision } from "@loopy/core";
 import { Effect } from "effect";
@@ -35,39 +35,25 @@ export async function summaryServiceFixture() {
 
   const calls = {
     registries: 0,
-    lists: new Map<string, number>(),
+    lists: 0,
     graphs,
   };
 
   const store = new SummaryCountsStore();
 
-  const registries = new Map<string, Registry>();
+  const registry = await Effect.runPromise(Registry.make(home));
 
-  for (const workspace of [a, b]) {
-    registries.set(workspace, await Effect.runPromise(Registry.make(home, workspace)));
-  }
-
-  // Runs may record a workspace by a name that canonicalizes to project a.
-  const aliases = new Map([
-    ["", a],
-    ["alias", a],
-  ]);
-
-  const registry = (workspace: string) => registries.get(aliases.get(workspace) ?? workspace)!;
-
-  const adapter = (workspace: string): Effect.Effect<ArtifactRegistry> => {
+  const adapter = (): Effect.Effect<ArtifactRegistry> => {
     calls.registries += 1;
-    const native = registry(workspace);
 
     return Effect.succeed({
-      workspace: () => native.workspace(),
-      revisionGraph: (revision) => native.revisionGraph(revision),
-      revisionSource: (slug, revision) => native.revisionSource(slug, revision),
-      save: (body) => native.save(body),
+      revisionGraph: (revision) => registry.revisionGraph(revision),
+      revisionSource: (slug, revision) => registry.revisionSource(slug, revision),
+      save: (body) => registry.save(body),
       listSummaries: () =>
         Effect.sync(() => {
-          calls.lists.set(native.project, (calls.lists.get(native.project) ?? 0) + 1);
-        }).pipe(Effect.andThen(native.listSummaries())),
+          calls.lists += 1;
+        }).pipe(Effect.andThen(registry.listSummaries())),
       get: (slug) =>
         Effect.suspend(() => {
           calls.graphs.push(slug);
@@ -79,7 +65,7 @@ export async function summaryServiceFixture() {
                   cause: new Error("Stored graph is corrupt."),
                 }),
               )
-            : native.get(slug);
+            : registry.get(slug);
         }),
     });
   };
@@ -87,7 +73,7 @@ export async function summaryServiceFixture() {
   const service = makeService({
     store,
     registry: adapter,
-    canonicalWorkspace: (workspace) => Effect.succeed(registry(workspace).project),
+    canonicalWorkspace: (workspace) => Effect.succeed(workspace === "alias" ? a : workspace),
     secrets: { list: () => Effect.succeed([]), set: () => Effect.void, remove: () => Effect.void },
     generateTypes: () => Effect.die(new Error("Unused fixture operation.")),
   });
@@ -102,18 +88,7 @@ export async function summaryServiceFixture() {
     body.graph.inputValidation = { root: "json", minItems: {}, unknownKeys: "passthrough" };
     body.revision = await revision(body.graph);
 
-    const selected = registry(workspace);
-    const entry = await Effect.runPromise(saveCompiled(selected, body));
-
-    if (scope === "project") {
-      // Exercise existing project registrations that predate the global catalog.
-      renameSync(
-        join(selected.globalDirectory, `${slug}.json`),
-        join(selected.projectDirectory, `${slug}.json`),
-      );
-    }
-
-    return entry;
+    return Effect.runPromise(saveCompiled(registry, body));
   };
 
   const run = async (id: string, workspace: string, slug: string, status: RunRecord["status"]) => {

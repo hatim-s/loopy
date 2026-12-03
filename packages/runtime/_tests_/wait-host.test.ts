@@ -42,7 +42,7 @@ async function fixture() {
       }),
   });
 
-  const registry = await Effect.runPromise(Registry.make(home, home));
+  const registry = await Effect.runPromise(Registry.make(home));
   mkdirSync(dirname(registry.graphPath("a".repeat(64))), { recursive: true });
   writeFileSync(registry.graphPath("a".repeat(64)), JSON.stringify(graph));
 

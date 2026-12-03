@@ -16,7 +16,7 @@ Host and store invariants:
 - Never repeat a started effect after a crash. Reconcile its original worker; an unresolved outcome fails uncertain. External side effects still need idempotency.
 - Store and verify immutable result bytes before publishing the terminal pointer. Preserve terminal results. Release export guards only after helper cleanup is confirmed.
 - Logs use execution key, attempt and index for identity and a per-run sequence for HTTP cursors.
-- Native SQLite schema 16 upgrades retained 13, 14 and 15 homes without dropping records or changing the epoch. Other populated unsupported schemas fail closed and must be preserved for migration. Do not recreate tables as an upgrade strategy.
+- Native SQLite schema 17 upgrades retained homes at schemas 13 through 16 without dropping records or changing the epoch. Other populated unsupported schemas fail closed and must be preserved for migration. Do not recreate tables as an upgrade strategy.
 - Sandbox execution fails closed.
 
 See the [sandbox README](apps/sandbox/README.md#retained-data) for retained receipt compatibility and the [cloud README](apps/cloud/README.md#retained-data) for summary repair. The cloud README also defines the phase 2 approval boundary.

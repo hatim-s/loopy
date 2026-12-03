@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
 import { localDaemon, Registry, readDaemonFile } from "@loopy/runtime/local";
@@ -7,6 +7,7 @@ import { openRunStore } from "@loopy/runtime/store";
 import { Effect, Schema } from "effect";
 import { fixture } from "../../compiler/_tests_/fixtures/project";
 import { newRun } from "../../core/_tests_/fixtures/run";
+import { compiledBody } from "../../runtime/_tests_/fixtures/compiled";
 import { object } from "../../runtime/_tests_/fixtures/project";
 import { onCleanup, runScoped } from "../../runtime/_tests_/fixtures/test-scope";
 import { waitForExit } from "../../runtime/_tests_/fixtures/wait";
@@ -84,7 +85,7 @@ test("HTTP commands queue schema-validated graph runs and pin the saved revision
   const run = object(queued.stdout);
   expect(run).toMatchObject({ status: "queued", input: { count: 2 } });
   expect(await runGraph(f.home, String(run.id))).toMatchObject({
-    revision: (await registryEntry(f.home, f.cwd, "compiled")).revision,
+    revision: (await registryEntry(f.home, "compiled")).revision,
   });
   expect(object((await cli(f, "inspect", String(run.id))).stdout).run).toMatchObject({
     id: run.id,
@@ -94,21 +95,60 @@ test("HTTP commands queue schema-validated graph runs and pin the saved revision
   });
 });
 
-test("save requires --replace for a global slug owned by another source", async () => {
+test("nested CLI commands use the selected home even when an ancestor catalog has the same slug", async () => {
   const f = await graphFixture();
-  expect((await cli(f, "save", f.file)).code).toBe(0);
-  const caller = join(f.cwd, "caller");
-  mkdirSync(join(caller, ".loopy", "loopies"), { recursive: true });
-  const other = join(caller, "other.ts");
-  writeFileSync(other, await Bun.file(f.file).text());
+  const saved = await cli(f, "save", f.file);
+  expect(saved.code).toBe(0);
+  const foreign = await Effect.runPromise(Registry.make(join(f.cwd, ".loopy")));
+  await Effect.runPromise(
+    foreign.save(
+      await compiledBody("compiled", join(f.cwd, "foreign.ts"), { description: "Foreign owner" }),
+    ),
+  );
+  await Effect.runPromise(
+    foreign.save(await compiledBody("foreign-only", join(f.cwd, "foreign.ts"))),
+  );
 
-  expect(await cli({ ...f, cwd: caller }, "save", other)).toMatchObject({
+  const caller = join(f.cwd, "caller", "nested");
+  mkdirSync(caller, { recursive: true });
+  const other = join(caller, "other.ts");
+  writeFileSync(
+    other,
+    (await Bun.file(f.file).text()).replace("input:", 'description: "Replacement", input:'),
+  );
+  const nested = { ...f, cwd: caller };
+
+  const listed = await cli(nested, "list");
+  expect(listed.code).toBe(0);
+  expect(JSON.parse(listed.stdout)).toMatchObject([
+    { slug: "compiled", scope: "global", workspace: caller, description: null },
+  ]);
+  expect(object((await cli(nested, "graph", "compiled")).stdout)).toEqual(object(saved.stdout));
+  expect(await cli(nested, "graph", "foreign-only")).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("No saved loopy 'foreign-only'"),
+  });
+
+  expect(await cli(nested, "save", other)).toMatchObject({
     code: 1,
     stderr: expect.stringContaining("belongs to another source"),
   });
-  expect((await cli({ ...f, cwd: caller }, "save", other, "--replace")).code).toBe(0);
-  expect((await registryEntry(f.home, f.cwd, "compiled")).source).toBe(other);
-  expect(existsSync(join(caller, ".loopy", "loopies", "compiled.json"))).toBe(false);
+  const replacement = await cli(nested, "save", other, "--replace");
+  expect(replacement.code).toBe(0);
+  expect(object((await cli(f, "graph", "compiled")).stdout)).toEqual(object(replacement.stdout));
+  expect(object((await cli(nested, "graph", "compiled")).stdout)).toEqual(
+    object(replacement.stdout),
+  );
+  const entry = await registryEntry(f.home, "compiled");
+  expect(entry.source).toBe(other);
+  expect(await Effect.runPromise(foreign.get("compiled"))).toMatchObject({
+    source: join(f.cwd, "foreign.ts"),
+  });
+  const ran = await cli(f, "--cwd", caller, "run", "compiled", "--count", "2");
+  expect(ran.code).toBe(0);
+  const run = object(ran.stdout);
+  expect(run.workspace).toBe(caller);
+  expect(await runGraph(f.home, String(run.id))).toMatchObject({ revision: entry.revision });
 });
 
 test("compiler diagnostics include locations and do not create registry entries", async () => {
@@ -120,9 +160,9 @@ test("compiler diagnostics include locations and do not create registry entries"
   const result = await cli(f, "save", f.file);
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("[synchronous_run]");
-  expect(
-    await Effect.runPromise(Effect.flatMap(Registry.make(f.home, f.cwd), (r) => r.list())),
-  ).toEqual([]);
+  expect(await Effect.runPromise(Effect.flatMap(Registry.make(f.home), (r) => r.list()))).toEqual(
+    [],
+  );
 });
 
 test("CLI rejects invalid graph formats, short daemon leases and leases on data commands", async () => {
@@ -156,7 +196,7 @@ test("save starts the daemon on demand and leaves artifact writes to the service
   expect(result).toMatchObject({ code: 0, stderr: "" });
   expect(concurrent).toMatchObject({ code: 0, stderr: "" });
   expect(record?.pid).not.toBe(process.pid);
-  expect((await registryEntry(f.home, f.cwd, "on-demand")).graph.name).toBe("on-demand");
+  expect((await registryEntry(f.home, "on-demand")).graph.name).toBe("on-demand");
 });
 
 test("list and schedules use the caller workspace when the daemon started elsewhere", async () => {
@@ -186,9 +226,7 @@ test("an absolute source saves globally and an unrelated caller chooses the run 
   const caller = { ...fixture("unrelated-caller", "run: () => null"), home: source.home };
   const saved = await cli(caller, "save", source.file);
   expect(saved).toMatchObject({ code: 0, stderr: "" });
-  expect((await registryEntry(source.home, caller.cwd, "external-source")).source).toBe(
-    source.file,
-  );
+  expect((await registryEntry(source.home, "external-source")).source).toBe(source.file);
   expect(object((await cli(caller, "graph", "external-source")).stdout)).toEqual(
     object(saved.stdout),
   );
@@ -401,10 +439,8 @@ async function runGraph(home: string, id: string) {
   return object(await response.text());
 }
 
-async function registryEntry(home: string, cwd: string, slug: string) {
-  const entry = await Effect.runPromise(
-    Effect.flatMap(Registry.make(home, cwd), (r) => r.get(slug)),
-  );
+async function registryEntry(home: string, slug: string) {
+  const entry = await Effect.runPromise(Effect.flatMap(Registry.make(home), (r) => r.get(slug)));
 
   if (entry === null) {
     throw new Error(`Expected saved loopy '${slug}'.`);
