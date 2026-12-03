@@ -192,6 +192,21 @@ test("v2 import upgrades a project with missing source and preserves old pins, s
     files: [{ content: "// Archived source" }],
   });
 
+  // A secret added after capture must not be copied to a new revision.
+  await run(service.putSecret("SOURCE_TEXT", "Archived source"));
+  const pin = join(f.home, "sources", "saved", body.revision + ".json");
+  rmSync(pin);
+  await run(rollbackCatalog(f.home, "saved", "apply"));
+  expect((await f.migrate("apply")).entries).toMatchObject([{ status: "migrated" }]);
+  expect(JSON.parse(readFileSync(pin, "utf8"))).toMatchObject({
+    status: "unavailable",
+    reason: "redacted",
+  });
+  expect(await run(f.registry.pinnedSource("saved", oldHash))).toMatchObject({
+    status: "available",
+    files: [{ content: "// Archived source" }],
+  });
+
   for (const bundle of body.bundles) {
     expect(readFileSync(f.registry.bundlePath(bundle.bundleHash)).equals(bundle.bytes)).toBe(true);
   }
@@ -234,10 +249,28 @@ test("a missing bundle or busy slug leaves a project import retryable", async ()
   expect(await run(f.registry.get("offline"))).toBeNull();
   expect((await f.migrate("apply")).entries).toMatchObject([{ status: "migrated" }]);
   expect(await run(f.registry.revisionGraph(entry.revision))).toEqual(body.graph);
+  const verified = readFileSync(target, "utf8");
+  writeFileSync(
+    target,
+    JSON.stringify({
+      ...entry,
+      graph: { ...entry.graph, meta: { ...entry.graph.meta, description: "Changed on disk" } },
+    }),
+  );
+  expect((await f.migrate("apply")).entries).toMatchObject([{ status: "conflict" }]);
+  writeFileSync(target, verified);
+
+  const service = makeLocalService({ store: await fixtureStore(f.home), home: f.home });
+  await run(service.putSchedule("offline", { cron: "0 0 * * *" }, f.caller));
   expect(await run(rollbackCatalog(f.home, "offline", "apply"))).toEqual({
     slug: "offline",
     status: "restored",
   });
+  expect(await run(service.setScheduleEnabled("offline", false, f.caller))).toMatchObject({
+    enabled: false,
+  });
+  await expect(run(service.setScheduleEnabled("offline", true, f.caller))).rejects.toThrow();
+  expect(await run(service.deleteSchedule("offline", f.caller))).toEqual({ deleted: true });
   expect(await run(f.registry.get("offline"))).toBeNull();
   expect(await run(f.projectRegistry.get("offline"))).toEqual(entry);
 });

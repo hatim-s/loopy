@@ -67,7 +67,7 @@ export class SecretStore {
     this.file = join(this.directory, "secrets.json");
   }
 
-  private directoryExists(create: boolean): boolean {
+  private directoryExists(create: boolean, repairPermissions = true): boolean {
     if (create) {
       mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     }
@@ -89,6 +89,10 @@ export class SecretStore {
     }
 
     assertOwned(stats, "The secret directory");
+    if (!repairPermissions) {
+      return true;
+    }
+
     const fd = openSync(this.directory, constants.O_RDONLY | constants.O_NOFOLLOW);
 
     try {
@@ -112,8 +116,8 @@ export class SecretStore {
     }
   }
 
-  private readSnapshot() {
-    if (!this.directoryExists(false)) {
+  private readSnapshot(repairPermissions = true) {
+    if (!this.directoryExists(false, repairPermissions)) {
       return {};
     }
 
@@ -133,7 +137,9 @@ export class SecretStore {
       }
 
       assertOwned(stats, "The secret store");
-      fchmodSync(fd, 0o600);
+      if (repairPermissions) {
+        fchmodSync(fd, 0o600);
+      }
 
       try {
         value = JSON.parse(readFileSync(fd, "utf8"));
@@ -147,9 +153,9 @@ export class SecretStore {
     return parseSecrets(value);
   }
 
-  snapshot() {
+  snapshot({ repairPermissions = true } = {}) {
     return Effect.try({
-      try: () => this.readSnapshot(),
+      try: () => this.readSnapshot(repairPermissions),
       catch: (cause) => new SecretError({ operation: "read", reason: "io", cause }),
     });
   }

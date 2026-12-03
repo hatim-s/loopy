@@ -100,21 +100,17 @@ export function makeScheduleOperations(context: ServiceContext) {
       Effect.mapError((error) => new ServiceError("invalid_schedule_input", error.message)),
     );
 
-  const requireSchedule = Effect.fn("schedules.requireSchedule")(function* (
+  const findSchedule = Effect.fn("schedules.findSchedule")(function* (
     slug: string,
     callerWorkspace: string,
   ) {
-    const { workspace } = yield* scheduleTarget(slug, callerWorkspace);
-
+    const registry = yield* context.registry(callerWorkspace);
+    const workspace = yield* registry.workspace();
     const schedule = (yield* context.store.listSchedules()).find(
       (entry) => entry.workspace === workspace && entry.slug === slug,
     );
 
-    if (!schedule) {
-      return yield* Effect.fail(new ServiceError("not_found"));
-    }
-
-    return schedule;
+    return { registry, workspace, schedule };
   });
 
   const setScheduleEnabled = Effect.fn("schedules.setScheduleEnabled")(function* (
@@ -122,7 +118,15 @@ export function makeScheduleOperations(context: ServiceContext) {
     enabled: boolean,
     callerWorkspace: string,
   ) {
-    const current = yield* requireSchedule(slug, callerWorkspace);
+    const { schedule: current, registry } = yield* findSchedule(slug, callerWorkspace);
+
+    if (!current) {
+      return yield* Effect.fail(new ServiceError("not_found"));
+    }
+
+    if (enabled) {
+      yield* requireDefinition(registry, slug);
+    }
 
     // Saving or toggling bumps the version, which retires any failure of the previous version.
     const schedule = yield* context.store.setScheduleEnabled({
@@ -139,7 +143,12 @@ export function makeScheduleOperations(context: ServiceContext) {
     slug: string,
     callerWorkspace: string,
   ) {
-    const { workspace } = yield* scheduleTarget(slug, callerWorkspace);
+    const { registry, workspace, schedule } = yield* findSchedule(slug, callerWorkspace);
+
+    if (!schedule) {
+      yield* requireDefinition(registry, slug);
+    }
+
     yield* context.store.deleteSchedule(workspace, slug);
 
     return { deleted: true as const };

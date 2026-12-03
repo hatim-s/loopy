@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import type { SavedLoopy } from "@loopy/contract";
-import { errorMessage } from "@loopy/core";
+import { canonicalJson, errorMessage } from "@loopy/core";
 import { Effect } from "effect";
 import { canonicalPath } from "../os";
 import { registrySync } from "../service";
@@ -48,6 +48,17 @@ function inspectTarget(target: string, previous: string | null, planned: SavedLo
       kind: "conflict",
       message:
         "The global slug has another revision from the same source. Keep that revision or save the intended source explicitly.",
+    } as const;
+  }
+
+  if (
+    canonicalJson(current.entry.graph) !== canonicalJson(planned.graph) ||
+    canonicalJson(current.entry.bundles) !== canonicalJson(planned.bundles)
+  ) {
+    return {
+      kind: "conflict",
+      message:
+        "The global registration disagrees with the verified graph or bundle references. Restore it from a backup.",
     } as const;
   }
 

@@ -14,7 +14,7 @@ export const prepareImport = Effect.fn(function* (registry: Registry, file: stri
   const decoded = yield* registrySync("decode registration", () => decodeRegistration(file, text));
   const legacy = decoded.kind === "legacy";
 
-  if (legacy && decoded.version !== 2) {
+  if (legacy && decoded.version !== 2 && decoded.version !== 3) {
     return yield* registrySync("import registration", () => {
       throw new Error(
         `Registry version ${decoded.version ?? "unknown"} has no supported compiled graph. Keep the file and port its source to the current graph SDK.`,
@@ -25,7 +25,8 @@ export const prepareImport = Effect.fn(function* (registry: Registry, file: stri
   const saved = legacy
     ? yield* Effect.tryPromise({
         try: () => upgradeRegistration(decodeLegacyRegistration(decoded.raw)),
-        catch: (cause) => new RegistryError({ operation: "upgrade version 2 registration", cause }),
+        catch: (cause) =>
+          new RegistryError({ operation: "upgrade historical registration", cause }),
       })
     : { ...decoded.entry, original: decoded.entry.graph };
 
@@ -73,10 +74,9 @@ export const prepareImport = Effect.fn(function* (registry: Registry, file: stri
   const source =
     upgraded === saved.revision
       ? undefined
-      : yield* registry.pinnedSource(saved.slug, saved.revision);
+      : yield* registry.revisionSource(saved.slug, saved.revision);
 
-  const sourceArtifact =
-    source?.status === "available" ? { ...source, revision: upgraded } : undefined;
+  const sourceArtifact = source === undefined ? undefined : { ...source, revision: upgraded };
 
   yield* validateCompiled({
     graph: saved.graph,
