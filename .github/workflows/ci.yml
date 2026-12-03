@@ -8,8 +8,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - name: Install Linux sandbox
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - name: Install Linux sandbox and completion shell
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap zsh
       - name: Check Linux namespace support
         run: bwrap --unshare-all --ro-bind / / -- /bin/true
       - run: bun install --frozen-lockfile
