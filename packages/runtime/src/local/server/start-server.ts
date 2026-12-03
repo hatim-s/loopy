@@ -61,7 +61,6 @@ function createRequestHandler(options: ServerOptions, origin: string) {
     ...options,
     cwd: resolve(options.cwd),
     maxBodyBytes: LOCAL_MAX_REQUEST_BYTES,
-    pauseRuns: true,
   });
 
   return (request: Request) => respond(request, { assets, table, token: options.token, origin });

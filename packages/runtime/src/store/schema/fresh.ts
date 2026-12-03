@@ -80,10 +80,6 @@ const FRESH_SCHEMA = `
     PRIMARY KEY(workspace,slug),
     FOREIGN KEY(workspace,slug) REFERENCES schedules(workspace,slug) ON DELETE CASCADE
   );
-  CREATE TABLE run_turns (
-    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
-    next_at TEXT NOT NULL, cursor TEXT, error TEXT
-  );
 `;
 
 function markSchemaVersion(db: SqlDriver): void {
@@ -111,9 +107,7 @@ export function initializeSchema(db: SqlDriver): void {
       .query<{ name: string }, []>(
         "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",
       )
-      .all()
-      // Durable Objects keep their own _cf and __cf tables in the same database.
-      .filter((table) => !table.name.startsWith("_cf") && !table.name.startsWith("__cf"));
+      .all();
 
     if (tables.length === 0) {
       createSchema(db);

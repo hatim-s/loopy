@@ -78,7 +78,7 @@ While a run is paused, existing hook signals can be recorded and wall-clock dead
 
 `wait` nodes persist hook registrations and optional deadlines. `sleep` nodes persist wake times. Neither requires a timer to remain alive while the run is suspended. Schedules retain their workspace and use optimistic versions; missed fires are not backfilled. A slot up to a minute late fires once; a later one is skipped and the schedule waits for its next slot. Keep the daemon running to claim queued and due work.
 
-The dashboard shows definition source and graphs, revision-pinned runs, execution attempts, logs and schedules. Lists use bounded pages. A transaction event stream updates caches, resumes from cursors and refetches after cursor expiry or a store epoch change. API destinations are configured at build time, not through URL query parameters. Tokens stay scoped to the selected API; requests omit cookies and reject redirects.
+The dashboard shows definition source and graphs, revision-pinned runs, execution attempts, logs and schedules. Lists use bounded pages. A transaction event stream updates caches, resumes from cursors and refetches after cursor expiry or a store epoch change. Tokens stay scoped to the dashboard origin; requests omit cookies and reject redirects.
 
 ## Execution and recovery
 
@@ -86,7 +86,7 @@ The host persists an execution before dispatch and fences completions by executi
 
 Workers claim an exclusive started receipt and publish a finished receipt atomically. A finished receipt wins during reconciliation. A confirmed-dead worker with only a started receipt becomes `uncertain`; Loopy does not repeat that attempt. An interrupted transport remains an infrastructure failure instead of becoming a retryable business error. An external side effect may have happened before interruption, so inspect uncertain results before starting replacement work.
 
-Local activation owns its worker fibers and joins cleanup before releasing ownership. Graceful daemon stop drains active work. Ownership loss interrupts local workers. Durable cloud activation returns after a bounded turn and retains provider ownership for later reconciliation.
+Local activation owns its worker fibers and joins cleanup before releasing ownership. Graceful daemon stop drains active work. Ownership loss interrupts local workers.
 
 Graph failures are outcome values. Infrastructure errors use tagged Effect error channels. Defects, interruption and cleanup failures retain their Causes where composition needs them; they are not classified by matching message text. Worker wire diagnostics are bounded and do not serialize the entire in-process Cause.
 
@@ -110,8 +110,6 @@ flowchart TD
   Local --> Store[Atomic persistence]
   Local --> Executor[Workers and receipts]
   Local --> OS
-  Cloud[Cloud Worker and Durable Objects] --> Service
-  Cloud --> Host
   Host --> Engine[Pure graph reducer]
   Engine --> Core[Graph and execution contracts]
   Store --> Core
@@ -162,13 +160,6 @@ flowchart TD
   SDK --> Core
   Contract --> Core
   Dashboard[dashboard] --> Contract
-  Cloud[cloud] --> Runtime
-  Cloud --> Contract
-  Cloud --> Core
-  Cloud -. development tools .-> Compiler
-  Sandbox[sandbox] --> Runtime
-  Sandbox --> Contract
-  Sandbox --> Core
 ```
 
 The distribution build preserves module locations so worker, parser and daemon entrypoints resolve inside an installed tarball.
@@ -195,7 +186,6 @@ flowchart LR
 | `os` | Processes, sandbox profiles, secret files, durable files and pid locks |
 | `http` | Bounded request bodies and bearer comparison for every HTTP edge |
 | `local`, `cli` | Registry paths, scoped daemon composition and HTTP commands |
-| `apps/cloud`, `apps/sandbox` | Provider adapters, durable turns and sandbox attempt supervision |
 
 Modules expose operations that hide their transaction, resource or protocol details. Effect factories and layers acquire resources at composition boundaries. In-memory SQLite stores, fake executors and injected clocks exercise the same contracts as production adapters. Architecture tests enforce explicit package exports, dependency direction and runtime module boundaries.
 
@@ -232,7 +222,7 @@ flowchart TD
   Persist --> Work{Next action}
   Work -->|Runnable| Receipt{Reconcile receipt for dispatched work}
   Receipt -->|Finished| Complete[Completion event]
-  Receipt -->|Started| Observe[Wait or return from durable turn]
+  Receipt -->|Started| Observe[Wait for started receipt]
   Observe --> Receipt
   Receipt -->|None| Dispatch[Claim receipt and execute admitted attempt]
   Dispatch --> Complete
@@ -277,17 +267,15 @@ Keep the editable TypeScript project with its helper files in source control or 
 
 ## Development
 
-Run `bun run check` before pushing. It builds the package and dashboard, checks lint and types, then runs every package, app and `examples/_tests_` test root. Tests use temporary homes, explicit registry markers and injected dependencies. No gated test runs Docker; the manual `apps/cloud/dev` journeys do. Local workerd coverage does not prove a deployed provider works.
+Run `bun run check` before pushing. It builds the package and dashboard, checks lint and types, then runs every package, app and `examples/_tests_` test root. Tests use temporary homes, explicit registry markers and injected dependencies.
 
 After changing the core or runtime, also run `bun run acceptance:local`. This executes checked-in loopies through the real CLI and an isolated daemon, verifies their results, and retains evidence under `.loopy/acceptance`. It is a separate acceptance run, not part of `bun test`. See [the local acceptance suite](packages/loopy/_tests_/acceptance/README.md) for cases, reports and coverage limits.
 
-See [AGENTS.md](AGENTS.md) for module ownership, [the cloud README](apps/cloud/README.md) for provider boundaries and [the sandbox README](apps/sandbox/README.md) for retained receipt rules.
+See [AGENTS.md](AGENTS.md) for module ownership and [the runtime README](packages/runtime/README.md#retained-data) for retained SQLite upgrade rules.
 
-For dashboard work, `bun run --cwd apps/dashboard demo` seeds a throwaway daemon and prints its port. Then run `LOOPY_API_ORIGIN=http://127.0.0.1:<port> bun run --cwd apps/dashboard dev`, which proxies `/api` to that daemon. `VITE_API_BASE_URL` sets the API origin of a built dashboard.
+For dashboard work, `bun run --cwd apps/dashboard demo` seeds a throwaway daemon and prints its port. Then run `LOOPY_API_ORIGIN=http://127.0.0.1:<port> bun run --cwd apps/dashboard dev`, which proxies `/api` to that daemon. Root `scripts/` contains only build and global-install orchestration.
 
-Cloud development tooling lives under `apps/cloud/dev`, with its tests under `apps/cloud/_tests_/dev`. It includes reusable fixture journeys, workload comparisons and approval-gated provider probes. The frozen-source and provider approval guards still apply. Root `scripts/` contains only build and global-install orchestration.
-
-Run `bun run acceptance:package` to build and install a tarball into an isolated temporary consumer, typecheck the public exports, and run the packaged compiler, parser and execution worker. It also checks dashboard assets and CLI daemon autostart. It uses package-registry installation, never a global install or a live provider.
+Run `bun run acceptance:package` to build and install a tarball into an isolated temporary consumer, typecheck the public exports, and run the packaged compiler, parser and execution worker. It also checks dashboard assets and CLI daemon autostart. It uses package-registry installation, never a global install.
 
 ## Named localhost
 
@@ -295,4 +283,51 @@ With Vercel Portless installed, run `portless proxy start --unprivileged` and
 `portless alias loopy 4310` once. Start the dashboard with `loopy ui` and
 open [http://loopy.localhost](http://loopy.localhost). Paste the address printed by `loopy ui` into the dashboard to authenticate this browser tab.
 
-The local Cloud stack uses `portless alias cloud.loopy 14872` for the dashboard and `portless alias api.cloud.loopy 14870` for the worker. Start both with `bun apps/cloud/dev/dev.ts`. Open the [Cloud dashboard](http://cloud.loopy.localhost) or [worker health endpoint](http://api.cloud.loopy.localhost/health). Worker API calls still require their workspace credentials.
+## Exporting definitions from a prior local cloud stack
+
+If you saved workflow definitions in the removed local cloud prototype (`.loopy/cloud/wrangler`) and no longer have their original source files on disk, export them before switching away from the prior commit (for example `473dc9b6`).
+
+1. On the prior revision, start the local cloud stack with `bun run cloud:start` so the workspace Worker serves `http://127.0.0.1:14870`.
+2. Export each workspace listed in `.loopy/cloud/local.json` (`principals[].workspace` and `principals[].token`) over the authenticated Worker API:
+
+```sh
+bun -e '
+  import { mkdir, writeFile } from "node:fs/promises";
+  import { join } from "node:path";
+
+  const api = "http://127.0.0.1:14870";
+  const outDir = "cloud-export";
+  const { principals } = await Bun.file(".loopy/cloud/local.json").json();
+
+  for (const { workspace, token } of principals) {
+    const headers = { Authorization: `Bearer ${token}` };
+    const get = async (path: string) => {
+      const res = await fetch(`${api}${path}`, { headers });
+      if (!res.ok) throw new Error(`${path} returned ${res.status}`);
+      return res.json();
+    };
+    const loopies = await get("/api/loopies");
+    const schedules = await get("/api/schedules");
+    const wsDir = join(outDir, workspace);
+    await mkdir(wsDir, { recursive: true });
+    await writeFile(join(wsDir, "loopies.json"), JSON.stringify(loopies, null, 2));
+    await writeFile(join(wsDir, "schedules.json"), JSON.stringify(schedules, null, 2));
+    for (const loopy of loopies) {
+      const slug = encodeURIComponent(loopy.slug);
+      const slugDir = join(wsDir, loopy.slug);
+      await mkdir(slugDir, { recursive: true });
+      const graph = await get(`/api/loopies/${slug}/graph`);
+      const source = await get(`/api/loopies/${slug}/source`);
+      await writeFile(join(slugDir, "graph.json"), JSON.stringify(graph, null, 2));
+      await writeFile(join(slugDir, "source.json"), JSON.stringify(source, null, 2));
+      if (source.status === "available") {
+        for (const file of source.files) {
+          await writeFile(join(slugDir, file.path), file.content);
+        }
+      }
+    }
+  }
+'
+```
+
+3. Stop `cloud:start`, switch to this revision, and save the recovered `.loopy.ts` entry files into your local daemon with `loopy save <file>`. Check `schedules.json` to recreate any active schedules with `loopy schedule`.

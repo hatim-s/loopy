@@ -273,3 +273,11 @@ export function readNextWakeAt(ctx: SqlContext): string | undefined {
       .get()?.wake_at ?? undefined
   );
 }
+
+export function readRunningCount(ctx: SqlContext): number {
+  return (
+    ctx.db
+      .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM runs WHERE status='running'")
+      .get()?.count ?? 0
+  );
+}

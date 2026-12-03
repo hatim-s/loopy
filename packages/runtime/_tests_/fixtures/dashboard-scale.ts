@@ -8,8 +8,7 @@ import { openRunStore } from "../../src/store";
 import { runAt } from "./clock";
 import { builtBody } from "./compiled";
 
-// The dashboard-scale test and the apps/cloud/dev/dashboard-queries.ts benchmark both seed these
-// datasets, so the caller owns the root and the scope.
+// The dashboard-scale test seeds these datasets, so the caller owns the root and the scope.
 const openStore = (home: string, scope: Scope.Scope) =>
   Effect.runPromise(openRunStore(home).pipe(Effect.provideService(Scope.Scope, scope)));
 

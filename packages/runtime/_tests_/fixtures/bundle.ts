@@ -1,6 +1,6 @@
 interface BundleOptions {
   readonly splitting?: boolean;
-  /** Bun's entry naming template. Flat names let workerd load each entry by file name. */
+  /** Bun's entry naming template. */
   readonly naming?: string;
 }
 

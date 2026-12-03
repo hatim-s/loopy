@@ -25,21 +25,18 @@
     "dev": "bun packages/cli/src/index.ts ui",
     "loopy": "bun packages/cli/src/index.ts",
     "typecheck": "effect-tsgo tsc --noEmit && effect-tsgo tsc -p tsconfig.portable.json",
-    "test": "bun test --timeout 60000 ./packages/core/_tests_ ./packages/contract/_tests_ ./packages/sdk/_tests_ ./packages/runtime/_tests_ ./packages/compiler/_tests_ ./packages/cli/_tests_ ./packages/loopy/_tests_ ./apps/sandbox/_tests_ ./apps/cloud/_tests_ ./apps/dashboard/_tests_ ./examples/_tests_",
+    "test": "bun test --timeout 60000 ./packages/core/_tests_ ./packages/contract/_tests_ ./packages/sdk/_tests_ ./packages/runtime/_tests_ ./packages/compiler/_tests_ ./packages/cli/_tests_ ./packages/loopy/_tests_ ./apps/dashboard/_tests_ ./examples/_tests_",
     "check": "bun run build && bun run lint && bun run typecheck && bun run test",
     "build": "bun scripts/build.ts",
     "install:global": "bun scripts/install-global.ts",
     "fmt": "biome format --write .",
     "fmt:check": "biome format .",
     "lint": "biome check . && eslint . && node tools/anti-slop/_tests_/run.mjs",
-    "cloud:start": "bun --no-env-file apps/cloud/dev/dev.ts",
-    "cloud:build-sandbox": "bun --no-env-file apps/cloud/dev/stack/build-sandbox.ts",
     "acceptance:local": "bun --no-env-file packages/loopy/_tests_/acceptance/run.ts",
     "acceptance:package": "bun run build && bun --no-env-file packages/loopy/_tests_/acceptance/package.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.2.2",
-    "@cloudflare/workers-types": "5.20261022.1",
     "@effect/tsgo": "0.67.5",
     "@loopy/cli": "workspace:*",
     "@loopy/compiler": "workspace:*",
@@ -54,9 +51,7 @@
     "eslint-plugin-sonarjs": "4.2.2",
     "eslint-plugin-unicorn": "77.0.0",
     "loopy": "workspace:*",
-    "miniflare": "4.20260730.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.66.0",
-    "wrangler": "4.152.0"
+    "typescript-eslint": "8.66.0"
   }
 }

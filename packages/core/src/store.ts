@@ -120,23 +120,3 @@ export interface Store {
   }): Effect.Effect<boolean, StorageError>;
   scheduleFailures(limit: number): Effect.Effect<ScheduleFailure[], StorageError>;
 }
-
-export type DurableTurn = {
-  runId: string;
-  cursor: string | null;
-  owner: { token: string; heartbeatAt: string | null } | null;
-};
-
-/** Bounded activation turns of a durable host, with their persisted backoff deadlines. */
-export interface DurableTurnStore {
-  strandedTurns(now: string, limit: number): Effect.Effect<DurableTurn[], StorageError>;
-  dueTurns(now: string, concurrency: number): Effect.Effect<DurableTurn[], StorageError>;
-  saveTurn(turn: {
-    runId: string;
-    nextAt: string;
-    cursor: string | null;
-    error: string | null;
-  }): Effect.Effect<void, StorageError>;
-  nextTurnAt(concurrency: number): Effect.Effect<string | undefined, StorageError>;
-  turnErrors(limit: number): Effect.Effect<{ runId: string; error: string }[], StorageError>;
-}
