@@ -1,11 +1,12 @@
 import { chmod, mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { decodeBoundary, routes } from "@loopy/contract";
+import { decodeBoundary, isTerminalRun, routes } from "@loopy/contract";
 import { Effect } from "effect";
 import type { Json } from "loopy";
 import { Runtime } from "../../../packages/loopy/_tests_/acceptance/runtime";
 import { qualityTestRoot } from "../../../packages/runtime/_tests_/fixtures/quality-test-root";
 import { onCleanup, runScoped } from "../../../packages/runtime/_tests_/fixtures/test-scope";
+import { until } from "../../../packages/runtime/_tests_/fixtures/wait";
 import { agentIds, makeFixture, skills, workflowAgentId } from "./examples";
 
 export const approvedPush = "ssh://git@github.com/unify-apps/uacode.git";
@@ -161,18 +162,21 @@ esac
   async function run(name: string, input: Json) {
     const raw = await runScoped(runtime.cli("run", name, "--input-json", JSON.stringify(input)));
     const { id } = decodeBoundary(routes.startRun.response)(JSON.parse(raw));
-    const snapshot = runtime.snapshot(id);
+    await until(
+      `${name} run ${id} to finish`,
+      async () => {
+        const page = decodeBoundary(routes.runs.response)(
+          await runScoped(runtime.response("/runs?limit=1")),
+        );
 
-    await runScoped(
-      runtime.until(
-        snapshot.pipe(
-          Effect.map(({ run }) => ["succeeded", "failed", "cancelled"].includes(run.status)),
-        ),
-        90_000,
-      ),
+        const latest = page.runs[0];
+
+        return latest?.id === id && isTerminalRun(latest.status);
+      },
+      { timeoutMs: 90_000, intervalMs: 500 },
     );
 
-    return runScoped(snapshot);
+    return runScoped(runtime.snapshot(id));
   }
 
   return {

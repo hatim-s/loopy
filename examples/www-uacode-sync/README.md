@@ -1,6 +1,6 @@
 # Sync www agent assets to uacode
 
-This loopy copies the three www agent prompts and nine UAC skills into uacode JSON assets. It pins GitHub source and target refs to immutable SHAs, downloads each pinned file into a private run directory, and computes changes with pure functions. Durable outputs contain paths and metadata. The workflow removes snapshot and edit files when it finishes.
+This loopy copies the three www agent prompts and nine UAC skills into uacode JSON assets. It pins GitHub source and target refs to immutable SHAs, downloads each pinned file into a private run directory, and computes changes with pure functions. Each pinned snapshot is downloaded once per run, including when branch verification needs the same files. Durable outputs contain paths and metadata. The workflow removes snapshot and edit files when it finishes.
 
 Workflow Agent instructions come from `packages/uac/docs/agent-prompt.md`. Its generated block in `.claude/agents/workflow-agent.md` must match. Maintainer-only comments are stripped. Planner and AI FDE prompts come from their `.claude/agents` files; skills come from `packages/uac/skills/<name>/SKILL.md`.
 
