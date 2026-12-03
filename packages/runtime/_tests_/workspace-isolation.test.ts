@@ -11,7 +11,7 @@ import { runScoped } from "./fixtures/test-scope";
 
 const SLUG = "same-slug";
 
-/** One saved loopy under the same slug in a default workspace A and a second project B. */
+/** Two scheduling workspaces using the same global definition. */
 async function fixture() {
   const root = qualityTestRoot("workspaces");
   const home = join(root, "home");
@@ -25,10 +25,8 @@ async function fixture() {
   const store = await runScoped(openRunStore(home));
   const service = makeLocalService({ store, home });
 
-  for (const workspace of [workspaceA, workspaceB]) {
-    const body = await compiledBody(SLUG, join(workspaceA, `${SLUG}.loopy.ts`), { workspace });
-    await Effect.runPromise(service.putLoopy(SLUG, body));
-  }
+  const body = await compiledBody(SLUG, join(workspaceA, `${SLUG}.loopy.ts`));
+  await Effect.runPromise(service.putLoopy(SLUG, body));
 
   const { call, origin: baseUrl } = serveHttp({ service, store, cwd: workspaceA });
 
@@ -58,15 +56,18 @@ test("HTTP schedule edits for one slug stay inside the workspace they name", asy
   expect(await call("schedules", { query: { workspace: workspaceA } })).toEqual([a]);
 });
 
-test("schedule overview and loopy rows list each workspace beside the other's same slug", async () => {
+test("schedule overview exposes each workspace for one global definition", async () => {
   const { baseUrl, call, service, store, workspaceA, workspaceB } = await fixture();
   const inB = { params: { slug: SLUG }, query: { workspace: workspaceB } };
   const b = await call("putSchedule", { ...inB, body: schedule });
 
   expect((await fetch(`${baseUrl}/api/schedules/overview`)).status).toBe(401);
-  expect((await call("loopies", {})).map((row) => row.workspace).sort()).toEqual(
-    [workspaceA, workspaceB].sort(),
-  );
+  expect(await call("loopies", {})).toMatchObject([
+    { slug: SLUG, workspace: workspaceA, scope: "global", schedule: null },
+  ]);
+  expect(await call("loopies", { query: { workspace: workspaceB } })).toMatchObject([
+    { slug: SLUG, workspace: workspaceB, scope: "global", schedule: { cron: b.cron } },
+  ]);
   expect(await call("schedules", { query: { workspace: workspaceA } })).toEqual([]);
   expect(await call("scheduleOverview", {})).toEqual({
     workspaces: [workspaceB],

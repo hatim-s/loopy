@@ -1,9 +1,10 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { type RunRecord, revision } from "@loopy/core";
 import { Effect } from "effect";
 import { runIn } from "../../../core/_tests_/fixtures/run";
 import { Registry } from "../../src/local/registry";
+import { saveCompiled } from "../../src/local/save-compiled";
 import { type ArtifactRegistry, makeService, RegistryError } from "../../src/service";
 import { compiledBody } from "./compiled";
 import { qualityTestRoot } from "./quality-test-root";
@@ -98,10 +99,21 @@ export async function summaryServiceFixture() {
       description: `${workspace}:${slug}`,
     });
 
-    body.graph.inputValidation = { root: "json", minItems: {}, unknownKeys: "reject" };
+    body.graph.inputValidation = { root: "json", minItems: {}, unknownKeys: "passthrough" };
     body.revision = await revision(body.graph);
 
-    return Effect.runPromise(registry(workspace).publish(body));
+    const selected = registry(workspace);
+    const entry = await Effect.runPromise(saveCompiled(selected, body));
+
+    if (scope === "project") {
+      // Exercise existing project registrations that predate the global catalog.
+      renameSync(
+        join(selected.globalDirectory, `${slug}.json`),
+        join(selected.projectDirectory, `${slug}.json`),
+      );
+    }
+
+    return entry;
   };
 
   const run = async (id: string, workspace: string, slug: string, status: RunRecord["status"]) => {

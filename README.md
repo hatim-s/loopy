@@ -50,7 +50,7 @@ loopy run hello --input-json '{"name":"Hatim"}'
 loopy run hello --input-file input.json
 ```
 
-Choose one input source. Use `--key=value` for dash-prefixed values or `-- --key value` for input names that collide with command options. Definitions may set description, mode, scope, declared secrets and schedule. The defaults are project scope and sandbox mode. Saving a new version leaves existing runs pinned to their original graph and bundles.
+Choose one input source. Use `--key=value` for dash-prefixed values or `-- --key value` for input names that collide with command options. Definitions may set description, mode, declared secrets and schedule. Sandbox mode is the default. Local saves are available by slug across directories, including definitions with legacy project scope. Saving a new version leaves existing runs pinned to their original graph and bundles.
 
 Start with [hello](examples/hello.loopy.ts) for typed flags and [review](examples/review.loopy.ts) for a read-only Codex review of a local diff. The [asset sync](examples/uacode-asset-sync/README.md) and [branch sync](examples/www-uacode-sync/README.md) examples use Git worktrees, preview changes, and publish pull requests when requested.
 
@@ -255,7 +255,7 @@ Declare secret names in the definition. The executor reads one validated snapsho
 
 Sandbox mode denies network and restricts filesystem access using platform sandbox tools. Executable bundles retain filesystem restrictions even when full mode permits network. Unsupported or failed sandbox launches do not fall back to broader permissions. Only save trusted source and executable modules.
 
-`--home` or `LOOPY_HOME` selects the home containing registry metadata, historical graphs, captured sources, bundles, receipts, secrets and `runs.sqlite`. Project lookup selects the nearest ancestor with `.loopy/loopies`. A slug belongs to its canonical source file; `save --replace` transfers that ownership. SQLite schema 16 upgrades schemas 13, 14 and 15 atomically and rejects unsupported populated databases without resetting them.
+`--home` or `LOOPY_HOME` selects the home containing registry metadata, historical graphs, captured sources, bundles, receipts, secrets and `runs.sqlite`. New saves go to the global catalog for that home. A slug belongs to its canonical source file. Use `save --replace` to transfer ownership. For existing project catalogs and older global registrations, see the [catalog migration guide](packages/runtime/CATALOG-MIGRATION.md). SQLite schema 16 upgrades schemas 13, 14 and 15 atomically and rejects unsupported populated databases without resetting them.
 
 `loopy daemon install` installs a user service through launchd or systemd. `daemon status` reads private discovery metadata; `daemon uninstall` removes the service. Pass an absolute `--home` to select isolated state. Logs append to `<home>/logs/daemon.log`.
 

@@ -376,16 +376,14 @@ test("definition defaults apply and workspace schedule mutations stay isolated",
   );
   expect(await onClock(service.listSchedules(other))).toMatchObject([{ workspace: other }]);
   await expect(onClock(service.putSchedule("service", {}, other))).rejects.toMatchObject({
-    code: "not_found",
+    code: "invalid_schedule_input",
   });
-  await expect(onClock(service.setScheduleEnabled("service", false, other))).rejects.toMatchObject({
-    code: "not_found",
+  expect(await onClock(service.setScheduleEnabled("service", false, other))).toMatchObject({
+    workspace: other,
+    enabled: false,
   });
-  await expect(onClock(service.deleteSchedule("service", other))).rejects.toMatchObject({
-    code: "not_found",
-  });
-  await onClock(service.deleteSchedule("service", root));
-  expect(await onClock(store.listSchedules())).toMatchObject([{ workspace: other }]);
+  await onClock(service.deleteSchedule("service", other));
+  expect(await onClock(service.listSchedules(root))).toEqual([saved]);
 });
 
 test("disabled schedules stay dormant and re-enabling waits for the next slot", async () => {
@@ -431,8 +429,8 @@ test("disabled schedules stay dormant and re-enabling waits for the next slot", 
   );
 });
 
-test("global schedules use the service workspace and preserve other workspaces", async () => {
-  const { service, store, root, onClock } = await fixture({ scope: "global" });
+test("schedules for global saves remain scoped to the caller workspace", async () => {
+  const { service, store, root, onClock } = await fixture();
   const other = join(root, "other");
   mkdirSync(join(other, ".loopy", "loopies"), { recursive: true });
 
@@ -605,54 +603,24 @@ test("service maps completion between requireRun and claim to not_claimable", as
   });
 });
 
-test("loopy views are keyed by workspace and slug so graph and start reach that project's save", async () => {
-  const root = qualityTestRoot("workspaces");
-  const home = join(root, "home");
-  const store = await fixtureStore(home);
+test("a global slug has one owner and runs in the requested directory", async () => {
+  const { service, store, root, onClock } = await fixture();
+  const child = join(root, "unrelated");
+  mkdirSync(join(child, ".loopy", "loopies"), { recursive: true });
+  const nested = join(child, "nested");
+  mkdirSync(nested);
+  const { revision } = await onClock(service.graph("service", nested));
+  const otherSource = await compiledBody("service", join(child, "another.ts"));
 
-  const service = makeLocalService({
-    store,
-    home: home,
+  await expect(onClock(service.putLoopy("service", otherSource))).rejects.toMatchObject({
+    code: "conflict",
   });
 
-  const save = async (workspace: string, field: string) => {
-    mkdirSync(join(workspace, ".loopy", "loopies"), { recursive: true });
-    const source = join(workspace, "shared.ts");
-    await Bun.write(source, "");
-    const body = await compiledBody("shared", source, { input: { [field]: "string" } });
-    await Effect.runPromise(service.putLoopy("shared", body));
-
-    return body.revision;
-  };
-
-  const a = join(root, "a");
-  const b = join(root, "b");
-  const elsewhere = join(root, "elsewhere");
-  mkdirSync(join(elsewhere, ".loopy", "loopies"), { recursive: true });
-  const revisionA = await save(a, "alpha");
-  const revisionB = await save(b, "beta");
-
-  const workspaces = async (caller: string) =>
-    (await Effect.runPromise(service.listLoopies(caller))).map((view) => view.workspace);
-
-  expect(await workspaces(a)).toEqual([a]);
-  const started = await Effect.runPromise(service.startRun("shared", { alpha: "x" }, a));
-  expect(started.workspace).toBe(a);
-  expect((await Effect.runPromise(store.getRun(started.id)))?.revision).toBe(revisionA);
-  // A daemon in another directory lists A's loopy through its run, so only A's path resolves it.
-  expect(await workspaces(elsewhere)).toEqual([a]);
-  await expect(Effect.runPromise(service.graph("shared", elsewhere))).rejects.toThrow(
-    "No saved loopy 'shared'",
-  );
-  expect((await Effect.runPromise(service.graph("shared", a))).revision).toBe(revisionA);
-  // The same slug saved in two workspaces is two loopies; the caller's workspace lists first.
-  expect(await workspaces(b)).toEqual([b, a]);
-  expect((await Effect.runPromise(service.graph("shared", b))).revision).toBe(revisionB);
-  await expect(
-    Effect.runPromise(service.startRun("shared", { alpha: "x" }, b)),
-  ).rejects.toMatchObject({
-    code: "bad_request",
-  });
-  const other = await Effect.runPromise(service.startRun("shared", { beta: "y" }, b));
-  expect((await Effect.runPromise(store.getRun(other.id)))?.revision).toBe(revisionB);
+  const first = await onClock(service.startRun("service", { name: "one" }, root));
+  const second = await onClock(service.startRun("service", { name: "two" }, nested));
+  expect(await onClock(store.getRun(first.id))).toMatchObject({ revision, workspace: root });
+  expect(await onClock(store.getRun(second.id))).toMatchObject({ revision, workspace: nested });
+  expect(await onClock(service.listLoopies(child))).toMatchObject([
+    { slug: "service", workspace: child, scope: "global", counts: { queued: 2 } },
+  ]);
 });

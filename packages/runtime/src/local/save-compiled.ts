@@ -1,16 +1,46 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { type PutLoopyBody, unavailableSource } from "@loopy/contract";
+import {
+  LOCAL_MAX_REQUEST_BYTES,
+  type PutLoopyBody,
+  type SavedLoopy,
+  unavailableSource,
+} from "@loopy/contract";
 import { validateCompiled } from "@loopy/contract/server";
 import { canonicalJson } from "@loopy/core";
 import { Effect } from "effect";
-import { writeFileAtomically } from "../os";
-import { ArtifactValidationError, RegistryError, registrySync } from "../service";
+import { canonicalPath, publishExclusive, readRegularFile, writeFileAtomically } from "../os";
+import {
+  ArtifactValidationError,
+  RegistryConflictError,
+  RegistryError,
+  registrySync,
+} from "../service";
+import {
+  acquireCatalogLock,
+  migrationRequired,
+  readRegistration,
+  registrationPath,
+  storeGraphPin,
+} from "./catalog-files";
 import type { Registry } from "./registry";
 import { redactSourceArtifact } from "./source-view";
 
+function storeBundlePin(file: string, bytes: Uint8Array) {
+  const read = () => readRegularFile(file, LOCAL_MAX_REQUEST_BYTES);
+  const existing = read();
+
+  if (existing === null && publishExclusive(file, bytes, 0o600)) {
+    return;
+  }
+
+  if (!(existing ?? read())?.equals(bytes)) {
+    throw new Error(`Bundle pin '${file}' disagrees with its hash. Recover it from a backup.`);
+  }
+}
+
 export const saveCompiled = Effect.fn(function* (registry: Registry, body: PutLoopyBody) {
-  const { bundles, sourceArtifact: artifact } = yield* validateCompiled(body).pipe(
+  const { bundles, sourceArtifact } = yield* validateCompiled(body).pipe(
     Effect.catchTag("CompiledValidationError", (cause) =>
       Effect.fail(new ArtifactValidationError({ cause })),
     ),
@@ -19,43 +49,79 @@ export const saveCompiled = Effect.fn(function* (registry: Registry, body: PutLo
     ),
   );
 
-  const unchanged = yield* registry.unchanged(body);
+  const { graph, revision, source, replace } = body;
+  const slug = graph.name;
 
-  // An old revision cannot gain today's source, even when formatting left its graph hash unchanged.
-  const historical =
-    unchanged.ok ||
-    (yield* registrySync("check historical graph", () =>
-      existsSync(registry.graphPath(body.revision)),
-    ));
-
-  const sourceArtifact = historical
-    ? unavailableSource(body.revision, "not_captured")
-    : yield* redactSourceArtifact(registry.home, artifact).pipe(
-        Effect.mapError((cause) => new RegistryError({ operation: "redact source", cause })),
-      );
-
-  if (unchanged.ok) {
-    yield* registry.pinSource(body.graph.name, sourceArtifact);
-
-    return unchanged.entry;
-  }
-
-  yield* registrySync("create bundle directory", () =>
-    mkdirSync(join(registry.home, "bundles"), { recursive: true, mode: 0o700 }),
+  const file = yield* registrySync("locate definition", () =>
+    registrationPath(registry.globalDirectory, slug),
   );
 
-  for (const value of bundles) {
-    yield* registrySync("write bundle", () =>
-      writeFileAtomically(registry.bundlePath(value.bundleHash), value.bytes, 0o600),
-    );
-  }
+  return yield* Effect.acquireUseRelease(
+    registrySync("lock definition", () => acquireCatalogLock(file)),
+    () =>
+      Effect.gen(function* () {
+        const { previous, owner } = yield* registrySync("compare definition", () => {
+          const registration = readRegistration(file);
 
-  yield* registrySync("create graph directory", () =>
-    mkdirSync(join(registry.home, "graphs"), { recursive: true, mode: 0o700 }),
-  );
-  yield* registrySync("write graph", () =>
-    writeFileAtomically(registry.graphPath(body.revision), canonicalJson(body.graph), 0o600),
-  );
+          if (registration?.kind === "legacy") {
+            throw migrationRequired(file);
+          }
 
-  return yield* registry.publish({ ...body, sourceArtifact });
+          return { previous: registration?.entry, owner: canonicalPath(source.path) };
+        });
+
+        if (previous && previous.source !== owner && !replace) {
+          return yield* new RegistryConflictError({
+            slug,
+            message: `Slug '${slug}' belongs to another source. Rename it or use --replace.`,
+          });
+        }
+
+        const unchanged = previous?.source === owner && previous.revision === revision;
+        const graphFile = registry.graphPath(revision);
+
+        // An old revision cannot gain today's source, even if formatting left its graph hash unchanged.
+        const historical = unchanged || existsSync(graphFile);
+
+        const capture = historical
+          ? unavailableSource(revision, "not_captured")
+          : yield* redactSourceArtifact(registry.home, sourceArtifact).pipe(
+              Effect.mapError((cause) => new RegistryError({ operation: "redact source", cause })),
+            );
+
+        yield* registrySync("store compiled artifacts", () => {
+          if (bundles.length > 0) {
+            mkdirSync(join(registry.home, "bundles"), { recursive: true, mode: 0o700 });
+          }
+
+          for (const bundle of bundles) {
+            storeBundlePin(registry.bundlePath(bundle.bundleHash), bundle.bytes);
+          }
+
+          storeGraphPin(graphFile, canonicalJson(graph));
+        });
+        yield* registry.pinSource(slug, capture);
+
+        if (unchanged) {
+          return previous;
+        }
+
+        const entry: SavedLoopy = {
+          version: 3,
+          slug,
+          graph,
+          revision,
+          bundles: bundles.map(({ nodeId, bundleHash }) => ({ nodeId, bundleHash })),
+          source: owner,
+          savedAt: new Date().toISOString(),
+        };
+
+        yield* registrySync("publish definition", () =>
+          writeFileAtomically(file, `${JSON.stringify(entry, null, 2)}\n`, 0o600),
+        );
+
+        return entry;
+      }),
+    (release) => registrySync("unlock definition", release).pipe(Effect.orDie),
+  );
 });
