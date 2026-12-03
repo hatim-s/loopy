@@ -89,6 +89,7 @@ export class SecretStore {
     }
 
     assertOwned(stats, "The secret directory");
+
     if (!repairPermissions) {
       return true;
     }
@@ -137,6 +138,7 @@ export class SecretStore {
       }
 
       assertOwned(stats, "The secret store");
+
       if (repairPermissions) {
         fchmodSync(fd, 0o600);
       }

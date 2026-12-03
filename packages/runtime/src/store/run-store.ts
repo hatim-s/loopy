@@ -296,15 +296,7 @@ export class SqlRunStore implements Store, DashboardReader {
   }
 
   runningCount() {
-    return this.query(
-      "runningCount",
-      ({ db }) =>
-        db
-          .query<{ count: number }, []>(
-            "SELECT COUNT(*) AS count FROM runs WHERE status IN ('running','pausing')",
-          )
-          .get()?.count ?? 0,
-    );
+    return this.query("runningCount", readRunningCount);
   }
 
   queryRuns(query: RunPageQuery) {
