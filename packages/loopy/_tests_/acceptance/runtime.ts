@@ -198,7 +198,7 @@ export class Runtime {
     });
   }
 
-  stop() {
+  stop(signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
     return Effect.uninterruptible(
       io("stop daemon", async () => {
         const child = this.child;
@@ -210,7 +210,7 @@ export class Runtime {
           return;
         }
 
-        child.kill("SIGTERM");
+        child.kill(signal);
         const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
 
         try {

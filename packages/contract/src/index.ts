@@ -132,6 +132,7 @@ export * from "./limits";
 
 export {
   canCancelRun,
+  canPauseRun,
   canResumeRun,
   cleanupRefusal,
   runMatchesQuery,

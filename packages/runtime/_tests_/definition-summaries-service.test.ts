@@ -5,6 +5,7 @@ import {
   decodeBoundary,
   definitionSummary,
   definitionSummarySchema,
+  emptyRunCounts,
   routes,
 } from "@loopy/contract";
 import { Effect } from "effect";
@@ -50,12 +51,9 @@ test("one grouped counts read lists a global once and each project definition in
     [f.b, "zero"],
   ]);
   expect(views.find((view) => view.slug === "shared")?.counts).toEqual({
+    ...emptyRunCounts(),
     queued: 1,
-    running: 0,
-    suspended: 0,
-    succeeded: 0,
     failed: 1,
-    cancelled: 0,
   });
   expect(views.find((view) => view.slug === "project")).toMatchObject({
     workspace: f.a,
@@ -64,14 +62,7 @@ test("one grouped counts read lists a global once and each project definition in
   expect(views.find((view) => view.slug === "project" && view.workspace === f.b)).toMatchObject({
     counts: { succeeded: 0, failed: 1 },
   });
-  expect(views.find((view) => view.slug === "zero")?.counts).toEqual({
-    queued: 0,
-    running: 0,
-    suspended: 0,
-    succeeded: 0,
-    failed: 0,
-    cancelled: 0,
-  });
+  expect(views.find((view) => view.slug === "zero")?.counts).toEqual(emptyRunCounts());
   expect(f.calls.lists).toEqual(
     new Map([
       [f.a, 1],

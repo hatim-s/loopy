@@ -372,6 +372,14 @@ export const routes = {
     body: startRunBodySchema,
     response: runViewSchema,
   },
+  pauseRun: {
+    method: "POST",
+    path: "/runs/:id/pause",
+    params: runParamsSchema,
+    query: emptySchema,
+    body: Schema.Undefined,
+    response: runViewSchema,
+  },
   resumeRun: {
     method: "POST",
     path: "/runs/:id/resume",

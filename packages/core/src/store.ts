@@ -49,6 +49,8 @@ export interface Store {
     at: string;
   }): Effect.Effect<WaitResolution, StorageError>;
   wakeRun(runId: string, at: string): Effect.Effect<WakeError | undefined, StorageError>;
+  pauseRun(runId: string): Effect.Effect<WakeError | undefined, StorageError>;
+  recoverPauses(): Effect.Effect<void, StorageError>;
   oldestEventSequence(): Effect.Effect<number | undefined, StorageError>;
   transactionEvents(txn: string, after: number): Effect.Effect<RuntimeEvent[], StorageError>;
   events(after: number, limit: number): Effect.Effect<RuntimeEvent[], StorageError>;
@@ -80,7 +82,9 @@ export interface Store {
     runId: string;
     token: string;
     effects: StoreEffect[];
-  }): Effect.Effect<void, StorageError | OwnershipError>;
+    /** A local turn may commit only this prefix when a pause wins the write race. */
+    settleCount?: number;
+  }): Effect.Effect<"applied" | "pausing", StorageError | OwnershipError>;
   getLogs(runId: string, after?: number, limit?: number): Effect.Effect<LogRecord[], StorageError>;
   dueRuns(now: string): Effect.Effect<RunRecord[], StorageError>;
   nextWakeAt(): Effect.Effect<string | undefined, StorageError>;

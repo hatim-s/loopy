@@ -12,6 +12,7 @@ import { runs } from "./commands/runs";
 import { save } from "./commands/save";
 import { schedule } from "./commands/schedule";
 import { secretsList, secretsRemove, secretsSet } from "./commands/secrets";
+import { stop } from "./commands/stop";
 import { types } from "./commands/types";
 import { ui } from "./commands/ui";
 
@@ -25,6 +26,7 @@ export const COMMANDS: readonly Command[] = [
   inspect,
   logs,
   hook,
+  stop,
   resume,
   cancel,
   schedule,

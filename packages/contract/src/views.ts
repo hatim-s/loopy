@@ -47,6 +47,8 @@ const runBaseSchema = struct({
 export const runViewSchema = Schema.Union([
   struct({ ...runBaseSchema.fields, status: Schema.Literal("queued") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("running") }),
+  struct({ ...runBaseSchema.fields, status: Schema.Literal("pausing") }),
+  struct({ ...runBaseSchema.fields, status: Schema.Literal("paused") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("cancelled") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("succeeded"), output: jsonSchema }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("failed"), error: Schema.String }),

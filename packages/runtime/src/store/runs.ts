@@ -13,10 +13,12 @@ import { leaseExpiresAt } from "./owner-policy";
 import { type RunRow, rowToRun } from "./rows";
 import { normalizeRun, utc } from "./timestamps";
 
-const RELEASE =
-  "UPDATE runs SET wake_at=CASE WHEN status='running' THEN ? ELSE wake_at END,status=CASE WHEN status='running' THEN 'suspended' ELSE status END,owner_token=NULL,owner_pid=NULL,owner_host=NULL,heartbeat_at=NULL,updated_at=? WHERE id=? AND owner_token=?";
+const RELEASE = `UPDATE runs SET wake_at=CASE status WHEN 'running' THEN ? WHEN 'pausing' THEN NULL ELSE wake_at END,
+  status=CASE status WHEN 'running' THEN 'suspended' WHEN 'pausing' THEN 'paused' ELSE status END,
+  owner_token=NULL,owner_pid=NULL,owner_host=NULL,heartbeat_at=NULL,updated_at=? WHERE id=? AND owner_token=?`;
 
-const WAKE = "UPDATE runs SET wake_at=?,updated_at=? WHERE id=?";
+const WAKE = `UPDATE runs SET status=CASE status WHEN 'paused' THEN 'suspended' ELSE status END,
+  wake_at=?,updated_at=? WHERE id=?`;
 
 export function readRun(ctx: SqlContext, runId: string): RunRow | undefined {
   return ctx.db.query<RunRow, [string]>("SELECT * FROM runs WHERE id=?").get(runId) ?? undefined;
@@ -32,23 +34,21 @@ export function requireRun(ctx: SqlContext, runId: string): RunRow {
   return row;
 }
 
-export function requireRunning(ctx: SqlContext, runId: string, token: string): RunRow {
+export function requireOwner(ctx: SqlContext, runId: string, token: string): RunRow {
   const row = requireRun(ctx, runId);
 
   if (row.owner_token !== token) {
     throw new OwnershipError(runId);
   }
 
-  if (row.status !== "running") {
-    throw new StoreRejectedError(
-      `Run '${row.id}' cannot transition from '${row.status}'. Claim a queued or suspended run first.`,
-    );
-  }
-
   return row;
 }
 
 type HeldBy = { host: string | null; pid: number | null; heartbeatAt: string };
+
+function canLoseOwner(status: RunRecord["status"]) {
+  return status === "running" || status === "suspended" || status === "pausing";
+}
 
 // A live local owner keeps its lease however late its heartbeat; any other owner loses it on expiry.
 function ownerLost(ctx: SqlContext, owner: HeldBy, now: number): boolean {
@@ -60,11 +60,7 @@ function ownerLost(ctx: SqlContext, owner: HeldBy, now: number): boolean {
 }
 
 export function isStale(ctx: SqlContext, row: RunRow, now: number): boolean {
-  if (
-    (row.status !== "running" && row.status !== "suspended") ||
-    row.owner_token === null ||
-    row.heartbeat_at === null
-  ) {
+  if (!canLoseOwner(row.status) || row.owner_token === null || row.heartbeat_at === null) {
     return false;
   }
 
@@ -76,11 +72,7 @@ export function isStale(ctx: SqlContext, row: RunRow, now: number): boolean {
 }
 
 export function isStaleRun(ctx: SqlContext, run: RunRecord, now: number): boolean {
-  return (
-    (run.status === "running" || run.status === "suspended") &&
-    run.owner !== undefined &&
-    ownerLost(ctx, run.owner, now)
-  );
+  return canLoseOwner(run.status) && run.owner !== undefined && ownerLost(ctx, run.owner, now);
 }
 
 export function emitRun(
@@ -122,13 +114,15 @@ export function insertRun(write: SqlWrite, input: RunRecord): void {
   emitRun(write, run.id, "created");
 }
 
-// Releasing a running owner suspends the run, due now, whether the owner left or went stale.
-function releaseOwner(write: SqlWrite, previous: RunRow): void {
+// Releasing an owner leaves interrupted work due unless a pause was requested.
+export function releaseOwner(write: SqlWrite, previous: RunRow): void {
   write.db.query(RELEASE).run(write.at, write.at, previous.id, previous.owner_token);
   emitRun(write, previous.id, "released");
 
   if (previous.status === "running") {
     emitRun(write, previous.id, "suspended");
+  } else if (previous.status === "pausing") {
+    emitRun(write, previous.id, "paused");
   }
 }
 
@@ -148,7 +142,7 @@ export function claimRun(write: SqlWrite, runId: string, token: string): RunReco
   if (claimed.changes !== 1) {
     const row = requireRun(write, runId);
 
-    if (row.owner_token !== null) {
+    if (row.owner_token !== null || row.status === "paused" || row.status === "pausing") {
       throw new OwnershipError(runId);
     }
 
@@ -181,13 +175,21 @@ export function wakeRun(write: SqlWrite, runId: string, at: string): WakeError |
     return "not_claimable";
   }
 
-  markWoken(write, runId, at);
-}
-
-// A resolved hook wakes its run whether or not an activation owns it.
-export function markWoken(write: SqlWrite, runId: string, at: string): void {
   write.db.query(WAKE).run(utc(at), write.at, runId);
   emitRun(write, runId, "woken");
+}
+
+// Record hook results while paused, but leave the run parked until an explicit resume.
+export function markWoken(write: SqlWrite, runId: string, at: string): void {
+  const changed = write.db
+    .query(
+      "UPDATE runs SET wake_at=?,updated_at=? WHERE id=? AND status NOT IN ('paused','pausing')",
+    )
+    .run(utc(at), write.at, runId);
+
+  if (changed.changes === 1) {
+    emitRun(write, runId, "woken");
+  }
 }
 
 export function heartbeatRun(write: SqlWrite, runId: string, token: string): boolean {

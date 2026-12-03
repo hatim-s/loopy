@@ -120,7 +120,7 @@ test(`signal between activation reload and suspension remains due and completes`
         );
       }
 
-      yield* apply(batch);
+      return yield* apply(batch);
     });
 
   expect(

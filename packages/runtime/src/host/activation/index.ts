@@ -16,7 +16,7 @@ import { type ActivationWorkCleanupFailed, makeActivationWork } from "./work";
 
 export type ActivationOptions = { store: Store; executor: Executor; runId: string; graph: Graph };
 
-export type ActivationResult = RunOutcome | { status: "suspended" };
+export type ActivationResult = RunOutcome | { status: "suspended" | "paused" };
 
 export type ActivationError =
   | StorageError
@@ -51,7 +51,14 @@ function drive(options: ActivationOptions, turn: TurnOptions) {
                   return { status: "suspended" } as const;
                 }
 
-                yield* work.dispatch(next, deadline);
+                if (disposition.kind === "pausing") {
+                  if (!(yield* work.hasAdmittedWork)) {
+                    return { status: "paused" } as const;
+                  }
+                } else {
+                  yield* work.dispatch(next, deadline);
+                }
+
                 event = yield* work.next;
               }
             }),

@@ -17,7 +17,6 @@ import {
   type RuntimeEvent,
   type Schedule,
   type Store,
-  type StoreEffect,
 } from "@loopy/core";
 import { Clock, Effect } from "effect";
 import { applyBatch } from "./apply";
@@ -54,6 +53,7 @@ import {
 } from "./query/runs";
 import { acquireRateLimit } from "./rate-limits";
 import { rowToRun } from "./rows";
+import { pauseRun, recoverPauses } from "./run-pauses";
 import {
   claimRun,
   heartbeatRun,
@@ -80,14 +80,7 @@ import {
 } from "./schedules";
 import { initializeSchema } from "./schema/fresh";
 import { utc } from "./timestamps";
-import {
-  readDueTurns,
-  readNextTurnAt,
-  readRunningCount,
-  readStrandedTurns,
-  readTurnErrors,
-  saveTurn,
-} from "./turns";
+import { readDueTurns, readNextTurnAt, readStrandedTurns, readTurnErrors, saveTurn } from "./turns";
 import { readWaits, resolveWait } from "./waits";
 
 export const DEFAULT_LEASE_MS = 60_000;
@@ -204,6 +197,14 @@ export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
     return this.write("wakeRun", (write) => wakeRun(write, runId, at));
   }
 
+  pauseRun(runId: string) {
+    return this.write("pauseRun", (write) => pauseRun(write, runId));
+  }
+
+  recoverPauses() {
+    return this.write("recoverPauses", recoverPauses);
+  }
+
   heartbeat(runId: string, token: string) {
     return this.write("heartbeat", (write) => heartbeatRun(write, runId, token));
   }
@@ -228,7 +229,7 @@ export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
     return this.query("getNodeRuns", (ctx) => readNodes(ctx, runId));
   }
 
-  apply(batch: { runId: string; token: string; effects: StoreEffect[] }) {
+  apply(batch: Parameters<Store["apply"]>[0]) {
     return this.ownedWrite("apply", (write) => applyBatch(write, batch));
   }
 
@@ -317,7 +318,15 @@ export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
   }
 
   runningCount() {
-    return this.query("runningCount", readRunningCount);
+    return this.query(
+      "runningCount",
+      ({ db }) =>
+        db
+          .query<{ count: number }, []>(
+            "SELECT COUNT(*) AS count FROM runs WHERE status IN ('running','pausing')",
+          )
+          .get()?.count ?? 0,
+    );
   }
 
   queryRuns(query: RunPageQuery) {
