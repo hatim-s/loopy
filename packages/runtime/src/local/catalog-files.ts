@@ -1,9 +1,10 @@
 import { mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { decodeBoundary, LOCAL_MAX_REQUEST_BYTES, savedLoopySchema } from "@loopy/contract";
+import { boundaryOptions, LOCAL_MAX_REQUEST_BYTES, savedLoopySchema } from "@loopy/contract";
 import { canonicalJson, errnoCode, isRecord, validateSlug } from "@loopy/core";
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 import { acquireFileLock, publishExclusive, readRegularFile } from "../os";
+import { decodeLegacyV3Registration } from "./legacy-catalog";
 
 export function registrationPath(directory: string, slug: string): string {
   validateSlug(slug);
@@ -52,7 +53,7 @@ export function migrationRequired(file: string) {
   );
 }
 
-const decodeCurrent = decodeBoundary(savedLoopySchema);
+const decodeCurrent = Schema.decodeUnknownResult(savedLoopySchema, boundaryOptions);
 
 const isVersion = Schema.is(Schema.Int);
 
@@ -63,15 +64,29 @@ export function decodeRegistration(file: string, text: string) {
     throw migrationRequired(file);
   }
 
-  if (raw.version !== 3) {
-    return {
+  const legacy = () =>
+    ({
       kind: "legacy",
       version: isVersion(raw.version) ? raw.version : null,
       raw,
-    } as const;
+    }) as const;
+
+  if (raw.version !== 3) {
+    return legacy();
   }
 
-  const entry = decodeCurrent(raw);
+  const decoded = decodeCurrent(raw);
+
+  if (Result.isFailure(decoded)) {
+    // Early version 3 registrations (such as graphs with warnings: []) stay list-safe for migration.
+    if (Result.isSuccess(decodeLegacyV3Registration(raw))) {
+      return legacy();
+    }
+
+    throw decoded.failure;
+  }
+
+  const entry = decoded.success;
   const slug = basename(file, ".json");
   validateSlug(entry.slug);
 
