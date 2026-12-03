@@ -1,14 +1,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { generatedBranch, targetIdentity } from "../publication";
-import { snapshotFiles } from "../snapshot";
+import { blobSha, type Snapshot, snapshotFiles } from "../snapshot";
 import { planSync, sourceFiles, targetFiles } from "../sync";
 
 export default function plan(input: {
   branchName: string;
   sourceSha: string;
-  source: string;
-  target: string;
+  source: Snapshot;
+  target: Snapshot;
   scratch: string;
   dryRun: boolean;
 }) {
@@ -34,5 +34,6 @@ export default function plan(input: {
     branchName: generatedBranch(branchName),
     changed: changes.map(({ path }) => path),
     edits,
+    blobs: changes.map(({ path, contents }) => ({ path, hash: blobSha(Buffer.from(contents)) })),
   };
 }

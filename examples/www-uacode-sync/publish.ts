@@ -2,6 +2,7 @@ import {
   branch,
   code,
   eq,
+  fail,
   finally_,
   format,
   git,
@@ -13,10 +14,11 @@ import {
   type Ref,
   sh,
   subgraph,
+  uuid,
 } from "loopy";
 import { writeRetry, writeTimeout } from "../options";
 import { pushUacode } from "../uacode-push";
-import { removeWorktree, reserveWorktree } from "../worktree";
+import { createWorktree, removeWorktree, reserveWorktree } from "../worktree";
 import { stage } from "./stage";
 
 const updatePullRequest = subgraph(
@@ -101,6 +103,7 @@ export const publishBranch = subgraph(
     sourceSha,
     changed,
     edits,
+    blobs,
     targetPaths,
     observed,
     hasObserved,
@@ -114,6 +117,7 @@ export const publishBranch = subgraph(
     sourceSha: Ref<string>;
     changed: Ref<string[]>;
     edits: Ref<string>;
+    blobs: Ref<Json[]>;
     targetPaths: Ref<string[]>;
     observed: Ref<Json>;
     hasObserved: Ref<boolean>;
@@ -127,7 +131,7 @@ export const publishBranch = subgraph(
           cwd: "string",
           checkout: "string",
           observedTree: "string",
-          refspec: "string",
+          destinationRef: "string",
           lease: "string",
           message: "string",
           title: "string",
@@ -160,14 +164,12 @@ export const publishBranch = subgraph(
         ),
       no: () => null,
     });
-    const cwd = reserveWorktree(repository, publication.get("cwd"));
+    const owner = uuid();
+    const cwd = reserveWorktree(repository, publication.get("cwd"), owner);
 
     return finally_(
       () => {
-        git.worktree.add(
-          { args: [cwd, checkout], flags: { detach: true } },
-          { cwd: repository, label: "create-worktree", retry: writeRetry, timeout: writeTimeout },
-        );
+        createWorktree(repository, cwd, checkout, owner);
         branch(eq(hasObserved, true), {
           yes: () => {
             sh(["git", "merge", "--no-commit", "--no-ff", "-s", "ours", base], {
@@ -200,7 +202,7 @@ export const publishBranch = subgraph(
           },
           { concurrency: 1, onError: "fail" },
         );
-        const tree = stage({ cwd, base, paths: targetPaths });
+        const tree = stage({ cwd, base, paths: targetPaths, blobs });
         branch(or(eq(hasObserved, false), ne(tree, publication.get("observedTree"))), {
           yes: () => {
             git.commit(
@@ -213,14 +215,38 @@ export const publishBranch = subgraph(
               },
             );
 
-            sh(["git", "merge-base", "--is-ancestor", checkout, "HEAD"], {
+            const head = git.revParse(
+              { args: ["HEAD"] },
+              { cwd, label: "committed-head", retry: writeRetry, timeout: writeTimeout },
+            );
+
+            const committedTree = git.revParse(
+              { args: [format("{head}{peel}", { head, peel: "^{tree}" })] },
+              { cwd, label: "committed-tree", retry: writeRetry, timeout: writeTimeout },
+            );
+
+            branch(eq(committedTree, tree), {
+              yes: () => null,
+              no: () =>
+                fail(
+                  "The commit differs from the verified staged tree. Inspect the checkout hooks.",
+                ),
+            });
+            sh(["git", "merge-base", "--is-ancestor", checkout, head], {
               cwd,
               label: "verify-push-ancestry",
               retry: writeRetry,
               timeout: writeTimeout,
             });
 
-            return pushUacode(cwd, publication.get("refspec"), publication.get("lease"));
+            return pushUacode(
+              cwd,
+              format("{head}:{destination}", {
+                head,
+                destination: publication.get("destinationRef"),
+              }),
+              publication.get("lease"),
+            );
           },
           no: () => null,
         });
@@ -234,7 +260,7 @@ export const publishBranch = subgraph(
           url: existingUrl,
         });
       },
-      () => removeWorktree(repository, cwd),
+      () => removeWorktree(repository, cwd, owner),
     );
   },
 );

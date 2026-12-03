@@ -53,7 +53,7 @@ export const readSnapshot = subgraph(
   (repo: Repo, sha: Ref<string>, paths: Ref<string[]>, scratch: Ref<string>) => {
     const directory = format("{scratch}/{repo}-{sha}", { scratch, repo, sha });
 
-    sh(
+    const result = sh(
       [
         "sh",
         "-c",
@@ -62,16 +62,14 @@ directory="$1"
 endpoint="$2"
 sha="$3"
 shift 3
-if [ -f "$directory/.complete" ]; then
-  exit 0
-fi
 mkdir -p -- "$directory"
 for path do
   file="$directory/$path"
   mkdir -p -- "\${file%/*}"
   gh api -H "Accept: application/vnd.github.raw+json" "$endpoint/$path?ref=$sha" > "$file"
 done
-touch "$directory/.complete"`,
+cd -- "$directory"
+git hash-object --no-filters -- "$@"`,
         "download-snapshot",
         directory,
         format("repos/unify-apps/{repo}/contents", { repo }),
@@ -81,6 +79,6 @@ touch "$directory/.complete"`,
       { label: "read-files", retry: readRetry, timeout: readTimeout },
     );
 
-    return directory;
+    return { directory, hashes: result.get("stdout") };
   },
 );

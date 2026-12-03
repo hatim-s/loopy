@@ -12,12 +12,13 @@ import {
   sh,
   size,
   subgraph,
+  uuid,
 } from "loopy";
 import { codexExec } from "../codex";
 import { readRetry, readTimeout, writeRetry, writeTimeout } from "../options";
 
 import { pushUacode } from "../uacode-push";
-import { removeWorktree, reserveWorktree } from "../worktree";
+import { createWorktree, removeWorktree, reserveWorktree } from "../worktree";
 
 const publish = subgraph(
   "publish",
@@ -132,14 +133,12 @@ export const apply = subgraph(
     worktree: Ref<string>,
     prompt: Ref<string>,
   ) => {
-    const cwd = reserveWorktree(repository, worktree);
+    const owner = uuid();
+    const cwd = reserveWorktree(repository, worktree, owner);
 
     return finally_(
       () => {
-        git.worktree.add(
-          { args: [cwd, base], flags: { detach: true } },
-          { cwd: repository, label: "create-worktree", retry: writeRetry, timeout: writeTimeout },
-        );
+        createWorktree(repository, cwd, base, owner);
 
         const result = codexExec(
           {
@@ -172,7 +171,7 @@ export const apply = subgraph(
           checks: summary.get("checks"),
         };
       },
-      () => removeWorktree(repository, cwd),
+      () => removeWorktree(repository, cwd, owner),
     );
   },
 );

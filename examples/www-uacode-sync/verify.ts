@@ -1,13 +1,6 @@
-import { createHash } from "node:crypto";
 import { object, parse, string } from "./json-edit";
-import { snapshotFiles } from "./snapshot";
+import { blobSha, type Snapshot, snapshotFiles } from "./snapshot";
 import { planSync, sourceFiles, targetFiles } from "./sync";
-
-export function blobSha(contents: string) {
-  const bytes = Buffer.from(contents);
-
-  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
-}
 
 function comparisonFiles(stdout: string) {
   const comparison = object(parse(stdout), "GitHub comparison");
@@ -33,8 +26,8 @@ export default function verifyExisting(input: {
   sha: string;
   tree: string;
   sourceSha: string;
-  source: string;
-  target: string;
+  source: Snapshot;
+  target: Snapshot;
   comparison: string;
 }) {
   const { sha, tree, sourceSha, source, target, comparison } = input;
@@ -53,7 +46,11 @@ export default function verifyExisting(input: {
     files.some((file) => {
       const planned = changes.find((change) => change.path === file.path);
 
-      return !planned || file.status !== "modified" || file.sha !== blobSha(planned.contents);
+      return (
+        !planned ||
+        file.status !== "modified" ||
+        file.sha !== blobSha(Buffer.from(planned.contents))
+      );
     })
   ) {
     throw new Error("Refusing to update a sync branch with manual tree edits. Review it manually.");

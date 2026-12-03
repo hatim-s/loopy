@@ -71,11 +71,14 @@ export default loopy("www-uacode-sync", {
     const sourcePaths = options.get("sourceFiles");
     const targetPaths = options.get("targetFiles");
 
-    const scratch = code("create-scratch", {
+    const runDirectory = code("create-scratch", {
       in: {},
       out: { kind: "value", type: "string" },
       module: "./nodes/create-scratch.ts",
     });
+
+    // Git excludes .git paths even when the bundle workspace is a linked checkout.
+    const scratch = format("{runDirectory}/.git", { runDirectory });
 
     return finally_(
       () => {
@@ -92,7 +95,12 @@ export default loopy("www-uacode-sync", {
               in: { sourceSha, branchName: targetBranch, source, target, scratch, dryRun },
               out: {
                 kind: "record",
-                fields: { branchName: "string", changed: "string[]", edits: "string" },
+                fields: {
+                  branchName: "string",
+                  changed: "string[]",
+                  edits: "string",
+                  blobs: "json[]",
+                },
               },
               module: "./nodes/plan.ts",
             });
@@ -185,6 +193,7 @@ export default loopy("www-uacode-sync", {
                       sourceSha,
                       changed,
                       edits: plan.get("edits"),
+                      blobs: plan.get("blobs"),
                       targetPaths,
                       observed,
                       hasObserved: found,
@@ -205,7 +214,7 @@ export default loopy("www-uacode-sync", {
       },
       () =>
         code("remove-scratch", {
-          in: { scratch },
+          in: { scratch: runDirectory },
           out: { kind: "value", type: "json" },
           module: "./nodes/remove-scratch.ts",
         }),

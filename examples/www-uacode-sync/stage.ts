@@ -1,9 +1,19 @@
-import { code, git, type Ref, sh, subgraph } from "loopy";
+import { code, git, type Json, type Ref, sh, subgraph } from "loopy";
 import { readRetry, readTimeout, writeRetry, writeTimeout } from "../options";
 
 export const stage = subgraph(
   "stage",
-  ({ cwd, base, paths }: { cwd: Ref<string>; base: Ref<string>; paths: Ref<string[]> }) => {
+  ({
+    cwd,
+    base,
+    paths,
+    blobs,
+  }: {
+    cwd: Ref<string>;
+    base: Ref<string>;
+    paths: Ref<string[]>;
+    blobs: Ref<Json[]>;
+  }) => {
     const diff = git.diffNames(
       { revisions: [base] },
       {
@@ -39,10 +49,39 @@ export const stage = subgraph(
       timeout: writeTimeout,
     });
 
-    return code("tree-sha", {
+    const sha = code("tree-sha", {
       in: { stdout: tree.get("stdout") },
       out: { kind: "value", type: "string" },
       module: "./nodes/trim.ts",
     });
+
+    const staged = sh(
+      [
+        "git",
+        "diff-tree",
+        "--raw",
+        "--no-commit-id",
+        "--no-renames",
+        "--no-abbrev",
+        "-r",
+        "-z",
+        base,
+        sha,
+      ],
+      {
+        cwd,
+        label: "staged-blobs",
+        retry: readRetry,
+        timeout: readTimeout,
+      },
+    );
+
+    code("check-staged-blobs", {
+      in: { raw: staged.get("stdout"), blobs },
+      out: { kind: "value", type: "json" },
+      module: "./nodes/check-staged-blobs.ts",
+    });
+
+    return sha;
   },
 );
