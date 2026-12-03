@@ -29,10 +29,13 @@ const executeQuery = Effect.fn(function* (
   const target =
     query.home === undefined && query.cwd === undefined
       ? context
-      : yield* resolveContext({
-          home: query.home ?? context.home,
-          cwd: query.cwd ?? context.cwd,
-        }).pipe(Effect.catch(() => Effect.succeed(undefined)));
+      : yield* resolveContext(
+          {
+            home: query.home ?? context.home,
+            cwd: query.cwd ?? context.cwd,
+          },
+          "allow-missing",
+        ).pipe(Effect.catch(() => Effect.succeed(undefined)));
 
   if (query.kind === "slugs") {
     const loopies = target ? yield* fetchLoopies(target) : null;

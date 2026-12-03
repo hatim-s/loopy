@@ -299,10 +299,15 @@ export function scanCompletion(
   const located = locate(commands, before);
 
   // Keep the cursor in argv so a space-separated option can consume it as its value.
+  const prefix = [...before, ""];
+  const scan = (words: readonly string[]) => scanArguments(located, words, before.length);
+
+  // An unfinished option after the cursor should not suppress valid completions before it.
   const parsed = Effect.runSync(
-    scanArguments(located, [...before, "", ...after], before.length).pipe(
-      Effect.catch(() => Effect.succeed(undefined)),
-    ),
+    (after.length
+      ? scan([...prefix, ...after]).pipe(Effect.catch(() => scan(prefix)))
+      : scan(prefix)
+    ).pipe(Effect.catch(() => Effect.succeed(undefined))),
   );
 
   return parsed && { ...parsed, command: located.command, options: located.options };

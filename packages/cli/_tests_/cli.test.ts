@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
 import { localDaemon, Registry, readDaemonFile } from "@loopy/runtime/local";
@@ -260,7 +260,11 @@ test("HTTP schedule enable, disable and off persist their state", async () => {
 
 test("a recorded schedule can be retired after its workspace is deleted", async () => {
   const f = await graphFixture();
-  const workspace = join(f.cwd, "removed");
+  const parent = join(f.cwd, "workspaces");
+  const alias = join(f.cwd, "linked-workspaces");
+  mkdirSync(parent);
+  symlinkSync(parent, alias, "dir");
+  const workspace = join(alias, "removed");
   mkdirSync(workspace);
   expect((await cli(f, "save", f.file)).code).toBe(0);
   const args = ["--cwd", workspace, "schedule", "compiled"];
@@ -268,6 +272,21 @@ test("a recorded schedule can be retired after its workspace is deleted", async 
     0,
   );
   rmdirSync(workspace);
+
+  const slugs = await cli(
+    f,
+    "__complete",
+    "bash",
+    "4",
+    "--",
+    "loopy",
+    "--cwd",
+    workspace,
+    "schedule",
+    "comp",
+  );
+
+  expect(slugs.stdout.trim()).toBe("compiled");
   expect((await cli(f, ...args, "--disable")).code).toBe(0);
   expect((await cli(f, ...args, "--off")).code).toBe(0);
   expect(await Effect.runPromise(f.store.listSchedules())).toEqual([]);

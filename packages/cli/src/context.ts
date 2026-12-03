@@ -1,10 +1,10 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import { errnoCode } from "@loopy/core";
 import { defaultHome } from "@loopy/runtime/local";
+import { canonicalPath } from "@loopy/runtime/os";
 import { Effect } from "effect";
 import type { OptionSpec, OptionValues } from "./command";
-import { cliIO } from "./errors";
+import { cliIO, cliSync } from "./errors";
 
 export const GLOBAL_OPTIONS = {
   home: {
@@ -45,13 +45,9 @@ export const resolveContext = Effect.fn(function* (
   const home = resolve(globals.home ?? defaultHome());
   const candidate = resolve(globals.cwd ?? process.cwd());
 
-  const cwd = yield* cliIO(() => realpath(candidate)).pipe(
-    Effect.catch((error) =>
-      cwdPolicy === "allow-missing" && errnoCode(error.cause) === "ENOENT"
-        ? Effect.succeed(candidate)
-        : Effect.fail(error),
-    ),
-  );
+  const cwd = yield* cwdPolicy === "allow-missing"
+    ? cliSync(() => canonicalPath(candidate))
+    : cliIO(() => realpath(candidate));
 
   return { home, cwd } satisfies Context;
 });

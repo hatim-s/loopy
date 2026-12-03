@@ -2,7 +2,6 @@ import {
   chmodSync,
   closeSync,
   constants,
-  existsSync,
   fstatSync,
   fsyncSync,
   linkSync,
@@ -18,7 +17,17 @@ import { basename, dirname, join, resolve } from "node:path";
 import { errnoCode } from "@loopy/core";
 
 export function canonicalPath(path: string): string {
-  return existsSync(path) ? realpathSync(path) : resolve(path);
+  const absolute = resolve(path);
+
+  try {
+    return realpathSync(absolute);
+  } catch (error) {
+    if (errnoCode(error) !== "ENOENT" || dirname(absolute) === absolute) {
+      throw error;
+    }
+
+    return join(canonicalPath(dirname(absolute)), basename(absolute));
+  }
 }
 
 /** Makes completed renames, links and unlinks in a directory survive a crash. */

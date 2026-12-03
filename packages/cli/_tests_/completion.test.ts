@@ -229,6 +229,20 @@ test("analyzeCompletion handles commands, subcommands, choices, prefixes, and no
     expect(values).not.toContain("__complete");
   }
 
+  const beforeRun = analyzeCompletion(COMMANDS, "zsh", 1, [
+    "loopy",
+    "--",
+    "run",
+    "my-script",
+    "--dry-run",
+    "true",
+  ]);
+
+  expect(
+    beforeRun.kind === "static" && beforeRun.candidates.some(({ value }) => value === "--home"),
+  ).toBe(true);
+  expect(analyzeCompletion(COMMANDS, "bash", 2, ["loopy", "run", "", "--cwd"]).kind).toBe("slugs");
+
   expect(analyzeCompletion(COMMANDS, "zsh", 2, ["loopy", "daemon", "s"])).toEqual({
     kind: "static",
     candidates: [{ value: "status", description: expect.any(String) }],

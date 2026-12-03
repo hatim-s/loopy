@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { errorMessage, type RunRecord } from "@loopy/core";
 import type { Cause } from "effect";
@@ -6,7 +7,7 @@ import { LocalExecutor } from "../../executor";
 import { makeDaemon, PreparationError, ScheduleDefinitionError } from "../../host";
 import { tryPidLock } from "../../os";
 import { requireDefinition } from "../../service";
-import type { SqlRunStore } from "../../store";
+import { openRunStore, type SqlRunStore } from "../../store";
 import { Registry } from "../registry";
 import { startServer } from "../server/start-server";
 import { makeLocalService } from "../service";
@@ -36,8 +37,23 @@ type DaemonOptions = {
   onError?: (cause: Cause.Cause<unknown>, run?: RunRecord) => void;
 };
 
-/** The caller's scope must outlive requests and close before the store scope. */
-export const localDaemon = (options: DaemonOptions) =>
+function claimDaemonHome(home: string) {
+  const lock = tryPidLock(join(home, "daemon.lock"));
+
+  if (lock.kind === "held") {
+    throw new Error(
+      `A daemon is already running for this home (PID ${lock.pid}). Use loopy ui to open it.`,
+    );
+  }
+
+  if (lock.kind === "starting") {
+    throw new Error("Another daemon is starting for this home. Use loopy ui to open it.");
+  }
+
+  return lock.release;
+}
+
+const composeDaemon = (options: DaemonOptions, scopeOwnsLock: boolean) =>
   Effect.gen(function* () {
     const registry = yield* Registry.make(options.home).pipe(
       Effect.mapError(
@@ -106,20 +122,10 @@ export const localDaemon = (options: DaemonOptions) =>
             throw new Error("This daemon has stopped. Create a new daemon scope.");
           }
 
-          // The lock outlives a crashed owner, so a dead daemon never blocks the next one.
-          const lock = tryPidLock(join(options.home, "daemon.lock"));
-
-          if (lock.kind === "held") {
-            throw new Error(
-              `A daemon is already running for this home (PID ${lock.pid}). Use loopy ui to open it.`,
-            );
+          if (!scopeOwnsLock) {
+            releaseLock = claimDaemonHome(options.home);
           }
 
-          if (lock.kind === "starting") {
-            throw new Error("Another daemon is starting for this home. Use loopy ui to open it.");
-          }
-
-          releaseLock = lock.release;
           // Discovery is published after the listener binds, so it always names a live port.
           server = startServer({
             ...options,
@@ -210,3 +216,31 @@ export const localDaemon = (options: DaemonOptions) =>
       run: Effect.andThen(start, daemon.run),
     };
   });
+
+/** Compose a daemon with a caller-owned store. The daemon scope closes before the store scope. */
+export const localDaemon = (options: DaemonOptions) => composeDaemon(options, false);
+
+/** The foreground owner holds the home lock from before SQLite migration until the store closes. */
+export const runLocalDaemon = (
+  options: Omit<DaemonOptions, "store"> & { leaseMs?: number },
+  onStarted: (url: string) => void,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.try({
+          try: () => {
+            mkdirSync(options.home, { recursive: true, mode: 0o700 });
+
+            return claimDaemonHome(options.home);
+          },
+          catch: (cause) => new LocalDaemonError({ operation: "start", reason: "failed", cause }),
+        }),
+        (release) => Effect.sync(release),
+      );
+      const store = yield* openRunStore(options.home, { leaseMs: options.leaseMs });
+      const daemon = yield* composeDaemon({ ...options, store }, true);
+      onStarted(yield* daemon.start);
+      yield* daemon.run;
+    }),
+  );
