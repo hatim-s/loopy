@@ -1,20 +1,44 @@
-import { createHash } from "node:crypto";
-import { readCommit, readSnapshot, readTree } from "./github";
-import { planSync, sourceFiles, syncMetadata, targetFiles } from "./sync";
+import { object, parse, string } from "./json-edit";
+import { blobSha, type Snapshot, snapshotFiles } from "./snapshot";
+import { planSync, sourceFiles, targetFiles } from "./sync";
 
-export function blobSha(contents: string) {
-  const bytes = Buffer.from(contents);
+function comparisonFiles(stdout: string) {
+  const comparison = object(parse(stdout), "GitHub comparison");
 
-  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+  if (!Array.isArray(comparison.files) || comparison.files.length >= 300) {
+    throw new Error(
+      "Cannot verify a missing or truncated comparison. Review the generated branch manually.",
+    );
+  }
+
+  return comparison.files.map((value) => {
+    const file = object(value, "comparison file");
+
+    return {
+      path: string(file.filename, "comparison filename"),
+      sha: string(file.sha, "comparison blob SHA"),
+      status: string(file.status, "comparison status"),
+    };
+  });
 }
 
-export async function verifyExisting(sha: string) {
-  const commit = await readCommit(sha);
-  const metadata = syncMetadata(commit.message);
-  const source = await readSnapshot("www", metadata.source, sourceFiles);
-  const target = await readSnapshot("uacode", metadata.base, targetFiles);
-  const changes = planSync(source, target, metadata.source);
-  const files = await readTree(metadata.base, sha);
+export default function verifyExisting(input: {
+  sha: string;
+  tree: string;
+  sourceSha: string;
+  source: Snapshot;
+  target: Snapshot;
+  comparison: string;
+}) {
+  const { sha, tree, sourceSha, source, target, comparison } = input;
+
+  const changes = planSync(
+    snapshotFiles(source, sourceFiles),
+    snapshotFiles(target, targetFiles),
+    sourceSha,
+  );
+
+  const files = comparisonFiles(comparison);
 
   if (
     files.length !== changes.length ||
@@ -22,11 +46,15 @@ export async function verifyExisting(sha: string) {
     files.some((file) => {
       const planned = changes.find((change) => change.path === file.path);
 
-      return !planned || file.status !== "modified" || file.sha !== blobSha(planned.contents);
+      return (
+        !planned ||
+        file.status !== "modified" ||
+        file.sha !== blobSha(Buffer.from(planned.contents))
+      );
     })
   ) {
     throw new Error("Refusing to update a sync branch with manual tree edits. Review it manually.");
   }
 
-  return { sha, tree: commit.tree };
+  return { sha, tree };
 }

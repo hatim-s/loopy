@@ -64,7 +64,12 @@ for (const secret of ['quote"and\nnewline', "42"]) {
     expect(result).toEqual({
       kind: "succeeded",
       output: { secret: "[redacted]", nested: ["[redacted]"], number: 42 },
-      logs: [{ message: "[redacted]", data: { nested: ["[redacted]", "[redacted]"] } }],
+      logs: [
+        {
+          message: "[redacted]",
+          data: { nested: ["[redacted]", "[redacted]"] },
+        },
+      ],
     });
   });
 }
@@ -103,7 +108,10 @@ test("escaped and doubly nested secrets are masked in complete records and at ev
 });
 
 test("complete log records keep keys and values that end in a secret prefix", () => {
-  const record = { message: "status", data: { s: 1, su: 2, sup: 3, kept: "pass" } };
+  const record = {
+    message: "status",
+    data: { s: 1, su: 2, sup: 3, kept: "pass" },
+  };
 
   for (const failure of [undefined, { code: "output_limit" as const, message: "Capture limit" }]) {
     const result = bundleResult(
@@ -160,7 +168,44 @@ test("the runner turns console output into logs and keeps author stdout apart fr
       { message: "module loaded", data: null },
       { message: "ready", data: { value: 42 } },
       { message: "captured", data: null },
-      ...["debug", "trace", "table", "dir"].map((message) => ({ message, data: null })),
+      ...["debug", "trace", "table", "dir"].map((message) => ({
+        message,
+        data: null,
+      })),
     ]),
   );
+});
+
+test("a thrown module error is available in the run diagnostic after redaction", async () => {
+  const root = qualityTestRoot("runner-failure");
+  const module = join(root, "throws.ts");
+  const runner = join(root, "runner.ts");
+  await writeFile(
+    module,
+    'export default () => { throw new Error("Invalid summary for test-token"); };',
+  );
+  await writeFile(runner, runnerSource(module, "default", "code"));
+
+  const child = Bun.spawn([process.execPath, runner], {
+    cwd: root,
+    stdin: new Blob(["{}"]),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+
+  expect(exitCode).toBe(1);
+  const result = bundleResult({ stdout, stderr, exitCode }, secretRedactor(["test-token"]));
+  expect(result).toMatchObject({
+    kind: "failed",
+    error: {
+      message: expect.stringContaining("Invalid summary for [redacted]"),
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("test-token");
 });

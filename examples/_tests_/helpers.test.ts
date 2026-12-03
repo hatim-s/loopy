@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { requestSchema } from "../uacode-asset-sync/request";
+import { validateRequest } from "../uacode-asset-sync/request";
 import {
   type Files,
   object,
@@ -53,6 +53,7 @@ test("strips the maintainer-only note from the canonical Workflow Agent prompt",
 test("reuses the single open generated sync PR for its base across source SHA changes", () => {
   const mainCandidate = {
     url: "https://github.com/unify-apps/uacode/pull/48961",
+    isCrossRepository: false,
     headRefName: "chore/www-agent-assets-ed6ab8d6-main",
   };
 
@@ -60,10 +61,12 @@ test("reuses the single open generated sync PR for its base across source SHA ch
     mainCandidate,
     {
       url: "https://github.com/unify-apps/uacode/pull/123",
+      isCrossRepository: false,
       headRefName: "feature/something-main",
     },
     {
       url: "https://github.com/unify-apps/uacode/pull/48962",
+      isCrossRepository: false,
       headRefName: "chore/www-agent-assets-ed6ab8d6-uat",
     },
   ];
@@ -183,7 +186,11 @@ test("rejects malformed asset-specific frontmatter instead of replacing its name
 
 test("generated metadata rejects unknown commits and truncated PR lists", () => {
   const base = "a".repeat(40);
-  expect(syncMetadata(syncCommitMessage(sourceSha, base))).toEqual({ source: sourceSha, base });
+  expect(syncMetadata(syncCommitMessage(sourceSha, base))).toEqual({
+    source: sourceSha,
+    base,
+    target: undefined,
+  });
   expect(() => syncMetadata("manual commit")).toThrow("unrecognized");
   expect(() => parsePullRequests(JSON.stringify(Array(500).fill({})))).toThrow("complete list");
 });
@@ -286,7 +293,7 @@ test("asset request rejects malformed identities, paths and options", () => {
     assets: [{ assetClass: "WORKFLOW_DEFINITION", assetId: "fixture" }],
   };
 
-  expect(requestSchema["~standard"].validate(input).value?.feature).toBe("ai-agents");
+  expect(validateRequest(input).feature).toBe("ai-agents");
 
   for (const invalid of [
     { assets: [] },
@@ -297,6 +304,6 @@ test("asset request rejects malformed identities, paths and options", () => {
     { typo: true },
     { repository: "relative" },
   ]) {
-    expect(requestSchema["~standard"].validate({ ...input, ...invalid }).issues).toHaveLength(1);
+    expect(() => validateRequest({ ...input, ...invalid })).toThrow();
   }
 });

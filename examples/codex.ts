@@ -1,6 +1,6 @@
-import { type CommandDescriptor, defineCommand } from "loopy";
+import { defineCommand } from "loopy";
 
-const descriptor = {
+export const codexExec = defineCommand({
   key: "codex.exec",
   positionalSeparator: true,
   program: "codex",
@@ -129,6 +129,4 @@ const descriptor = {
   },
   helpHash: "276bc59ad4bf2ba65d85878940a67530be28477169fca42ca8dc73f18226b91e",
   observedVersion: "codex-cli 0.156.1",
-} as const satisfies CommandDescriptor;
-
-export const codexExec = defineCommand(descriptor);
+});

@@ -344,21 +344,24 @@ export function planSync(source: Files, target: Files, sourceSha: string) {
   }));
 }
 
-export function syncCommitMessage(sourceSha: string, baseSha: string) {
-  return `Sync www agent assets from ${sourceSha.slice(0, 12)}\n\nLoopy-www-source: ${sourceSha}\nLoopy-uacode-base: ${baseSha}`;
+export function syncCommitMessage(sourceSha: string, baseSha: string, target?: string) {
+  const legacy = `Sync www agent assets from ${sourceSha.slice(0, 12)}\n\nLoopy-www-source: ${sourceSha}\nLoopy-uacode-base: ${baseSha}`;
+
+  return target === undefined ? legacy : `${legacy}\nLoopy-uacode-target: ${target}`;
 }
 
 export function syncMetadata(message: string) {
   const source = message.match(/^Loopy-www-source: ([0-9a-f]{40})$/m)?.[1];
   const base = message.match(/^Loopy-uacode-base: ([0-9a-f]{40})$/m)?.[1];
+  const target = message.match(/^Loopy-uacode-target: ([A-Za-z0-9][A-Za-z0-9._/-]*)$/m)?.[1];
 
-  if (!source || !base || message.trim() !== syncCommitMessage(source, base)) {
+  if (!source || !base || message.trim() !== syncCommitMessage(source, base, target)) {
     throw new Error(
       "Refusing to update an unrecognized sync branch commit. Review its edits manually.",
     );
   }
 
-  return { source, base };
+  return { source, base, target };
 }
 
 export function pullRequestBody(source: string, base: string, paths: string[]) {
