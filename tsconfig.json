@@ -26,6 +26,6 @@
       "loopy/*": ["./packages/loopy/src/*"]
     }
   },
-  "include": ["packages", "apps", "scripts", "examples"],
+  "include": ["packages", "apps", "scripts", "examples", "tools/migration"],
   "exclude": ["node_modules", "**/dist"]
 }
