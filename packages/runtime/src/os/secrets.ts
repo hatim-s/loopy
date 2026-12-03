@@ -19,7 +19,8 @@ import {
   validateSecretName,
 } from "@loopy/core";
 import { Effect, Schema } from "effect";
-import { withLockDirectory, writeFileAtomically } from "./fs";
+import { acquireFileLock } from "./file-lock";
+import { writeFileAtomically } from "./fs";
 
 const validSecretValue = Schema.is(secretValueSchema);
 
@@ -202,11 +203,15 @@ export class SecretStore {
   }
   private update(change: (values: Record<string, string>) => void): void {
     this.directoryExists(true);
-    withLockDirectory(join(this.directory, ".secrets.lock"), "secret update", () => {
+    const release = acquireFileLock(join(this.directory, ".secrets.lock.sqlite"), "secret update");
+
+    try {
       const values = this.readSnapshot();
       change(values);
       writeFileAtomically(this.file, `${JSON.stringify(values)}\n`, 0o600);
-    });
+    } finally {
+      release();
+    }
   }
 
   set(name: string, value: string) {

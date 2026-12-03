@@ -1,13 +1,13 @@
 export { CommandExecutionError, type ResolvedCommand } from "./command-error";
 
+export { acquireFileLock } from "./file-lock";
+
 export {
-  acquireLockDirectory,
   canonicalPath,
   processAlive,
   publishExclusive,
   readRegularFile,
   syncDirectory,
-  withLockDirectory,
   writeFileAtomically,
 } from "./fs";
 

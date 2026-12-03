@@ -6,7 +6,6 @@ import {
   fstatSync,
   fsyncSync,
   linkSync,
-  mkdirSync,
   mkdtempSync,
   openSync,
   readFileSync,
@@ -20,36 +19,6 @@ import { errnoCode } from "@loopy/core";
 
 export function canonicalPath(path: string): string {
   return existsSync(path) ? realpathSync(path) : resolve(path);
-}
-
-/**
- * Serialises writers with a lock directory, since mkdir is atomic on every
- * filesystem. `holder` names the kind of work in the busy message.
- */
-export function acquireLockDirectory(lock: string, holder: string): () => void {
-  try {
-    mkdirSync(lock, { mode: 0o700 });
-  } catch (error) {
-    if (errnoCode(error) === "EEXIST") {
-      throw new Error(
-        `Another ${holder} holds '${lock}'. If its process stopped, remove that lock directory and retry.`,
-      );
-    }
-
-    throw error;
-  }
-
-  return () => rmSync(lock, { recursive: true });
-}
-
-export function withLockDirectory<T>(lock: string, holder: string, work: () => T): T {
-  const release = acquireLockDirectory(lock, holder);
-
-  try {
-    return work();
-  } finally {
-    release();
-  }
 }
 
 /** Makes completed renames, links and unlinks in a directory survive a crash. */

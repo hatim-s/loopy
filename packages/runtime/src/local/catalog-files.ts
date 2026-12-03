@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { decodeBoundary, LOCAL_MAX_REQUEST_BYTES, savedLoopySchema } from "@loopy/contract";
 import { canonicalJson, errnoCode, isRecord, validateSlug } from "@loopy/core";
 import { Schema } from "effect";
-import { acquireLockDirectory, publishExclusive, readRegularFile } from "../os";
+import { acquireFileLock, publishExclusive, readRegularFile } from "../os";
 
 export function registrationPath(directory: string, slug: string): string {
   validateSlug(slug);
@@ -33,7 +33,7 @@ export function readCatalogText(file: string): string | null {
 export function acquireCatalogLock(file: string) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
 
-  return acquireLockDirectory(`${file}.lock`, "catalog write");
+  return acquireFileLock(`${file}.lock.sqlite`, "catalog write");
 }
 
 export function withCatalogLock<A>(file: string, work: () => A): A {

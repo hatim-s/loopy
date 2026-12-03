@@ -16,6 +16,7 @@ import { code, loopy, rescue, sh } from "@loopy/sdk";
 import { Effect } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
 import { makeLocalService, migrateCatalog, Registry, rollbackCatalog } from "../src/local";
+import { acquireCatalogLock } from "../src/local/catalog-files";
 import { saveCompiled } from "../src/local/save-compiled";
 import { builtBody, compiledBody } from "./fixtures/compiled";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
@@ -240,10 +241,16 @@ test("a missing bundle or busy slug leaves a project import retryable", async ()
   ]);
   writeFileSync(bundleFile, bundle.bytes);
   mkdirSync(`${target}.lock`);
-  expect((await f.migrate("apply")).entries).toMatchObject([
-    { status: "blocked", message: expect.stringContaining("Another catalog write holds") },
-  ]);
-  rmSync(`${target}.lock`, { recursive: true });
+  const release = acquireCatalogLock(target);
+
+  try {
+    expect((await f.migrate("apply")).entries).toMatchObject([
+      { status: "blocked", message: expect.stringContaining("Another catalog write holds") },
+    ]);
+  } finally {
+    release();
+  }
+
   expect(await run(f.registry.get("offline"))).toBeNull();
   expect((await f.migrate("apply")).entries).toMatchObject([{ status: "migrated" }]);
   expect(await run(f.registry.revisionGraph(entry.revision))).toEqual(body.graph);

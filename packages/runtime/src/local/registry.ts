@@ -12,7 +12,7 @@ import {
 } from "@loopy/contract";
 import { canonicalJson, hashSchema, validateSlug } from "@loopy/core";
 import { Effect, Schema } from "effect";
-import { canonicalPath, readRegularFile, withLockDirectory, writeFileAtomically } from "../os";
+import { canonicalPath, publishExclusive, readRegularFile } from "../os";
 import { type ArtifactRegistry, RegistryError, registrySync } from "../service";
 import {
   migrationRequired,
@@ -107,12 +107,11 @@ export class Registry implements ArtifactRegistry {
 
   pinSourceSync(slug: string, artifact: SourceArtifact): void {
     const file = this.sourcePath(slug, artifact.revision);
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    withLockDirectory(`${file}.lock`, "source capture", () => {
-      if (!existsSync(file)) {
-        writeFileAtomically(file, canonicalJson(artifact), 0o600);
-      }
-    });
+
+    if (!existsSync(file)) {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      publishExclusive(file, canonicalJson(artifact), 0o600);
+    }
   }
 
   pinnedSource(slug: string, revision: string) {

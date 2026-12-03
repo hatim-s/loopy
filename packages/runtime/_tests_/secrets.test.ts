@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { acquireFileLock } from "../src/os/file-lock";
 import { secretRedactor } from "../src/os/secret-redactor";
 import { SecretStore } from "../src/os/secrets";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
@@ -82,11 +83,20 @@ test("a competing writer cannot overwrite the store", () => {
   const { store } = setup();
   Effect.runSync(store.set("one", "value"));
   mkdirSync(join(store.directory, ".secrets.lock"));
-  expect(Effect.runSync(Effect.flip(store.set("two", "value")))).toMatchObject({
-    _tag: "SecretError",
-    cause: expect.objectContaining({ message: expect.stringContaining("Another secret update") }),
-  });
+  const release = acquireFileLock(join(store.directory, ".secrets.lock.sqlite"), "test");
+
+  try {
+    expect(Effect.runSync(Effect.flip(store.set("two", "value")))).toMatchObject({
+      _tag: "SecretError",
+      cause: expect.objectContaining({ message: expect.stringContaining("Another secret update") }),
+    });
+  } finally {
+    release();
+  }
+
   expect(Effect.runSync(store.list())).toEqual(["one"]);
+  Effect.runSync(store.set("two", "value"));
+  expect(Effect.runSync(store.list())).toEqual(["one", "two"]);
 });
 
 test("malformed stores and invalid values never echo secret contents", () => {
