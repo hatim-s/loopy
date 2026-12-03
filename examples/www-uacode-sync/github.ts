@@ -1,4 +1,4 @@
-import { branch, code, defineCommand, eq, fail, format, map, type Ref, sh, subgraph } from "loopy";
+import { branch, code, defineCommand, eq, fail, format, type Ref, sh, subgraph } from "loopy";
 import { readRetry, readTimeout } from "../options";
 
 type Repo = "www" | "uacode";
@@ -53,24 +53,32 @@ export const readSnapshot = subgraph(
   (repo: Repo, sha: Ref<string>, paths: Ref<string[]>, scratch: Ref<string>) => {
     const directory = format("{scratch}/{repo}-{sha}", { scratch, repo, sha });
 
-    map(
-      paths,
-      (path) => {
-        sh(
-          [
-            "sh",
-            "-c",
-            'set -eu; mkdir -p -- "$(dirname -- "$2")"; gh api -H "Accept: application/vnd.github.raw+json" "$1" > "$2"',
-            "download-snapshot",
-            format("repos/unify-apps/{repo}/contents/{path}?ref={sha}", { repo, path, sha }),
-            format("{directory}/{path}", { directory, path }),
-          ],
-          { label: "read-file", retry: readRetry, timeout: readTimeout },
-        );
-
-        return null;
-      },
-      { concurrency: 1, onError: "fail" },
+    sh(
+      [
+        "sh",
+        "-c",
+        `set -eu
+directory="$1"
+endpoint="$2"
+sha="$3"
+shift 3
+if [ -f "$directory/.complete" ]; then
+  exit 0
+fi
+mkdir -p -- "$directory"
+for path do
+  file="$directory/$path"
+  mkdir -p -- "\${file%/*}"
+  gh api -H "Accept: application/vnd.github.raw+json" "$endpoint/$path?ref=$sha" > "$file"
+done
+touch "$directory/.complete"`,
+        "download-snapshot",
+        directory,
+        format("repos/unify-apps/{repo}/contents", { repo }),
+        sha,
+        paths,
+      ],
+      { label: "read-files", retry: readRetry, timeout: readTimeout },
     );
 
     return directory;
