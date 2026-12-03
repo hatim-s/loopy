@@ -144,15 +144,9 @@ function suspend(transition: Transition) {
   transition.effects.push({ kind: "suspend_run", wakeAt: nextDeadline(transition.state.nodeRuns) });
 }
 
-export function step(graph: Graph, state: EngineState, event: EngineEvent): Transition {
-  if (state.phase.kind === "finished") {
-    return { state, effects: [] };
-  }
-
-  const transition: Transition = { state: structuredClone(state), effects: [] };
-
-  try {
-    if (event.kind === "rate_limited") {
+function settle(graph: Graph, transition: Transition, event: EngineEvent): boolean {
+  switch (event.kind) {
+    case "rate_limited": {
       const previous = transition.state.nodeRuns.find((run) =>
         sameExecution(run.key, event.executionKey),
       );
@@ -161,17 +155,36 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent): Tran
         write(transition, { ...previous, status: "rate_limited", nextRetryAt: event.retryAt });
       }
 
-      return transition;
+      return false;
     }
 
-    if (
-      (event.kind === "execution_completed" || event.kind === "execution_failed") &&
-      !completion(graph, transition, event)
-    ) {
-      return transition;
-    }
+    case "execution_completed":
+    case "execution_failed":
+      return completion(graph, transition, event);
+    case "value_sampled":
+      return sampled(graph, transition, event);
+    default:
+      return true;
+  }
+}
 
-    if (event.kind === "value_sampled" && !sampled(graph, transition, event)) {
+/** The settlement prefix records the incoming result before traversal admits new work. */
+export function step(graph: Graph, state: EngineState, event: EngineEvent) {
+  if (state.phase.kind === "finished") {
+    return { state, effects: [], settledEffectCount: 0 };
+  }
+
+  const transition: Transition & { settledEffectCount: number } = {
+    state: structuredClone(state),
+    effects: [],
+    settledEffectCount: 0,
+  };
+
+  try {
+    const advance = settle(graph, transition, event);
+    transition.settledEffectCount = transition.effects.length;
+
+    if (!advance) {
       return transition;
     }
 

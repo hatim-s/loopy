@@ -90,6 +90,12 @@ test("approve sequence prefix dispatches resolved code, records log and final jo
       log: expect.objectContaining({ message: "Draft ready" }),
     }),
   );
+  expect(result.effects.slice(0, result.settledEffectCount)).toEqual([
+    expect.objectContaining({
+      kind: "write_node_run",
+      nodeRun: expect.objectContaining({ key: f.dispatch.executionKey, status: "succeeded" }),
+    }),
+  ]);
   expect(f.state.nodeRuns[0]?.status).toBe("running");
   expect(step(f.graph, f.state, completed(f.dispatch.executionKey, 1, { words: 42 }))).toEqual(
     result,
@@ -133,7 +139,7 @@ test("retry backoff persists the deadline, does not dispatch early, increments t
     }),
   );
   expect(step(f.graph, retried.state, completed(f.dispatch.executionKey, 1, { words: 1 }))).toEqual(
-    { state: retried.state, effects: [] },
+    { state: retried.state, effects: [], settledEffectCount: 0 },
   );
 });
 

@@ -37,6 +37,7 @@ export type RouteDependencies = {
   cwd: string;
   /** The largest request body a route reads. */
   maxBodyBytes: number;
+  pauseRuns?: true;
   daemon: Pick<DaemonView, "pid" | "startedAt" | "concurrency">;
 };
 
@@ -166,6 +167,7 @@ export function apiRoutes({
   daemon,
   onError,
   maxBodyBytes,
+  pauseRuns,
 }: RouteDependencies) {
   const endpoint = <P, Q, B, R, E>(
     route: Schemas<P, Q, B, R>,
@@ -217,6 +219,7 @@ export function apiRoutes({
       service.startRun(slug, body.input, workspace),
     ),
     endpoint(routes.resumeRun, ({ params: { id } }) => service.resumeRun(id)),
+    ...(pauseRuns ? [endpoint(routes.pauseRun, ({ params: { id } }) => service.pauseRun(id))] : []),
     endpoint(routes.cancelRun, ({ params: { id } }) => service.cancelRun(id)),
     endpoint(routes.resolveHook, ({ params: { token }, body }) =>
       service.resolveHook(token, body.payload),

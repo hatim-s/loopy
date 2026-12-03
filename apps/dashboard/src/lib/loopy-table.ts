@@ -19,14 +19,16 @@ const MATCH = {
   all: () => true,
   scheduled: (loopy) => nextFire(loopy) !== null,
   failing: (loopy) => loopy.lastRun?.status === "failed",
-  active: (loopy) => loopy.counts.running + loopy.counts.queued + loopy.counts.suspended > 0,
+  active: ({ counts }) => counts.running + counts.queued + counts.suspended + counts.pausing > 0,
 } satisfies Record<LoopyFilter, (loopy: LoopyView) => boolean>;
 
 // Lower ranks need a person sooner: a failure, then work held or in flight, then the rest.
 const RANK = {
   failed: 0,
   suspended: 1,
+  paused: 1,
   running: 2,
+  pausing: 2,
   queued: 2,
   cancelled: 3,
   succeeded: 4,

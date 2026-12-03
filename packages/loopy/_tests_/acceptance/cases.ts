@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeBoundary, type RunSnapshotView, routes } from "@loopy/contract";
 import { Effect } from "effect";
+import { preparePause, verifyPause } from "./pause";
 import { type AcceptanceError, io, type Runtime, verify } from "./runtime";
 
 type Step<A> = (value: A, runtime: Runtime) => Effect.Effect<void, AcceptanceError>;
@@ -172,10 +173,18 @@ export const cases: readonly AcceptanceCase[] = [
         yield* restart(runtime);
         const resumed = yield* runtime.snapshot(id);
         yield* verify(() => assert.deepEqual(resumed.run.waitingOn, before.run.waitingOn));
+        yield* runtime.cli("stop", id);
         yield* runtime.cli("hook", id, "approval", "--payload", '{"answer":"approved"}');
+        const signalled = yield* runtime.snapshot(id);
+        yield* verify(() => {
+          assert.equal(signalled.run.status, "paused");
+          assert.equal(signalled.run.waitingOn, null);
+        });
+        yield* runtime.cli("resume", id);
       }),
     verify: effectsAround("effects", "approved"),
   },
+  { name: "pause", fixture: "pause", prepare: preparePause, verify: verifyPause },
   {
     name: "sleep",
     fixture: "sleep",
@@ -196,6 +205,23 @@ export const cases: readonly AcceptanceCase[] = [
             assert.equal(resumed.run.wakeAt, before.run.wakeAt);
           }
         });
+
+        const wakeAt = resumed.run.status === "suspended" ? resumed.run.wakeAt : null;
+
+        if (wakeAt === null) {
+          return yield* verify(() => assert.fail("Expected the persisted sleep deadline."));
+        }
+
+        yield* runtime.cli("stop", id);
+        yield* runtime.until(Effect.sync(() => Date.now() >= Date.parse(wakeAt)));
+        const paused = yield* runtime.snapshot(id);
+        const effects = yield* marker(runtime, "sleep-effects");
+
+        yield* verify(() => {
+          assert.equal(paused.run.status, "paused");
+          assert.equal(effects, "before\n");
+        });
+        yield* runtime.cli("resume", id);
       }),
     verify: effectsAround("sleep-effects", "awake"),
   },

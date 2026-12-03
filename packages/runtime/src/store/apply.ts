@@ -1,8 +1,8 @@
-import type { ExecutionKey, StoreEffect } from "@loopy/core";
+import { type ExecutionKey, OwnershipError, type Store, type StoreEffect } from "@loopy/core";
 import type { SqlWrite } from "./context";
 import { writeLog, writeNodeRun } from "./nodes";
-import { StoreInvariantError } from "./operation";
-import { finishRun, requireRunning, suspendRun } from "./runs";
+import { StoreInvariantError, StoreRejectedError } from "./operation";
+import { finishRun, requireOwner, suspendRun } from "./runs";
 import { earliestWakeAt } from "./timestamps";
 import { expireNodeWait, expireWaits, insertWait } from "./waits";
 
@@ -59,16 +59,28 @@ function applyEffect(write: SqlWrite, runId: string, token: string, effect: Stor
 
 export function applyBatch(
   write: SqlWrite,
-  { runId, token, effects }: { runId: string; token: string; effects: StoreEffect[] },
-): void {
-  // A wake stored before this batch, such as a resolved hook, must survive the batch's suspension.
-  const resolvedWake = requireRunning(write, runId, token).wake_at;
+  { runId, token, effects, settleCount }: Parameters<Store["apply"]>[0],
+) {
+  const row = requireOwner(write, runId, token);
+  const pausing = row.status === "pausing";
 
-  if (effects.some((effect) => (effectKey(effect)?.runId ?? runId) !== runId)) {
+  if (pausing && settleCount === undefined) {
+    throw new OwnershipError(runId);
+  }
+
+  if (!pausing && row.status !== "running") {
+    throw new StoreRejectedError(`Run '${runId}' cannot transition from '${row.status}'.`);
+  }
+
+  // A wake stored before this batch, such as a resolved hook, must survive the batch's suspension.
+  const resolvedWake = row.wake_at;
+  const selected = pausing ? effects.slice(0, settleCount) : effects;
+
+  if (selected.some((effect) => (effectKey(effect)?.runId ?? runId) !== runId)) {
     throw new StoreInvariantError("A batch effect belongs to another run.");
   }
 
-  for (const effect of effects) {
+  for (const effect of selected) {
     applyEffect(
       write,
       runId,
@@ -78,4 +90,6 @@ export function applyBatch(
         : effect,
     );
   }
+
+  return pausing ? "pausing" : "applied";
 }

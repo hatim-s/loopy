@@ -7,8 +7,14 @@ export function canResumeRun(run: Pick<RunView, "status" | "owner" | "ownerStale
   return !isTerminalRun(run.status) && (run.owner === null || run.ownerStale);
 }
 
-/** Cancellation claims the run first, so it needs the same free or lapsed ownership as resume. */
-export const canCancelRun = canResumeRun;
+export function canPauseRun(run: Pick<RunView, "status">): boolean {
+  return !isTerminalRun(run.status) && run.status !== "paused" && run.status !== "pausing";
+}
+
+/** A paused run must resume and reconcile any unfinished executions before cancellation. */
+export function canCancelRun(run: Pick<RunView, "status" | "owner" | "ownerStale">): boolean {
+  return canPauseRun(run) && canResumeRun(run);
+}
 
 /** Why cancellation must wait for a running execution, or null when none runs. */
 export function runningRefusal(nodes: readonly Pick<NodeRun, "status">[]): string | null {

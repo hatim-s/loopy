@@ -60,6 +60,7 @@ The workflows under `examples/` still use the removed executable step SDK. Their
 loopy list
 loopy inspect <run-id>
 loopy logs <run-id> --follow
+loopy stop <run-id>
 loopy resume <run-id>
 loopy cancel <run-id>
 loopy hook <run-id> approve --payload '{"approved":true}'
@@ -69,7 +70,11 @@ loopy schedule hello --enable
 loopy schedule hello --off
 ```
 
-Data commands use authenticated daemon HTTP. Only daemon control opens local SQLite. Resume wakes a claimable run; it does not reset terminal outcomes. Cancellation rejects actively owned runs and unfinished executions or started graphs whose finally cleanup cannot yet be driven safely.
+Data commands use authenticated daemon HTTP. Only daemon control opens local SQLite.
+
+`loopy stop <run-id>` requests a durable pause. An idle run pauses immediately. An active run reports `pausing` while admitted work finishes, then reports `paused`. The pause survives a daemon restart. `loopy resume <run-id>` continues the same run and revision. Terminal runs cannot be stopped or resumed. Cancellation requires a claimable run and still checks for unfinished executions and finally cleanup. Resume a paused run before cancelling it.
+
+While a run is paused, existing hook signals can be recorded and wall-clock deadlines still pass. The graph evaluates resolved hooks and elapsed deadlines after resume. A daemon crash during pause may leave an outstanding receipt. Once the lease expires, the daemon parks the run and resume reconciles that receipt.
 
 `wait` nodes persist hook registrations and optional deadlines. `sleep` nodes persist wake times. Neither requires a timer to remain alive while the run is suspended. Schedules retain their workspace and use optimistic versions; missed fires are not backfilled. A slot up to a minute late fires once; a later one is skipped and the schedule waits for its next slot. Keep the daemon running to claim queued and due work.
 
