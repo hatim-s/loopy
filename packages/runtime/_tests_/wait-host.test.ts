@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { decodeBoundary, nodeIdSchema, runSnapshotViewSchema } from "@loopy/contract";
-import { type Executor, type StoreEffect } from "@loopy/core";
+import { type Executor, revision, type StoreEffect } from "@loopy/core";
 import { code, finally_, loopy, parallel, sleep, uuid, wait } from "@loopy/sdk";
 import { Deferred, Effect, Exit, Schema, Scope } from "effect";
 import { FakeExecutor, newRun } from "../../core/_tests_/fixtures/run";
@@ -43,11 +43,13 @@ async function fixture() {
   });
 
   const registry = await Effect.runPromise(Registry.make(home));
-  mkdirSync(dirname(registry.graphPath("a".repeat(64))), { recursive: true });
-  writeFileSync(registry.graphPath("a".repeat(64)), JSON.stringify(graph));
+  const hash = await revision(graph);
+  mkdirSync(dirname(registry.graphPath(hash)), { recursive: true });
+  writeFileSync(registry.graphPath(hash), JSON.stringify(graph));
 
   return {
     home,
+    hash,
     run,
     scope,
     registry,
@@ -261,7 +263,7 @@ test("parallel dispatches run concurrently and sampling completes without an exe
 test("cancelling a suspended approval expires its token and cancels its pending node", async () => {
   const f = await fixture();
   await Effect.runPromise(
-    f.store.createRun({ ...newRun(), revision: "a".repeat(64), input: {}, workspace: f.home }),
+    f.store.createRun({ ...newRun(), revision: f.hash, input: {}, workspace: f.home }),
   );
   await f.run(activate({ ...f, executor: new FakeExecutor(), runId: "run" }));
   const wait = (await Effect.runPromise(f.store.getWaits("run")))[0];
@@ -292,9 +294,10 @@ test("cancellation refuses suspended finally graphs without changing their wait"
       ),
   });
 
-  writeFileSync(f.registry.graphPath("a".repeat(64)), JSON.stringify(graph));
+  const hash = await revision(graph);
+  writeFileSync(f.registry.graphPath(hash), JSON.stringify(graph));
   await Effect.runPromise(
-    f.store.createRun({ ...newRun(), revision: "a".repeat(64), input: {}, workspace: f.home }),
+    f.store.createRun({ ...newRun(), revision: hash, input: {}, workspace: f.home }),
   );
   await f.run(activate({ ...f, graph, executor: new FakeExecutor(), runId: "run" }));
   const before = await Effect.runPromise(f.store.dashboardSnapshot("run"));

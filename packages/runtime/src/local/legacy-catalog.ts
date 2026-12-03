@@ -164,7 +164,7 @@ async function verifyOriginalGraphHash(raw: LegacyGraph, expected: string): Prom
   const suffixed = await sha256Hex(encoder.encode(text + hashes.join("")));
 
   if (suffixed !== expected && (await sha256Hex(encoder.encode(text))) !== expected) {
-    throw new Error("The legacy graph does not match its pinned revision.");
+    throw new Error("The graph does not match its pinned revision.");
   }
 }
 
@@ -305,7 +305,11 @@ const legacyGraph = decodeJson(legacyGraphSchema);
 export async function readHistoricalGraph(contents: string, expected: string): Promise<Graph> {
   const current = currentGraph(contents);
 
-  return Result.isSuccess(current)
-    ? current.success
-    : upgradeGraph(legacyGraph(contents), expected);
+  if (Result.isSuccess(current)) {
+    await verifyOriginalGraphHash(current.success, expected);
+
+    return current.success;
+  }
+
+  return upgradeGraph(legacyGraph(contents), expected);
 }

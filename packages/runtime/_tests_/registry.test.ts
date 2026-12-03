@@ -35,6 +35,8 @@ test("both authored scopes publish globally and keep the compiled graph intact",
   }
 
   expect(await run(registry.revisionGraph(first.revision))).toEqual(first.graph);
+  writeFileSync(registry.graphPath(first.revision), JSON.stringify(second.graph));
+  await expect(run(registry.revisionGraph(first.revision))).rejects.toThrow("pinned revision");
 });
 
 test("saving a new revision leaves the legacy registration in place for offline import", async () => {
