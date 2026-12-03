@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
   type CursorView,
   decodeEventBatch,
@@ -52,10 +53,13 @@ const daemon = Effect.fn(function* (context: ClientContext) {
     return current;
   }
 
+  // A schedule can still name a workspace that has since been removed.
+  const cwd = existsSync(context.cwd) ? context.cwd : process.cwd();
+
   return yield* Effect.acquireUseRelease(
     cliSync(() =>
-      Bun.spawn(daemonCommand({ home: context.home, cwd: context.cwd, port: 0 }), {
-        cwd: context.cwd,
+      Bun.spawn(daemonCommand({ home: context.home, cwd, port: 0 }), {
+        cwd,
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",

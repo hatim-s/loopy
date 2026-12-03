@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
 import { localDaemon, Registry, readDaemonFile } from "@loopy/runtime/local";
@@ -256,6 +256,22 @@ test("HTTP schedule enable, disable and off persist their state", async () => {
 
   expect((await cli(f, "schedule", "compiled", "--off")).code).toBe(0);
   expect(JSON.parse((await cli(f, "list")).stdout)).toMatchObject([{ schedule: null }]);
+});
+
+test("a recorded schedule can be retired after its workspace is deleted", async () => {
+  const f = await graphFixture();
+  const workspace = join(f.cwd, "removed");
+  mkdirSync(workspace);
+  expect((await cli(f, "save", f.file)).code).toBe(0);
+  const args = ["--cwd", workspace, "schedule", "compiled"];
+  expect((await cli(f, ...args, "--cron", "0 0 * * *", "--input-json", '{"count":2}')).code).toBe(
+    0,
+  );
+  rmdirSync(workspace);
+  expect((await cli(f, ...args, "--disable")).code).toBe(0);
+  expect((await cli(f, ...args, "--off")).code).toBe(0);
+  expect(await Effect.runPromise(f.store.listSchedules())).toEqual([]);
+  expect(existsSync(workspace)).toBe(false);
 });
 
 test("HTTP cancel refuses an active owner and inspect diagnoses a missing run", async () => {
