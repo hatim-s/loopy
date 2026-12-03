@@ -22,7 +22,7 @@ Optional inputs default to:
 | `branchPrefix` | `loopy/uacode-asset-sync` |
 | `prTitle` | `Sync exported T2W assets` |
 
-The workflow reserves the worktree path before checkout and removes its worktree in a `finally_` node, including when a post-checkout hook fails. Read commands retry nonzero exits up to three attempts with a two-minute timeout. Write commands use one attempt and a ten-minute timeout; Codex has a one-hour timeout. An interrupted activation can leave its worktree until resumed. Inspect the recorded path before removing a cancelled run's worktree manually.
+The workflow creates the detached worktree with a run-specific Git lock reason and removes only a matching registration, including when a post-checkout hook fails. Read commands retry nonzero exits up to three attempts with a two-minute timeout. Write commands use one attempt and a ten-minute timeout; Codex has a one-hour timeout. An interrupted activation can leave its worktree until resumed. Inspect the recorded path before removing a cancelled run's worktree manually.
 
 `request.ts` validates asset identities and paths and applies defaults before repository access. The graph declares the public input fields. `prompt.ts` contains prompt text, allowed-path checks and PR body formatting. Neither spawns commands or reads files.
 

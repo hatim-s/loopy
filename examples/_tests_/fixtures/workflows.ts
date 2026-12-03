@@ -194,6 +194,7 @@ esac
     leftovers: async () => [
       ...(await readdir(root)).filter((name) => name.startsWith("uacode-loopy-")),
       ...(await readdir(repository)).filter((name) => name.startsWith(".loopy-www-")),
+      ...(await readdir(join(repository, ".git"))).filter((name) => name.startsWith(".loopy-www-")),
     ],
     asset: { repository, exportDirectory, assets: [{ assetClass: "fixture", assetId: "123" }] },
     www: { repository, dryRun: false },

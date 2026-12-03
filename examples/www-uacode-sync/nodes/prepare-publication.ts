@@ -17,7 +17,7 @@ export default function preparePublication(input: {
     cwd: `${repository}-loopy-${id}-${targetIdentity(targetBranch)}`,
     checkout: observed?.sha ?? base,
     observedTree: observed?.tree ?? "",
-    refspec: `HEAD:refs/heads/${branchName}`,
+    destinationRef: `refs/heads/${branchName}`,
     lease: `--force-with-lease=refs/heads/${branchName}:${observed?.sha ?? ""}`,
     message: syncCommitMessage(sourceSha, base, targetBranch),
     title: `Sync www agent assets (${sourceSha.slice(0, 8)})`,
