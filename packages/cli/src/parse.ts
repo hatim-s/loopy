@@ -150,6 +150,10 @@ type Walk = {
   pending?: string;
 };
 
+function followsCursor(walk: Walk, index: number): boolean {
+  return walk.cursor !== undefined && index > walk.cursor;
+}
+
 function scanInput(
   walk: Walk,
   option: { name: string; value: string | undefined; inline: boolean; index: number },
@@ -173,18 +177,31 @@ const separatedInputs = Effect.fn(function* (walk: Walk, start: number) {
     const arg = walk.args[index] ?? "";
 
     if (!arg.startsWith("--")) {
+      if (followsCursor(walk, index)) {
+        continue;
+      }
+
       return yield* new CliError({ message: `Expected a loopy input flag, received '${arg}'.` });
     }
 
     const equals = arg.indexOf("=");
     const inline = equals >= 0;
     const value = inline ? arg.slice(equals + 1) : walk.args[index + 1];
-    yield* scanInput(walk, {
+
+    const input = scanInput(walk, {
       name: arg.slice(2, inline ? equals : undefined),
       value,
       inline,
       index,
     });
+
+    if (followsCursor(walk, index)) {
+      if (!(yield* Effect.isSuccess(input))) {
+        continue;
+      }
+    } else {
+      yield* input;
+    }
 
     if (!inline) {
       index++;
@@ -225,16 +242,16 @@ const optionToken = Effect.fn(function* (walk: Walk, token: OptionToken) {
 
   const inline = token.inlineValue === true;
 
-  if (!inline) {
-    walk.consumed.add(token.index + 1);
-  }
-
   yield* scanInput(walk, {
     name: token.name,
     value: inline ? token.value : walk.args[token.index + 1],
     inline,
     index: token.index,
   });
+
+  if (!inline) {
+    walk.consumed.add(token.index + 1);
+  }
 });
 
 const scanArguments = Effect.fn(function* (
@@ -270,7 +287,9 @@ const scanArguments = Effect.fn(function* (
         positionals.push(token.value);
       }
     } else if (token.kind === "option") {
-      yield* optionToken(walk, token);
+      const option = optionToken(walk, token);
+      // Incomplete suffix options must not hide a valid home or script input elsewhere on the line.
+      yield* followsCursor(walk, token.index) ? Effect.ignore(option) : option;
     } else {
       afterSeparator = token.index < end;
 
@@ -299,15 +318,10 @@ export function scanCompletion(
   const located = locate(commands, before);
 
   // Keep the cursor in argv so a space-separated option can consume it as its value.
-  const prefix = [...before, ""];
-  const scan = (words: readonly string[]) => scanArguments(located, words, before.length);
-
-  // An unfinished option after the cursor should not suppress valid completions before it.
   const parsed = Effect.runSync(
-    (after.length
-      ? scan([...prefix, ...after]).pipe(Effect.catch(() => scan(prefix)))
-      : scan(prefix)
-    ).pipe(Effect.catch(() => Effect.succeed(undefined))),
+    scanArguments(located, [...before, "", ...after], before.length).pipe(
+      Effect.catch(() => Effect.succeed(undefined)),
+    ),
   );
 
   return parsed && { ...parsed, command: located.command, options: located.options };

@@ -229,6 +229,12 @@ test("analyzeCompletion handles commands, subcommands, choices, prefixes, and no
     expect(values).not.toContain("__complete");
   }
 
+  for (const shell of ["bash", "zsh"] as const) {
+    expect(
+      analyzeCompletion(COMMANDS, shell, 2, ["loopy", "run", "", "--home", "/other-home", "--cwd"]),
+    ).toMatchObject({ kind: "slugs", home: "/other-home" });
+  }
+
   const beforeRun = analyzeCompletion(COMMANDS, "zsh", 1, [
     "loopy",
     "--",

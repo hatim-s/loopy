@@ -137,16 +137,7 @@ export function makeScheduleOperations(context: ServiceContext) {
     slug: string,
     callerWorkspace: string,
   ) {
-    const workspace = yield* context.canonicalWorkspace(callerWorkspace);
-
-    if (
-      !(yield* context.store.listSchedules()).some(
-        (entry) => entry.workspace === workspace && entry.slug === slug,
-      )
-    ) {
-      yield* requireDefinition(yield* context.registry(workspace), slug);
-    }
-
+    const { workspace } = yield* requireSchedule(slug, callerWorkspace);
     yield* context.store.deleteSchedule(workspace, slug);
 
     return { deleted: true as const };

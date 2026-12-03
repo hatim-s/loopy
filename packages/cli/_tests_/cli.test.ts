@@ -267,7 +267,9 @@ test("a recorded schedule can be retired after its workspace is deleted", async 
   const workspace = join(alias, "removed");
   mkdirSync(workspace);
   expect((await cli(f, "save", f.file)).code).toBe(0);
-  const args = ["--cwd", workspace, "schedule", "compiled"];
+  const leaf = join(f.cwd, "direct-link");
+  symlinkSync(join("linked-workspaces", "removed"), leaf, "dir");
+  const args = ["--cwd", leaf, "schedule", "compiled"];
   expect((await cli(f, ...args, "--cron", "0 0 * * *", "--input-json", '{"count":2}')).code).toBe(
     0,
   );
@@ -287,8 +289,9 @@ test("a recorded schedule can be retired after its workspace is deleted", async 
   );
 
   expect(slugs.stdout.trim()).toBe("compiled");
-  expect((await cli(f, ...args, "--disable")).code).toBe(0);
+  expect((await cli(f, "--cwd", workspace, "schedule", "compiled", "--disable")).code).toBe(0);
   expect((await cli(f, ...args, "--off")).code).toBe(0);
+  expect((await cli(f, ...args, "--off")).code).toBe(1);
   expect(await Effect.runPromise(f.store.listSchedules())).toEqual([]);
   expect(existsSync(workspace)).toBe(false);
 });

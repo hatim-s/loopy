@@ -5,9 +5,11 @@ import {
   fstatSync,
   fsyncSync,
   linkSync,
+  lstatSync,
   mkdtempSync,
   openSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -17,8 +19,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { errnoCode } from "@loopy/core";
 
 export function canonicalPath(path: string): string {
-  const absolute = resolve(path);
+  return canonical(resolve(path), new Set());
+}
 
+function canonical(absolute: string, links: Set<string>): string {
   try {
     return realpathSync(absolute);
   } catch (error) {
@@ -26,7 +30,17 @@ export function canonicalPath(path: string): string {
       throw error;
     }
 
-    return join(canonicalPath(dirname(absolute)), basename(absolute));
+    if (lstatSync(absolute, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      if (links.has(absolute)) {
+        throw new Error(`Cannot resolve circular symbolic link '${absolute}'.`);
+      }
+
+      links.add(absolute);
+
+      return canonical(resolve(dirname(absolute), readlinkSync(absolute)), links);
+    }
+
+    return join(canonical(dirname(absolute), links), basename(absolute));
   }
 }
 
