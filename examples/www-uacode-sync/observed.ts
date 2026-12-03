@@ -37,7 +37,13 @@ export const verifyExisting = subgraph(
     const target = readSnapshot("uacode", base, targetPaths, scratch);
 
     const comparison = sh(
-      ["gh", "api", format("repos/unify-apps/uacode/compare/{base}...{sha}", { base, sha })],
+      [
+        "gh",
+        "api",
+        format("repos/unify-apps/uacode/compare/{base}...{sha}", { base, sha }),
+        "--jq",
+        "{files: [.files[] | {filename, status, sha}]}",
+      ],
       {
         label: "read-comparison",
         retry: readRetry,

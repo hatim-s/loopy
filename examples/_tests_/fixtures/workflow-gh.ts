@@ -85,7 +85,20 @@ function api() {
       sha: output(repo, "rev-parse", `${observed}:${filename}`).trim(),
     }));
 
-    return JSON.stringify({ files });
+    if (args.includes("--jq")) {
+      if (args[args.indexOf("--jq") + 1] !== "{files: [.files[] | {filename, status, sha}]}") {
+        throw new Error("Unexpected comparison field selection.");
+      }
+
+      return JSON.stringify({ files });
+    }
+
+    return JSON.stringify({
+      files: files.map((file) => ({
+        ...file,
+        patch: output(repo, "diff", base, observed, "--", file.filename),
+      })),
+    });
   }
 
   throw new Error(`Unexpected fixture API ${path}.`);
