@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { requestSchema } from "../uacode-asset-sync/request";
+import { validateRequest } from "../uacode-asset-sync/request";
 import {
   type Files,
   object,
@@ -286,7 +286,7 @@ test("asset request rejects malformed identities, paths and options", () => {
     assets: [{ assetClass: "WORKFLOW_DEFINITION", assetId: "fixture" }],
   };
 
-  expect(requestSchema["~standard"].validate(input).value?.feature).toBe("ai-agents");
+  expect(validateRequest(input).feature).toBe("ai-agents");
 
   for (const invalid of [
     { assets: [] },
@@ -297,6 +297,6 @@ test("asset request rejects malformed identities, paths and options", () => {
     { typo: true },
     { repository: "relative" },
   ]) {
-    expect(requestSchema["~standard"].validate({ ...input, ...invalid }).issues).toHaveLength(1);
+    expect(() => validateRequest({ ...input, ...invalid })).toThrow();
   }
 });

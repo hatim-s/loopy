@@ -1,14 +1,11 @@
 import { isAbsolute } from "node:path";
 
-export const script = "scripts/platform-feature-assets/sync-t2w-assets.mjs";
-
 const defaults = {
   feature: "ai-agents",
   indexPath: "configs/platform-features/ai-agents/platform/ai-sdlc/text-to-workflow-assets.json",
   base: "main",
   branchPrefix: "loopy/uacode-asset-sync",
   prTitle: "Sync exported T2W assets",
-  exportDirectory: "",
 };
 
 // BOUNDARY: Request JSON objects keep fields unknown until schema validation.
@@ -56,12 +53,15 @@ function asset(value: unknown): Asset {
   return result;
 }
 
-// BOUNDARY: The Standard Schema owns request validation, defaults and its inferred output type.
+// BOUNDARY: Validate asset fields before any repository or export access.
 function requestInput(input: unknown) {
   if (
     !isRecord(input) ||
     Object.keys(input).some(
-      (key) => !["repository", "assets", "dryRun", ...Object.keys(defaults)].includes(key),
+      (key) =>
+        !["repository", "assets", "dryRun", "exportDirectory", ...Object.keys(defaults)].includes(
+          key,
+        ),
     )
   ) {
     throw new Error("Invalid request fields. Supply repository, assets and supported options.");
@@ -79,7 +79,7 @@ function requestInput(input: unknown) {
 }
 
 // BOUNDARY: Request paths and options refine the schema's primitive fields.
-function validateRequest(value: unknown) {
+export function validateRequest(value: unknown) {
   const input = requestInput(value);
   const repository = field(input.fields, "repository");
 
@@ -136,27 +136,5 @@ function validatePaths(input: {
     );
   }
 }
-
-export const requestSchema = {
-  "~standard": {
-    version: 1 as const,
-    vendor: "loopy-asset-sync",
-    // BOUNDARY: Standard Schema receives untyped CLI JSON and returns issues before commands run.
-    validate(value: unknown) {
-      try {
-        return { value: validateRequest(value) };
-      } catch (cause) {
-        return {
-          issues: [
-            {
-              message:
-                cause instanceof Error ? cause.message : "Invalid request. Correct the input.",
-            },
-          ],
-        };
-      }
-    },
-  },
-};
 
 export type Request = ReturnType<typeof validateRequest>;
