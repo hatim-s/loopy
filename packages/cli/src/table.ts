@@ -1,5 +1,6 @@
 import type { Command } from "./command";
 import { cancel } from "./commands/cancel";
+import { completion, makeCompleteCommand } from "./commands/completion";
 import { daemonInstall, daemonRun, daemonStatus, daemonUninstall } from "./commands/daemon";
 import { graph } from "./commands/graph";
 import { hook } from "./commands/hook";
@@ -37,4 +38,6 @@ export const COMMANDS: readonly Command[] = [
   secretsList,
   secretsRemove,
   ui,
+  completion,
+  makeCompleteCommand(() => COMMANDS),
 ];

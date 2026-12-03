@@ -5,7 +5,7 @@ import { writeDaemonFile } from "@loopy/runtime/local";
 import { Effect } from "effect";
 import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
 import { onCleanup } from "../../runtime/_tests_/fixtures/test-scope";
-import { HttpError, request, TransportError } from "../src/client";
+import { HttpError, request, requestIfRunning, TransportError } from "../src/client";
 
 async function withHttp(
   body: Json,
@@ -73,4 +73,16 @@ test("HTTP client rejects malformed success and error envelopes", async () => {
       expect(requests()).toHaveLength(1);
     });
   }
+});
+
+test("requestIfRunning returns null without starting a daemon and queries a published one", async () => {
+  const emptyHome = qualityTestRoot("cli-no-daemon");
+  expect(await Effect.runPromise(requestIfRunning({ home: emptyHome }, routes.secrets, {}))).toBe(
+    null,
+  );
+  await withHttp(["TOKEN"], 200, async (context) => {
+    expect(await Effect.runPromise(requestIfRunning(context, routes.secrets, {}))).toEqual([
+      "TOKEN",
+    ]);
+  });
 });

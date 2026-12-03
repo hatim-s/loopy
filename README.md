@@ -75,6 +75,34 @@ Data commands use authenticated daemon HTTP. Only daemon control opens local SQL
 
 The dashboard shows definition source and graphs, revision-pinned runs, execution attempts, logs and schedules. Lists use bounded pages. A transaction event stream updates caches, resumes from cursors and refetches after cursor expiry or a store epoch change. API destinations are configured at build time, not through URL query parameters. Tokens stay scoped to the selected API; requests omit cookies and reject redirects.
 
+## Shell completion
+
+`loopy completion zsh` and `loopy completion bash` print completion scripts for saved Loopy slugs (`run`, `schedule`, `runs`, `graph`) and `loopy run <slug> --<TAB>` input flags derived from the saved graph schema. Required input flags are listed before optional ones, already-provided flags are omitted, boolean inputs complete `true` and `false`, and input names that collide with CLI options (such as `--home`, `--cwd`, `--help`, `--input-json`, or `--input-file`) complete after `--`.
+
+For zsh, add this to `~/.zshrc` after `compinit`:
+
+```zsh
+autoload -Uz compinit && compinit
+eval "$(loopy completion zsh)"
+```
+
+Or save it as an autoloaded function on your `fpath`:
+
+```zsh
+mkdir -p ~/.zsh/completions
+loopy completion zsh > ~/.zsh/completions/_loopy
+```
+
+Then include `fpath=(~/.zsh/completions $fpath)` before `compinit` in `~/.zshrc`.
+
+For bash (including macOS bash 3.2 and Linux bash 4+), add this to `~/.bashrc` or `~/.bash_profile`:
+
+```bash
+eval "$(loopy completion bash)"
+```
+
+Dynamic slug and input-flag completion reads from the running local daemon over authenticated HTTP. Pressing Tab never compiles author files, executes scripts, starts a stopped daemon, or queues workflows; when the daemon is stopped, static commands and options still complete quietly.
+
 ## Execution and recovery
 
 The host persists an execution before dispatch and fences completions by execution key and attempt. Store writes require the current owner token. Node writes, waits, retry deadlines, outcomes and event outbox entries commit atomically.
