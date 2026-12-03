@@ -254,6 +254,22 @@ Sandbox mode denies network and restricts filesystem access using platform sandb
 
 `loopy daemon install` installs a user service through launchd or systemd. `daemon status` reads private discovery metadata; `daemon uninstall` removes the service. Pass an absolute `--home` to select isolated state. Logs append to `<home>/logs/daemon.log`.
 
+## Move saved workflows to another machine
+
+The local catalog is ordinary files. `loopies/` names the current definitions, `graphs/` stores revisions, `bundles/` contains executable modules, and `sources/` holds captured source for the dashboard. To copy a catalog, finish any saves first, then run:
+
+```sh
+catalog=${LOOPY_HOME:-"$HOME/.loopy"}
+backup=$(mktemp -d)
+for dir in loopies graphs bundles sources; do
+  if [ -d "$catalog/$dir" ]; then cp -Rp "$catalog/$dir" "$backup/"; fi
+done
+```
+
+Transfer that directory privately. On the destination, point `LOOPY_HOME` at the copy and run `loopy list`. Runs there start with a fresh SQLite database. Saved bundles can execute after the author checkout goes away. Install any external programs a command calls and provide any files it expects in the run workspace. Use `loopy secrets set` to supply declared secrets on the destination.
+
+Keep the editable TypeScript project with its helper files in source control or a separate backup. Dashboard source captures can be redacted or absent. To move schedules or suspended runs, stop the service, let its workers finish and back up the home with its file permissions, including SQLite and its sidecars, receipts and secrets. Restore the workspaces at their original paths. Start the service on one machine only.
+
 ## Development
 
 Run `bun run check` before pushing. It builds the package and dashboard, checks lint and types, then runs every package, app and `examples/_tests_` test root. Tests use temporary homes, explicit registry markers and injected dependencies. No gated test runs Docker; the manual `apps/cloud/dev` journeys do. Local workerd coverage does not prove a deployed provider works.
