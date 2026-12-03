@@ -1,5 +1,6 @@
 import type { Command } from "./command";
 import { cancel } from "./commands/cancel";
+import { catalogMigrate, catalogRollback } from "./commands/catalog";
 import { daemonInstall, daemonRun, daemonStatus, daemonUninstall } from "./commands/daemon";
 import { graph } from "./commands/graph";
 import { hook } from "./commands/hook";
@@ -19,6 +20,8 @@ import { ui } from "./commands/ui";
 export const COMMANDS: readonly Command[] = [
   graph,
   save,
+  catalogMigrate,
+  catalogRollback,
   list,
   run,
   runs,

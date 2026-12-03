@@ -37,7 +37,7 @@ test("publication failure leaves the previous registry identity intact", async (
   const source = join(root, "saved.ts");
   const first = await compiledBody("saved", source);
   await Effect.runPromise(saveCompiled(registry, first));
-  const before = readFileSync(join(registry.projectDirectory, "saved.json"), "utf8");
+  const before = readFileSync(join(registry.globalDirectory, "saved.json"), "utf8");
   const changed = await compiledBody("saved", source, { description: "changed" });
   rmSync(join(registry.home, "graphs"), { recursive: true });
   writeFileSync(join(registry.home, "graphs"), "not a directory");
@@ -45,11 +45,11 @@ test("publication failure leaves the previous registry identity intact", async (
     _tag: "Failure",
     cause: {
       reasons: [
-        { _tag: "Fail", error: { _tag: "RegistryError", operation: "create graph directory" } },
+        { _tag: "Fail", error: { _tag: "RegistryError", operation: "store compiled artifacts" } },
       ],
     },
   });
-  expect(readFileSync(join(registry.projectDirectory, "saved.json"), "utf8")).toBe(before);
+  expect(readFileSync(join(registry.globalDirectory, "saved.json"), "utf8")).toBe(before);
 });
 
 test("persisted entries retain slug validation", async () => {
@@ -57,7 +57,7 @@ test("persisted entries retain slug validation", async () => {
   const body = await compiledBody("saved", join(root, "saved.ts"));
   const entry = await Effect.runPromise(saveCompiled(registry, body));
   writeFileSync(
-    join(registry.projectDirectory, "saved.json"),
+    join(registry.globalDirectory, "saved.json"),
     JSON.stringify({ ...entry, slug: "../escaped" }),
   );
   expect(await Effect.runPromiseExit(registry.list())).toMatchObject({

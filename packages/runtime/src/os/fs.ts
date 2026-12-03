@@ -26,7 +26,7 @@ export function canonicalPath(path: string): string {
  * Serialises writers with a lock directory, since mkdir is atomic on every
  * filesystem. `holder` names the kind of work in the busy message.
  */
-export function withLockDirectory<T>(lock: string, holder: string, work: () => T): T {
+export function acquireLockDirectory(lock: string, holder: string): () => void {
   try {
     mkdirSync(lock, { mode: 0o700 });
   } catch (error) {
@@ -39,10 +39,16 @@ export function withLockDirectory<T>(lock: string, holder: string, work: () => T
     throw error;
   }
 
+  return () => rmSync(lock, { recursive: true });
+}
+
+export function withLockDirectory<T>(lock: string, holder: string, work: () => T): T {
+  const release = acquireLockDirectory(lock, holder);
+
   try {
     return work();
   } finally {
-    rmSync(lock, { recursive: true });
+    release();
   }
 }
 

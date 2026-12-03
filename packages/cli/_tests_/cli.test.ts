@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
 import { localDaemon, Registry, readDaemonFile } from "@loopy/runtime/local";
@@ -94,20 +94,21 @@ test("HTTP commands queue schema-validated graph runs and pin the saved revision
   });
 });
 
-test("save forwards --replace and registers outside files beside their source unless --cwd is explicit", async () => {
+test("save requires --replace for a global slug owned by another source", async () => {
   const f = await graphFixture();
   expect((await cli(f, "save", f.file)).code).toBe(0);
-  const other = join(f.cwd, "other.ts");
-  writeFileSync(other, await Bun.file(f.file).text());
-  expect((await cli(f, "save", other, "--replace")).code).toBe(0);
-  expect((await registryEntry(f.home, f.cwd, "compiled")).source).toBe(other);
   const caller = join(f.cwd, "caller");
-  mkdirSync(caller, { recursive: true });
   mkdirSync(join(caller, ".loopy", "loopies"), { recursive: true });
-  expect((await cli({ ...f, cwd: caller }, "save", other)).code).toBe(0);
+  const other = join(caller, "other.ts");
+  writeFileSync(other, await Bun.file(f.file).text());
+
+  expect(await cli({ ...f, cwd: caller }, "save", other)).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("belongs to another source"),
+  });
+  expect((await cli({ ...f, cwd: caller }, "save", other, "--replace")).code).toBe(0);
   expect((await registryEntry(f.home, f.cwd, "compiled")).source).toBe(other);
-  expect((await cli({ ...f, cwd: caller }, "save", other, "--cwd", caller)).code).toBe(0);
-  expect((await registryEntry(f.home, caller, "compiled")).source).toBe(other);
+  expect(existsSync(join(caller, ".loopy", "loopies", "compiled.json"))).toBe(false);
 });
 
 test("compiler diagnostics include locations and do not create registry entries", async () => {
@@ -180,19 +181,20 @@ test("types uses the daemon's command-help endpoint and writes the returned sour
   expect(await Bun.file(join(f.cwd, "git.ts")).text()).toContain("defineCommand");
 });
 
-test("an absolute source in another project is registered beside that source", async () => {
+test("an absolute source saves globally and an unrelated caller chooses the run workspace", async () => {
   const source = await graphFixture("external-source");
-  const caller = fixture("unrelated-caller", "run: () => null");
-  const saved = await cli({ ...caller, home: source.home }, "save", source.file);
+  const caller = { ...fixture("unrelated-caller", "run: () => null"), home: source.home };
+  const saved = await cli(caller, "save", source.file);
   expect(saved).toMatchObject({ code: 0, stderr: "" });
-  expect((await registryEntry(source.home, source.cwd, "external-source")).source).toBe(
+  expect((await registryEntry(source.home, caller.cwd, "external-source")).source).toBe(
     source.file,
   );
-  expect(
-    await Effect.runPromise(
-      Effect.flatMap(Registry.make(source.home, caller.cwd), (r) => r.list()),
-    ),
-  ).toEqual([]);
+  expect(object((await cli(caller, "graph", "external-source")).stdout)).toEqual(
+    object(saved.stdout),
+  );
+  const run = await cli(caller, "run", "external-source", "--count", "2");
+  expect(run).toMatchObject({ code: 0, stderr: "" });
+  expect(object(run.stdout)).toMatchObject({ workspace: caller.cwd, status: "queued" });
 });
 
 test("HTTP schedule enable, disable and off persist their state", async () => {

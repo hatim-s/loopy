@@ -23,7 +23,6 @@ export const GLOBAL_OPTIONS = {
 export type Context = {
   readonly home: string;
   readonly cwd: string;
-  readonly cwdExplicit: boolean;
 };
 
 export type Invocation<Values, Args> = Context & {
@@ -42,7 +41,6 @@ export const resolveContext = Effect.fn(function* (globals: OptionValues<typeof 
   const context: Context = {
     home: resolve(globals.home ?? defaultHome()),
     cwd: yield* cliIO(() => realpath(resolve(globals.cwd ?? process.cwd()))),
-    cwdExplicit: globals.cwd !== undefined,
   };
 
   return context;

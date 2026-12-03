@@ -1,6 +1,7 @@
 export { CommandExecutionError, type ResolvedCommand } from "./command-error";
 
 export {
+  acquireLockDirectory,
   canonicalPath,
   processAlive,
   publishExclusive,
