@@ -1,23 +1,33 @@
 # Loopy
 
-Loopy compiles TypeScript workflow definitions into durable graphs. Save a graph by name, queue a run with typed input, and inspect its executions and logs. Runs pin a graph revision. The host resumes persisted graph state and reconciles execution receipts before dispatching work.
-
-Requires Bun 1.4 or newer. Runtime operations use Effect 4.1.2. The graph builder and reducer remain synchronous.
+Loopy runs TypeScript workflows on your machine. Save a workflow once and run it by name from any directory. Each run pins its compiled graph and modules. A local daemon records progress in SQLite and reconciles execution receipts after a restart.
 
 ## Try it
 
+From this checkout, install the CLI and save the included hello workflow. You need Bun 1.4 or newer. Linux also needs bubblewrap.
+
 ```sh
-bun install
-bun run check
-bun run loopy daemon run
+bun install --frozen-lockfile
+bun run install:global
+loopy save examples/hello.loopy.ts
 ```
 
-Keep the daemon running. Save this as `hello.loopy.ts` in a project with a `loopy` dependency:
+From any directory, run the saved workflow and inspect its result in the local dashboard.
+
+```sh
+loopy run hello --name Hatim --enthusiastic true
+loopy runs hello
+loopy ui
+```
+
+`run` returns a run ID. Use `loopy stop <id>` to pause and `loopy resume <id>` to continue. The current directory is the execution workspace. Pass `--cwd /path/to/project` to select another one. The first save or run starts the daemon if needed. For an always-on machine, `loopy daemon install` registers it with launchd or systemd.
+
+To author a workflow in another TypeScript project, use the `bun add` command printed by the installer. A minimal definition looks like this.
 
 ```ts
 import { format, log, loopy } from "loopy";
 
-export default loopy("hello", {
+export default loopy("greet", {
   input: { name: "string" },
   run: ({ input }) => {
     const greeting = format("Hello, {name}!", { name: input.get("name") });
@@ -27,17 +37,7 @@ export default loopy("hello", {
 });
 ```
 
-In another terminal:
-
-```sh
-bun run loopy graph hello.loopy.ts
-bun run loopy save hello.loopy.ts
-bun run loopy run hello --name Hatim
-bun run loopy runs hello
-bun run loopy ui
-```
-
-`run` queues work through the daemon API and returns the run record. `ui` prints the authenticated dashboard URL and starts a foreground daemon if needed. A project importing `loopy` needs its own dependency. `bun run install:global` builds and installs a private package archive for CLI use.
+Enable [shell completion](#shell-completion) to discover a saved workflow's input flags. To upgrade an existing installation, start with the [catalog migration guide](packages/runtime/CATALOG-MIGRATION.md).
 
 ## Author graphs
 
@@ -52,7 +52,7 @@ loopy run hello --input-file input.json
 
 Choose one input source. Use `--key=value` for dash-prefixed values or `-- --key value` for input names that collide with command options. Definitions may set description, mode, declared secrets and schedule. Sandbox mode is the default. Local saves are available by slug across directories, including definitions with legacy project scope. Saving a new version leaves existing runs pinned to their original graph and bundles.
 
-Start with [hello](examples/hello.loopy.ts) for typed flags and [review](examples/review.loopy.ts) for a read-only Codex review of a local diff. The [asset sync](examples/uacode-asset-sync/README.md) and [branch sync](examples/www-uacode-sync/README.md) examples use Git worktrees, preview changes, and publish pull requests when requested.
+Start with [hello](examples/hello.loopy.ts) for typed flags and [review](examples/review.loopy.ts) for a read-only Codex review of unstaged changes to tracked files. The [asset sync](examples/uacode-asset-sync/README.md) and [branch sync](examples/www-uacode-sync/README.md) examples use Git worktrees, preview changes, and publish pull requests when requested.
 
 ## Run, inspect and schedule
 
@@ -84,10 +84,9 @@ The dashboard shows definition source and graphs, revision-pinned runs, executio
 
 `loopy completion zsh` and `loopy completion bash` print completion scripts for saved Loopy slugs (`run`, `schedule`, `runs`, `graph`) and `loopy run <slug> --<TAB>` input flags derived from the saved graph schema. Required input flags are listed before optional ones, already-provided flags are omitted, boolean inputs complete `true` and `false`, and input names that collide with CLI options (such as `--home`, `--cwd`, `--help`, `--input-json`, or `--input-file`) complete after `--`.
 
-For zsh, add this to `~/.zshrc` after `compinit`:
+For zsh, add this to `~/.zshrc` after your shell initializes completion with `compinit`.
 
 ```zsh
-autoload -Uz compinit && compinit
 eval "$(loopy completion zsh)"
 ```
 
