@@ -91,6 +91,7 @@ test("publishes and rechecks large edits for distinct targets and refuses an amb
 
   await write(fixture.prs, prs);
   const branches = git(remote, "show-ref");
+  const writes = await fixture.prWrites();
 
   const refused = await fixture.run("www-uacode-sync", {
     ...fixture.www,
@@ -104,6 +105,7 @@ test("publishes and rechecks large edits for distinct targets and refuses an amb
   );
   assert.equal(git(remote, "show-ref"), branches);
   assert.equal(await readFile(fixture.prs, "utf8"), prs);
+  assert.equal(await fixture.prWrites(), writes);
   assert.equal(await fixture.receives(), beforeRefresh);
 
   git(
@@ -126,6 +128,7 @@ test("publishes and rechecks large edits for distinct targets and refuses an amb
     /Cannot prove the sync branch belongs to target release-a/,
   );
   assert.equal(git(remote, "show-ref"), copiedHead);
+  assert.equal(await fixture.prWrites(), writes);
   assert.equal(await readFile(fixture.prs, "utf8"), "{}");
   assert.equal(git(repository, "status", "--porcelain"), " M tracked.txt\n");
   assert.deepEqual(await fixture.leftovers(), []);

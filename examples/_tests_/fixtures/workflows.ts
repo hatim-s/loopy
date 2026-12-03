@@ -77,6 +77,10 @@ printf '{"proposedFiles":["%s"],"checks":["sync-preview"]}\n' '${assetPath}'
     join(bin, "ssh-fixture"),
     `#!/bin/sh
 set -eu
+if [ "$1" = "-o" ] && [ "$2" = "SendEnv=GIT_PROTOCOL" ]; then
+  shift 2
+fi
+[ "$#" = "2" ]
 [ "$1" = "git@github.com" ]
 case "$2" in
   "git-upload-pack '/unify-apps/uacode'"|"git-upload-pack '/unify-apps/uacode.git'")
@@ -144,6 +148,7 @@ esac
 
   await write(prs, "{}");
   await write(join(root, "receives"), "");
+  await write(join(root, "pr-writes"), "");
   onCleanup(() => Effect.runPromise(runtime.stop()));
   await runScoped(runtime.start());
 
@@ -181,6 +186,7 @@ esac
     seedSource,
     run,
     receives: () => readFile(join(root, "receives"), "utf8"),
+    prWrites: () => readFile(join(root, "pr-writes"), "utf8"),
     leftovers: async () => [
       ...(await readdir(root)).filter((name) => name.startsWith("uacode-loopy-")),
       ...(await readdir(repository)).filter((name) => name.startsWith(".loopy-www-")),

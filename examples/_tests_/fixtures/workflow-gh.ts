@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.env.FIXTURE;
@@ -97,6 +97,10 @@ async function pullRequest() {
 
   if (args[1] === "list") {
     return JSON.stringify(prs[base] ?? []);
+  }
+
+  if (args[1] === "create" || args[1] === "edit") {
+    appendFileSync(join(root, "pr-writes"), `${JSON.stringify(args)}\n`);
   }
 
   if (args[1] === "create") {
