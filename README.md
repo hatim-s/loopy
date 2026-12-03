@@ -276,6 +276,19 @@ Sandbox mode denies network and restricts filesystem access using platform sandb
 
 `loopy daemon install` installs a user service through launchd or systemd. `daemon status` reads private discovery metadata; `daemon uninstall` removes the service. Pass an absolute `--home` to select isolated state. Logs append to `<home>/logs/daemon.log`.
 
+## Run on your own server
+
+Install Loopy and bubblewrap on the Linux machine that will execute workflows. From an SSH session on that machine, run `loopy daemon install --port 4310`, then save and run workflows with the same CLI. The daemon uses that account's Loopy home and workspaces.
+
+To open its dashboard from your laptop, forward the loopback port.
+
+```sh
+ssh -L 4310:127.0.0.1:4310 user@server
+loopy ui
+```
+
+Run `loopy ui` in that SSH session and open the printed URL in your local browser.
+
 ## Move saved workflows to another machine
 
 The local catalog is ordinary files. `loopies/` names the current definitions, `graphs/` stores revisions, `bundles/` contains executable modules, and `sources/` holds captured source for the dashboard. To copy a catalog, finish any saves first, then run:
