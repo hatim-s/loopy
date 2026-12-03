@@ -1,18 +1,38 @@
-import { type Snapshot, snapshotFiles } from "../snapshot";
-import { planSync } from "../sync";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { generatedBranch, targetIdentity } from "../publication";
+import { snapshotFiles } from "../snapshot";
+import { planSync, sourceFiles, targetFiles } from "../sync";
 
 export default function plan(input: {
   branchName: string;
   sourceSha: string;
-  source: Snapshot;
-  target: Snapshot;
+  source: string;
+  target: string;
+  scratch: string;
+  dryRun: boolean;
 }) {
-  const { branchName, sourceSha, source, target } = input;
-  const changes = planSync(snapshotFiles(source), snapshotFiles(target), sourceSha);
+  const { branchName, sourceSha, source, target, scratch, dryRun } = input;
+
+  const changes = planSync(
+    snapshotFiles(source, sourceFiles),
+    snapshotFiles(target, targetFiles),
+    sourceSha,
+  );
+
+  const edits = join(scratch, "edits", targetIdentity(branchName));
+
+  if (!dryRun) {
+    for (const { path, contents } of changes) {
+      const file = join(edits, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, contents);
+    }
+  }
 
   return {
-    branchName: `chore/www-agent-assets-${sourceSha.slice(0, 8)}-${branchName.replaceAll(/[^a-zA-Z0-9-]/g, "-")}`,
+    branchName: generatedBranch(branchName),
     changed: changes.map(({ path }) => path),
-    changes,
+    edits,
   };
 }

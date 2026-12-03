@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { object, parse, string } from "./json-edit";
-import { type Snapshot, snapshotFiles } from "./snapshot";
-import { planSync } from "./sync";
+import { snapshotFiles } from "./snapshot";
+import { planSync, sourceFiles, targetFiles } from "./sync";
 
 export function blobSha(contents: string) {
   const bytes = Buffer.from(contents);
@@ -33,12 +33,18 @@ export default function verifyExisting(input: {
   sha: string;
   tree: string;
   sourceSha: string;
-  source: Snapshot;
-  target: Snapshot;
+  source: string;
+  target: string;
   comparison: string;
 }) {
   const { sha, tree, sourceSha, source, target, comparison } = input;
-  const changes = planSync(snapshotFiles(source), snapshotFiles(target), sourceSha);
+
+  const changes = planSync(
+    snapshotFiles(source, sourceFiles),
+    snapshotFiles(target, targetFiles),
+    sourceSha,
+  );
+
   const files = comparisonFiles(comparison);
 
   if (

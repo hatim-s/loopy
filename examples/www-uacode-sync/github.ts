@@ -50,23 +50,29 @@ export const requireRef = subgraph("require-ref", (repo: Repo, name: Ref<string>
 
 export const readSnapshot = subgraph(
   "snapshot",
-  (repo: Repo, sha: Ref<string>, paths: Ref<string[]>) =>
+  (repo: Repo, sha: Ref<string>, paths: Ref<string[]>, scratch: Ref<string>) => {
+    const directory = format("{scratch}/{repo}-{sha}", { scratch, repo, sha });
+
     map(
       paths,
       (path) => {
-        const file = sh(
+        sh(
           [
-            "gh",
-            "api",
-            "-H",
-            "Accept: application/vnd.github.raw+json",
+            "sh",
+            "-c",
+            'set -eu; mkdir -p -- "$(dirname -- "$2")"; gh api -H "Accept: application/vnd.github.raw+json" "$1" > "$2"',
+            "download-snapshot",
             format("repos/unify-apps/{repo}/contents/{path}?ref={sha}", { repo, path, sha }),
+            format("{directory}/{path}", { directory, path }),
           ],
           { label: "read-file", retry: readRetry, timeout: readTimeout },
         );
 
-        return { path, contents: file.get("stdout") };
+        return null;
       },
       { concurrency: 1, onError: "fail" },
-    ),
+    );
+
+    return directory;
+  },
 );

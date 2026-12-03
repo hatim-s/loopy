@@ -4,6 +4,7 @@ import {
   code,
   eq,
   fail,
+  finally_,
   format,
   git,
   log,
@@ -69,120 +70,145 @@ export default loopy("www-uacode-sync", {
     const sourceSha = requireRef("www", options.get("sourceRef"));
     const sourcePaths = options.get("sourceFiles");
     const targetPaths = options.get("targetFiles");
-    const source = readSnapshot("www", sourceSha, sourcePaths);
-    const id = uuid();
 
-    const results = map(
-      options.get("targetBranches"),
-      (targetBranch) => {
-        const base = requireRef("uacode", targetBranch);
-        const target = readSnapshot("uacode", base, targetPaths);
+    const scratch = code("create-scratch", {
+      in: {},
+      out: { kind: "value", type: "string" },
+      module: "./nodes/create-scratch.ts",
+    });
 
-        const plan = code("plan-sync", {
-          in: { sourceSha, branchName: targetBranch, source, target },
-          out: {
-            kind: "record",
-            fields: { branchName: "string", changed: "string[]", changes: "json[]" },
-          },
-          module: "./nodes/plan.ts",
-        });
+    return finally_(
+      () => {
+        const source = readSnapshot("www", sourceSha, sourcePaths, scratch);
+        const id = uuid();
 
-        const changed = plan.get("changed");
-        const generated = plan.get("branchName");
+        const results = map(
+          options.get("targetBranches"),
+          (targetBranch) => {
+            const base = requireRef("uacode", targetBranch);
+            const target = readSnapshot("uacode", base, targetPaths, scratch);
 
-        return branch(lte(size(changed), 0), {
-          yes: () => {
-            log(format("no changes on {targetBranch}", { targetBranch }));
-
-            return {
-              branch: targetBranch,
-              branchName: generated,
-              base,
-              changed,
-              pullRequest: null,
-            };
-          },
-          no: () => {
-            const listed = sh(
-              [
-                "gh",
-                "pr",
-                "list",
-                "--repo",
-                "unify-apps/uacode",
-                "--base",
-                targetBranch,
-                "--state",
-                "open",
-                "--limit",
-                "500",
-                "--json",
-                "url,headRefName",
-              ],
-              { label: "list-open-prs", retry: readRetry, timeout: readTimeout },
-            );
-
-            const selected = code("select-pr", {
-              in: { stdout: listed.get("stdout"), branchName: targetBranch, generated },
-              out: { kind: "record", fields: { branchName: "string", existingUrl: "string" } },
-              module: "./nodes/select-pr.ts",
+            const plan = code("plan-sync", {
+              in: { sourceSha, branchName: targetBranch, source, target, scratch, dryRun },
+              out: {
+                kind: "record",
+                fields: { branchName: "string", changed: "string[]", edits: "string" },
+              },
+              module: "./nodes/plan.ts",
             });
 
-            const branchName = selected.get("branchName");
-            const existingUrl = selected.get("existingUrl");
-            const remote = remoteSha("uacode", branchName);
-            const found = remote.get("found");
+            const changed = plan.get("changed");
+            const generated = plan.get("branchName");
 
-            const observed = branch(eq(found, true), {
-              yes: () => verifyExisting(remote.get("sha"), sourcePaths, targetPaths),
-              no: () => null,
-            });
-
-            branch(and(ne(existingUrl, ""), eq(found, false)), {
-              yes: () =>
-                fail(
-                  "The open sync PR has no remote branch. Restore or close the PR before retrying.",
-                ),
-              no: () => null,
-            });
-
-            const pullRequest = branch(eq(dryRun, true), {
+            return branch(lte(size(changed), 0), {
               yes: () => {
-                log(
-                  "Dry run: skip fetch, worktree, file writes, staging, commit, push, PR and cleanup.",
-                  {
-                    branch: targetBranch,
-                  },
+                log(format("no changes on {targetBranch}", { targetBranch }));
+
+                return {
+                  branch: targetBranch,
+                  branchName: generated,
+                  base,
+                  changed,
+                  pullRequest: null,
+                };
+              },
+              no: () => {
+                const listed = sh(
+                  [
+                    "gh",
+                    "pr",
+                    "list",
+                    "--repo",
+                    "unify-apps/uacode",
+                    "--base",
+                    targetBranch,
+                    "--state",
+                    "open",
+                    "--limit",
+                    "500",
+                    "--json",
+                    "url,headRefName,isCrossRepository",
+                  ],
+                  { label: "list-open-prs", retry: readRetry, timeout: readTimeout },
                 );
 
-                return branch(eq(existingUrl, ""), { yes: () => null, no: () => existingUrl });
+                const selected = code("select-pr", {
+                  in: { stdout: listed.get("stdout"), branchName: targetBranch, generated },
+                  out: { kind: "record", fields: { branchName: "string", existingUrl: "string" } },
+                  module: "./nodes/select-pr.ts",
+                });
+
+                const branchName = selected.get("branchName");
+                const existingUrl = selected.get("existingUrl");
+                const remote = remoteSha("uacode", branchName);
+                const found = remote.get("found");
+
+                const observed = branch(eq(found, true), {
+                  yes: () =>
+                    verifyExisting({
+                      sha: remote.get("sha"),
+                      branchName,
+                      targetBranch,
+                      sourcePaths,
+                      targetPaths,
+                      scratch,
+                    }),
+                  no: () => null,
+                });
+
+                branch(and(ne(existingUrl, ""), eq(found, false)), {
+                  yes: () =>
+                    fail(
+                      "The open sync PR has no remote branch. Restore or close the PR before retrying.",
+                    ),
+                  no: () => null,
+                });
+
+                const pullRequest = branch(eq(dryRun, true), {
+                  yes: () => {
+                    log(
+                      "Dry run: skip fetch, worktree creation, checkout edits, staging, commit, push and PR writes.",
+                      {
+                        branch: targetBranch,
+                      },
+                    );
+
+                    return branch(eq(existingUrl, ""), { yes: () => null, no: () => existingUrl });
+                  },
+                  no: () =>
+                    publishBranch({
+                      repository,
+                      id,
+                      base,
+                      targetBranch,
+                      branchName,
+                      sourceSha,
+                      changed,
+                      edits: plan.get("edits"),
+                      targetPaths,
+                      observed,
+                      hasObserved: found,
+                      existingUrl,
+                    }),
+                });
+
+                return { branch: targetBranch, branchName, base, changed, pullRequest };
               },
-              no: () =>
-                publishBranch({
-                  repository,
-                  id,
-                  base,
-                  targetBranch,
-                  branchName,
-                  sourceSha,
-                  changed,
-                  changes: plan.get("changes"),
-                  targetPaths,
-                  observed,
-                  hasObserved: found,
-                  existingUrl,
-                }),
             });
-
-            return { branch: targetBranch, branchName, base, changed, pullRequest };
           },
-        });
+          { concurrency: 1, onError: "fail" },
+        );
+
+        log("Prompt and skill synchronization completed.", { dryRun });
+
+        return { sourceSha, dryRun, results };
       },
-      { concurrency: 1, onError: "fail" },
+      () =>
+        code("remove-scratch", {
+          in: { scratch },
+          out: { kind: "value", type: "json" },
+          module: "./nodes/remove-scratch.ts",
+        }),
     );
-
-    log("Prompt and skill synchronization completed.", { dryRun });
-
-    return { sourceSha, dryRun, results };
   },
 });

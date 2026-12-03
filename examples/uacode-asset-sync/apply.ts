@@ -4,6 +4,7 @@ import {
   eq,
   fail,
   finally_,
+  format,
   git,
   type Json,
   lte,
@@ -14,6 +15,9 @@ import {
 } from "loopy";
 import { codexExec } from "../codex";
 import { readRetry, readTimeout, writeRetry, writeTimeout } from "../options";
+
+import { pushUacode } from "../uacode-push";
+import { removeWorktree, reserveWorktree } from "../worktree";
 
 const publish = subgraph(
   "publish",
@@ -41,14 +45,10 @@ const publish = subgraph(
       { flags: { message: title } },
       { cwd, label: "commit", retry: writeRetry, timeout: writeTimeout },
     );
-    git.push(
-      { args: ["origin", branchName], flags: { setUpstream: true } },
-      {
-        cwd,
-        label: "push",
-        retry: writeRetry,
-        timeout: writeTimeout,
-      },
+    pushUacode(
+      cwd,
+      format("HEAD:refs/heads/{branchName}", { branchName }),
+      format("--force-with-lease=refs/heads/{branchName}:", { branchName }),
     );
 
     const result = sh(
@@ -80,7 +80,7 @@ const publish = subgraph(
 
 const inspectChanges = subgraph(
   "inspect",
-  (request: Ref<Json>, cwd: Ref<string>, base: Ref<string>, branchName: Ref<string>) => {
+  (request: Ref<Json>, cwd: Ref<string>, base: Ref<string>) => {
     const head = git.revParse(
       { args: ["HEAD"] },
       { cwd, label: "head", retry: readRetry, timeout: readTimeout },
@@ -113,7 +113,7 @@ const inspectChanges = subgraph(
     );
 
     return code("check-changes", {
-      in: { request, branch: branchName, diff, status },
+      in: { request, diff, status },
       out: { kind: "value", type: "string[]" },
       module: "./nodes/inspect.ts",
     });
@@ -132,24 +132,21 @@ export const apply = subgraph(
     worktree: Ref<string>,
     prompt: Ref<string>,
   ) => {
-    git.worktree.add(
-      { args: [worktree, base], flags: { b: branchName } },
-      {
-        cwd: repository,
-        label: "create-worktree",
-        retry: writeRetry,
-        timeout: writeTimeout,
-      },
-    );
+    const cwd = reserveWorktree(repository, worktree);
 
     return finally_(
       () => {
+        git.worktree.add(
+          { args: [cwd, base], flags: { detach: true } },
+          { cwd: repository, label: "create-worktree", retry: writeRetry, timeout: writeTimeout },
+        );
+
         const result = codexExec(
           {
             args: ["-"],
-            flags: { dangerouslyBypassApprovalsAndSandbox: true, ephemeral: true, cd: worktree },
+            flags: { dangerouslyBypassApprovalsAndSandbox: true, ephemeral: true, cd: cwd },
           },
-          { cwd: worktree, label: "codex-sync", stdin: prompt, retry: writeRetry, timeout: "1h" },
+          { cwd, label: "codex-sync", stdin: prompt, retry: writeRetry, timeout: "1h" },
         );
 
         const summary = code("apply-summary", {
@@ -158,11 +155,11 @@ export const apply = subgraph(
           module: "./nodes/summary.ts",
         });
 
-        const files = inspectChanges(request, worktree, base, branchName);
+        const files = inspectChanges(request, cwd, base);
 
         const prUrl = branch(lte(size(files), 0), {
           yes: () => null,
-          no: () => publish(request, worktree, branchName, baseRef, title, files),
+          no: () => publish(request, cwd, branchName, baseRef, title, files),
         });
 
         return {
@@ -175,27 +172,7 @@ export const apply = subgraph(
           checks: summary.get("checks"),
         };
       },
-      () => {
-        git.worktree.remove(
-          { args: [worktree], flags: { force: true } },
-          {
-            cwd: repository,
-            label: "remove-worktree",
-            retry: writeRetry,
-            timeout: writeTimeout,
-          },
-        );
-
-        return git.branch.raw(
-          { args: [branchName], flags: { delete: true, force: true } },
-          {
-            cwd: repository,
-            label: "remove-branch",
-            retry: writeRetry,
-            timeout: writeTimeout,
-          },
-        );
-      },
+      () => removeWorktree(repository, cwd),
     );
   },
 );

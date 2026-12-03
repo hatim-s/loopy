@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 
 export function validateInput(input: {
@@ -61,14 +62,43 @@ export function parsePullRequests(raw: string) {
   return records.map((row) => {
     const item = object(row);
 
-    return { url: text(item.url), headRefName: text(item.headRefName) };
+    // BOUNDARY: A fork and a same-repository head can have the same branch name.
+    if (item.isCrossRepository !== true && item.isCrossRepository !== false) {
+      throw new Error(
+        "GitHub did not identify the pull request head repository. Inspect it before retrying.",
+      );
+    }
+
+    return {
+      url: text(item.url),
+      headRefName: text(item.headRefName),
+      isCrossRepository: item.isCrossRepository,
+    };
   });
 }
 
+export function targetIdentity(branch: string) {
+  return createHash("sha256").update(branch).digest("hex");
+}
+
+export function generatedBranch(branch: string) {
+  return `chore/www-agent-assets/${targetIdentity(branch)}`;
+}
+
+export function isLegacyBranch(head: string, target: string) {
+  const suffix = target.replaceAll(/[^a-zA-Z0-9-]/g, "-");
+
+  return new RegExp(`^chore/www-agent-assets-[0-9a-f]{8}-${suffix}$`).test(head);
+}
+
 export function selectPullRequest(rows: ReturnType<typeof parsePullRequests>, branch: string) {
-  const suffix = branch.replaceAll(/[^a-zA-Z0-9-]/g, "-");
-  const pattern = new RegExp(`^chore/www-agent-assets-[0-9a-f]{8}-${suffix}$`);
-  const matches = rows.filter((row) => pattern.test(row.headRefName));
+  const generated = generatedBranch(branch);
+
+  const matches = rows.filter(
+    (row) =>
+      !row.isCrossRepository &&
+      (row.headRefName === generated || isLegacyBranch(row.headRefName, branch)),
+  );
 
   if (matches.length > 1) {
     throw new Error(
