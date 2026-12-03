@@ -198,6 +198,7 @@ test("a thrown module error is available in the run diagnostic after redaction",
     new Response(child.stderr).text(),
     child.exited,
   ]);
+
   expect(exitCode).toBe(1);
   const result = bundleResult({ stdout, stderr, exitCode }, secretRedactor(["test-token"]));
   expect(result).toMatchObject({
