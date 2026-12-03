@@ -90,8 +90,9 @@ async function verifyPackedDistribution() {
       }),
     );
     await run(["install", "--ignore-scripts"]);
-    await mkdir(join(fixture, ".loopy/loopies"), { recursive: true });
-    await mkdir(join(fixture, "listing"));
+    const author = join(fixture, "author");
+    await mkdir(join(author, ".loopy/loopies"), { recursive: true });
+    await mkdir(join(fixture, "caller/listing"), { recursive: true });
     await assertPrivateImportsAbsent(join(fixture, "node_modules/loopy/dist"));
     await Bun.write(
       join(fixture, "consumer.ts"),
@@ -121,22 +122,25 @@ void [definition, value, contract, engine, local];
       "consumer.ts",
     ]);
     await Bun.write(
-      join(fixture, "entry.ts"),
+      join(author, "entry.ts"),
       `
 import {loopy, fs, code} from "loopy";
-export default loopy("packed", {input: {}, run: () => {
+export default loopy("packed", {input: { value: "number" }, run: ({input}) => {
   fs.ls({args: ["./listing"]});
-  return code("answer", {in: {}, out: {kind: "value", type: "number"}, module: "./answer.ts"});
+  return code("answer", {in: { value: input.get("value") }, out: {kind: "value", type: "number"}, module: "./answer.ts"});
 }});
 `,
     );
-    await Bun.write(join(fixture, "answer.ts"), "export default () => 42;");
+    await Bun.write(
+      join(author, "answer.ts"),
+      "export default ({ value }: { value: number }) => 2 * value;",
+    );
     await run([
       "node_modules/loopy/dist/cli/src/index.js",
       "--home",
       home,
       "--cwd",
-      fixture,
+      author,
       "graph",
       "entry.ts",
     ]);

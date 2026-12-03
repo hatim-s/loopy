@@ -1,4 +1,5 @@
 // package.ts copies this file into the packed consumer, which imports only public entries.
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { localDaemon, makeLocalService, openRunStore, readDaemonFile } from "loopy/local";
@@ -10,11 +11,12 @@ const [home, cwd] = Schema.decodeUnknownSync(Schema.Tuple([Schema.String, Schema
 const cliPath = join(cwd, "node_modules/loopy/dist/cli/src/index.js");
 
 /** Runs the packed CLI against this home and returns its stdout, failing on a nonzero exit. */
-async function packedCli(args: string[]) {
-  const child = Bun.spawn(
-    [process.execPath, "--no-env-file", cliPath, "--home", home, "--cwd", cwd, ...args],
-    { stdout: "pipe", stderr: "pipe" },
-  );
+async function packedCli(args: string[], workspace = cwd) {
+  const child = Bun.spawn([process.execPath, "--no-env-file", cliPath, "--home", home, ...args], {
+    cwd: workspace,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
 
   const [stdout, stderr, exit] = await Promise.all([
     new Response(child.stdout).text(),
@@ -63,11 +65,17 @@ await Effect.runPromise(
       const url = yield* daemon.start;
       yield* Effect.promise(() => assertDashboardServed(url));
       // The packed CLI compiles and saves through this daemon, as an installed user would.
-      yield* Effect.promise(() => packedCli(["save", "entry.ts"]));
+      const author = join(cwd, "author");
+      yield* Effect.promise(() => packedCli(["save", "entry.ts"], author));
+      yield* Effect.promise(() => rm(author, { recursive: true }));
 
       const { id } = Schema.decodeUnknownSync(
         Schema.fromJsonString(Schema.Struct({ id: Schema.String })),
-      )(yield* Effect.promise(() => packedCli(["run", "packed"])));
+      )(
+        yield* Effect.promise(() =>
+          packedCli(["run", "packed", "--value", "21"], join(cwd, "caller")),
+        ),
+      );
 
       yield* Effect.forkScoped(daemon.run);
       let snapshot = yield* service.runSnapshot(id);
@@ -118,5 +126,5 @@ try {
 }
 
 console.log(
-  "Packed SDK, strict declarations, CLI save and run, builtin parser, worker, dashboard assets and CLI daemon autostart passed.",
+  "Packed SDK, strict declarations, cross-directory run with source removed, builtin parser, worker, dashboard assets and CLI daemon autostart passed.",
 );
