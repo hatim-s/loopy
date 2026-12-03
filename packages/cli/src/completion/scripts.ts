@@ -42,12 +42,16 @@ export function formatCandidates(
 const ZSH_SCRIPT = `#compdef loopy
 
 _loopy() {
-  local -a lines described
+  local -a lines described input
   local cmd cword line value desc
-  cmd="\${words[1]:-loopy}"
+  input=("\${(@Q)words}")
+  cmd="\${input[1]:-loopy}"
   cword=$(( CURRENT - 1 ))
+  if (( \${+PREFIX} )); then
+    input[CURRENT]="$PREFIX"
+  fi
 
-  lines=("\${(@f)\$("$cmd" __complete zsh "$cword" -- "\${words[@]}" 2>/dev/null)}")
+  lines=("\${(@f)\$("$cmd" __complete zsh "$cword" -- "\${input[@]}" 2>/dev/null)}")
 
   for line in "\${lines[@]}"; do
     if [[ -z "$line" ]]; then
@@ -77,12 +81,16 @@ fi`;
 const BASH_SCRIPT = `# bash completion for loopy
 _loopy_completion() {
   local cmd cword line
-  cmd="\${COMP_WORDS[0]:-loopy}"
+  cmd="\${1:-loopy}"
   cword="$COMP_CWORD"
   COMPREPLY=()
 
   while IFS= read -r line; do
     if [[ -n "$line" ]]; then
+      # Bash 3 can pass the whole option in COMP_WORDS while Readline replaces only the value.
+      if [[ "\${COMP_WORDS[COMP_CWORD]}" == --*=* && "$2" != --*=* ]]; then
+        line="\${line#*=}"
+      fi
       COMPREPLY+=("$line")
     fi
   done < <("$cmd" __complete bash "$cword" -- "\${COMP_WORDS[@]}" 2>/dev/null)

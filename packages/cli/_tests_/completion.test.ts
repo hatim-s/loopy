@@ -150,7 +150,8 @@ async function runZshSession(
 }
 
 async function savedDaemonFixture() {
-  const f = fixture("deploy-app", "run: () => null");
+  const seed = fixture("deploy-app", "run: () => null");
+  const f = { ...seed, home: join(seed.cwd, "daemon home") };
   const marker = join(f.cwd, "ran.txt");
   const trapMarker = join(f.cwd, "trap.txt");
 
@@ -299,6 +300,24 @@ test("analyzeCompletion handles commands, subcommands, choices, prefixes, and no
     kind: "static",
     candidates: [],
   });
+});
+
+test("completion shares input tracking across the command path and skips graph queries for JSON input", () => {
+  expect(
+    analyzeCompletion(COMMANDS, "zsh", 4, ["loopy", "--target=alpha", "run", "global-sync", "--t"]),
+  ).toMatchObject({
+    kind: "run-flags",
+    usedInputs: new Set(["target"]),
+  });
+
+  for (const flag of ["--input-json={}", "--input-file=config.json"]) {
+    expect(
+      analyzeCompletion(COMMANDS, "zsh", 4, ["loopy", flag, "run", "global-sync", "--"]),
+    ).toMatchObject({
+      kind: "static",
+      candidates: [{ value: "--home" }, { value: "--cwd" }, { value: "--help" }],
+    });
+  }
 });
 
 test("runFlagCandidates orders required before optional, avoids collisions before --, and unlocks them after --", () => {
@@ -479,7 +498,7 @@ test("bash adapter completes saved slugs and input flags in isolated home and un
   ]);
 
   expect(unrelatedResults).toEqual([
-    ["global-sync"],
+    ["deploy-app", "global-sync"],
     ["--target", "--verbose", "--input-json", "--input-file", "--", "--home", "--cwd", "--help"],
     ["--cwd"],
   ]);
@@ -529,16 +548,18 @@ test("zsh adapter completes saved slugs and input flags via eval and fpath in is
   expect(fpathSlugs).toEqual(["deploy-app:Deploy an app"]);
   expect(fpathFlags).toEqual(["--env:required string"]);
 
-  const [unrelatedSlugs, unrelatedAfterSep] = await runZshSession(
+  const [unrelatedSlugs, unrelatedAfterSep, repeatedInput] = await runZshSession(
     { cwd: unrelatedCwd, home: f.home, binDir, zdotdir },
     [
       { words: ["loopy", "run", ""], cword: 2 },
       { words: ["loopy", "run", "global-sync", "--", "--c"], cword: 4 },
+      { words: ["loopy", "--target=alpha", "run", "global-sync", "--t"], cword: 4 },
     ],
     "eval",
   );
 
-  expect(unrelatedSlugs).toEqual(["global-sync:Sync global state"]);
+  expect(repeatedInput).toEqual([]);
+  expect(unrelatedSlugs).toEqual(["deploy-app:Deploy an app", "global-sync:Sync global state"]);
   expect(unrelatedAfterSep).toEqual(["--cwd:optional string"]);
 
   expect(JSON.parse((await cli(f, "runs")).stdout)).toEqual([]);
@@ -561,3 +582,121 @@ test("tabbing when the daemon is stopped never spawns a daemon and still complet
   expect(results).toEqual([[], ["--input-json", "--input-file", "--home", "--cwd", "--help"]]);
   expect(readDaemonFile(f.home)).toBeUndefined();
 });
+
+const PTY_DRIVER = String.raw`
+import fcntl, json, os, pty, select, struct, subprocess, sys, termios, time
+
+shell = sys.argv[1]
+flags = ["--noprofile", "--norc"] if shell.endswith("/bash") else ["-f"]
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 200, 0, 0))
+child = subprocess.Popen([shell, *flags, "-i"], stdin=slave, stdout=slave, stderr=slave)
+os.close(slave)
+buffer = b""
+
+def read_until(marker):
+ global buffer
+ deadline = time.monotonic() + 8
+ while marker not in buffer:
+  remaining = max(0, deadline - time.monotonic())
+  if not select.select([master], [], [], remaining)[0]:
+   raise RuntimeError(repr(buffer))
+  buffer += os.read(master, 4096)
+ before, buffer = buffer.split(marker, 1)
+ return before
+
+try:
+ os.write(master, b"source ./completion.rc\n")
+ read_until(b"loopy-test> ")
+ for prefix in json.loads(sys.argv[2]):
+  os.write(master, prefix.encode() + b"\t\n")
+  read_until(b"\r\nINSERTED:")
+  print(read_until(b"\r\n").decode().strip())
+  read_until(b"loopy-test> ")
+finally:
+ child.kill()
+ child.wait()
+ os.close(master)
+`;
+
+async function completeInTerminal(
+  shell: "bash" | "zsh",
+  { cwd, home, binDir }: ShellEnv,
+  cases: readonly string[],
+) {
+  const capture =
+    shell === "bash"
+      ? 'local entry; entry="$(history 1)"; printf "\\nINSERTED:loopy %s\\n" "${entry#*  loopy }"'
+      : 'printf "\\nINSERTED:%s\\n" "$LOOPY_LINE"';
+
+  const setup = [
+    ...(shell === "zsh"
+      ? [
+          "autoload -Uz compinit && compinit -u -D",
+          "_loopy_record() { LOOPY_LINE=$BUFFER; zle .accept-line; }",
+          "zle -N _loopy_record",
+          "bindkey '^J' _loopy_record",
+        ]
+      : ["set -o history"]),
+    `loopy() { if [[ "$1" == __complete ]]; then command loopy "$@"; else ${capture}; fi; }`,
+    `eval "$(command loopy completion ${shell})"`,
+    "PS1='loopy-test> '",
+  ].join("\n");
+
+  writeFileSync(join(cwd, "completion.rc"), setup);
+
+  const child = Bun.spawn(["python3", "-c", PTY_DRIVER, `/bin/${shell}`, JSON.stringify(cases)], {
+    cwd,
+    env: {
+      PATH: `${binDir}:${process.env.PATH}`,
+      HOME: cwd,
+      ZDOTDIR: cwd,
+      HISTFILE: "/dev/null",
+      LANG: "C.UTF-8",
+      TERM: "xterm",
+      LOOPY_HOME: home,
+    },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+
+  expect(stderr).toBe("");
+  expect(code).toBe(0);
+
+  return stdout.trimEnd().split("\n");
+}
+
+test("Tab inserts one inline value and resolves quoted and escaped relative context in Bash and Zsh", async () => {
+  const f = await savedDaemonFixture();
+  const binDir = makeLoopyShim(qualityTestRoot("completion-terminal-bin"));
+  const cwd = join(f.cwd, "terminal");
+  mkdirSync(cwd);
+  mkdirSync(join(f.cwd, "run workspace"));
+
+  const options = { cwd, home: join(cwd, "unused home"), binDir };
+  const quoted = 'loopy --home "../daemon home" --cwd=../run\\ workspace run ';
+  const escaped = "loopy --home=../daemon\\ home --cwd '../run workspace' run ";
+
+  const cases = [
+    `${quoted}gl`,
+    `${escaped}dep`,
+    `${quoted}global-sync --verbose=t`,
+    `${escaped}global-sync --verbose=f`,
+  ];
+
+  for (const shell of ["bash", "zsh"] as const) {
+    expect(await completeInTerminal(shell, options, cases)).toEqual([
+      `${quoted}global-sync`,
+      `${escaped}deploy-app`,
+      `${quoted}global-sync --verbose=true`,
+      `${escaped}global-sync --verbose=false`,
+    ]);
+  }
+}, 30_000);

@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
+import { errnoCode } from "@loopy/core";
 import { defaultHome } from "@loopy/runtime/local";
 import { Effect } from "effect";
 import type { OptionSpec, OptionValues } from "./command";
@@ -37,11 +38,20 @@ export type CliContext = Pick<
   "cwd" | "values" | "namedInput"
 >;
 
-export const resolveContext = Effect.fn(function* (globals: OptionValues<typeof GLOBAL_OPTIONS>) {
-  const context: Context = {
-    home: resolve(globals.home ?? defaultHome()),
-    cwd: yield* cliIO(() => realpath(resolve(globals.cwd ?? process.cwd()))),
-  };
+export const resolveContext = Effect.fn(function* (
+  globals: Pick<OptionValues<typeof GLOBAL_OPTIONS>, "home" | "cwd">,
+  cwdPolicy?: "allow-missing",
+) {
+  const home = resolve(globals.home ?? defaultHome());
+  const candidate = resolve(globals.cwd ?? process.cwd());
 
-  return context;
+  const cwd = yield* cliIO(() => realpath(candidate)).pipe(
+    Effect.catch((error) =>
+      cwdPolicy === "allow-missing" && errnoCode(error.cause) === "ENOENT"
+        ? Effect.succeed(candidate)
+        : Effect.fail(error),
+    ),
+  );
+
+  return { home, cwd } satisfies Context;
 });

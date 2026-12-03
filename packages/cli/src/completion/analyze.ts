@@ -1,37 +1,36 @@
-import type { Command, Options } from "../command";
+import type { Command } from "../command";
 import { GLOBAL_OPTIONS } from "../context";
+import { scanCompletion } from "../parse";
 import {
   choiceCandidates,
+  hasJsonInput,
   type InlineStyle,
   optionCandidates,
+  runFlagCandidates,
   shellChoiceCandidates,
   subcommandCandidates,
   topLevelCandidates,
 } from "./candidates";
-import { type InlineEquals, normalizeLine } from "./normalize";
+import { normalizeLine } from "./normalize";
 import type { CompletionCandidate, CompletionShell } from "./scripts";
-import { type WalkState, walkCommandLine } from "./walk";
 
 type ContextOverrides = {
   readonly home: string | undefined;
   readonly cwd: string | undefined;
 };
 
+type RunFlags = {
+  readonly command: Command;
+  readonly prefix: string;
+  readonly afterSeparator: boolean;
+  readonly usedOptions: ReadonlySet<string>;
+  readonly usedInputs: ReadonlySet<string>;
+};
+
 export type CompletionQuery =
   | { readonly kind: "static"; readonly candidates: readonly CompletionCandidate[] }
-  | (ContextOverrides & {
-      readonly kind: "slugs";
-      readonly prefix: string;
-    })
-  | (ContextOverrides & {
-      readonly kind: "run-flags";
-      readonly command: Command;
-      readonly slug: string;
-      readonly prefix: string;
-      readonly afterSeparator: boolean;
-      readonly usedOptions: ReadonlySet<string>;
-      readonly usedInputs: ReadonlySet<string>;
-    })
+  | (ContextOverrides & { readonly kind: "slugs"; readonly prefix: string })
+  | (ContextOverrides & RunFlags & { readonly kind: "run-flags"; readonly slug: string })
   | (ContextOverrides & {
       readonly kind: "input-value";
       readonly slug: string;
@@ -41,158 +40,94 @@ export type CompletionQuery =
       readonly optionPrefix?: string;
     });
 
-function queryForPending(state: WalkState, current: string): CompletionQuery | undefined {
-  const { pending } = state;
+type Scan = NonNullable<ReturnType<typeof scanCompletion>>;
 
-  if (!pending) {
-    return undefined;
-  }
+const staticQuery = (candidates: readonly CompletionCandidate[] = []): CompletionQuery => ({
+  kind: "static",
+  candidates,
+});
 
-  if (pending.kind === "option") {
-    const candidates =
-      pending.spec.type === "choice"
-        ? choiceCandidates(pending.spec.choices, current, "plain")
-        : [];
-
-    return { kind: "static", candidates };
-  }
-
-  const slug = state.positionals[0];
-
-  if (state.command?.namedInput && slug) {
-    return {
-      kind: "input-value",
-      slug,
-      inputName: pending.name,
-      prefix: current,
-      style: "plain",
-      home: state.home,
-      cwd: state.cwd,
-    };
-  }
-
-  return { kind: "static", candidates: [] };
+function overrides(scan: Scan): ContextOverrides {
+  return { home: scan.values.get("home"), cwd: scan.values.get("cwd") };
 }
 
-function queryForInlineEquals(state: WalkState, inlineEquals: InlineEquals): CompletionQuery {
-  const name = inlineEquals.option.slice(2);
+function queryForValue(
+  scan: Scan,
+  value: {
+    readonly name: string;
+    readonly prefix: string;
+    readonly style: InlineStyle;
+    readonly optionPrefix?: string;
+  },
+): CompletionQuery {
+  const { name, prefix, style, optionPrefix } = value;
 
-  const known: Options = state.command
-    ? { ...GLOBAL_OPTIONS, ...state.command.options }
-    : GLOBAL_OPTIONS;
+  if (!scan.afterSeparator && Object.hasOwn(scan.options, name)) {
+    const spec = scan.options[name];
 
-  if (!state.afterSeparator && Object.hasOwn(known, name)) {
-    const spec = known[name];
-
-    const candidates =
-      spec?.type === "choice"
-        ? choiceCandidates(
-            spec.choices,
-            inlineEquals.valuePrefix,
-            inlineEquals.style,
-            inlineEquals.option,
-          )
-        : [];
-
-    return { kind: "static", candidates };
+    return staticQuery(
+      spec?.type === "choice" ? choiceCandidates(spec.choices, prefix, style, optionPrefix) : [],
+    );
   }
 
-  const slug = state.positionals[0];
+  const [slug] = scan.positionals;
 
-  if (state.command?.namedInput && slug) {
-    return {
+  if (scan.command?.namedInput && slug && !scan.inputs.has(name) && !hasJsonInput(scan.values)) {
+    const query = {
+      ...overrides(scan),
       kind: "input-value",
       slug,
       inputName: name,
-      prefix: inlineEquals.valuePrefix,
-      style: inlineEquals.style,
-      optionPrefix: inlineEquals.option,
-      home: state.home,
-      cwd: state.cwd,
-    };
+      prefix,
+      style,
+    } satisfies CompletionQuery;
+
+    return optionPrefix === undefined ? query : { ...query, optionPrefix };
   }
 
-  return { kind: "static", candidates: [] };
+  return staticQuery();
 }
 
-function queryForCommand(state: WalkState, current: string): CompletionQuery {
-  const command = state.command;
-
-  if (!command) {
-    return { kind: "static", candidates: [] };
-  }
-
-  const slug = state.positionals[0];
-
-  if (state.afterSeparator) {
-    return command.namedInput && slug
-      ? {
-          kind: "run-flags",
-          command,
-          slug,
-          prefix: current,
-          afterSeparator: true,
-          usedOptions: state.usedOptions,
-          usedInputs: state.usedInputs,
-          home: state.home,
-          cwd: state.cwd,
-        }
-      : { kind: "static", candidates: [] };
-  }
-
-  if (current.startsWith("-")) {
-    if (command.namedInput && slug) {
-      return {
-        kind: "run-flags",
-        command,
-        slug,
-        prefix: current,
-        afterSeparator: false,
-        usedOptions: state.usedOptions,
-        usedInputs: state.usedInputs,
-        home: state.home,
-        cwd: state.cwd,
-      };
-    }
-
-    return {
-      kind: "static",
-      candidates: [
-        ...optionCandidates(command.options, state.usedOptions, current),
-        ...optionCandidates(GLOBAL_OPTIONS, state.usedOptions, current),
-      ],
-    };
-  }
-
-  const spec = command.positionals[state.positionals.length];
-
-  if (spec && (spec.name === "slug" || spec.name === "name|file")) {
-    return { kind: "slugs", prefix: current, home: state.home, cwd: state.cwd };
-  }
+function queryForCommand(command: Command, scan: Scan, prefix: string): CompletionQuery {
+  const [slug] = scan.positionals;
+  const usedOptions = new Set([...scan.flags, ...scan.values.keys()]);
 
   if (
-    command.path.length === 1 &&
-    command.path[0] === "completion" &&
-    state.positionals.length === 0
+    command.namedInput &&
+    slug &&
+    (scan.afterSeparator || prefix === "" || prefix.startsWith("-"))
   ) {
-    return { kind: "static", candidates: shellChoiceCandidates(current) };
-  }
-
-  if (command.namedInput && slug && current === "") {
-    return {
-      kind: "run-flags",
+    const flags = {
       command,
-      slug,
-      prefix: "",
-      afterSeparator: false,
-      usedOptions: state.usedOptions,
-      usedInputs: state.usedInputs,
-      home: state.home,
-      cwd: state.cwd,
+      prefix,
+      afterSeparator: scan.afterSeparator,
+      usedOptions,
+      usedInputs: new Set(scan.inputs.keys()),
     };
+
+    return hasJsonInput(usedOptions)
+      ? staticQuery(runFlagCandidates({ ...flags, inputSpec: undefined }))
+      : { ...overrides(scan), ...flags, kind: "run-flags", slug };
   }
 
-  return { kind: "static", candidates: [] };
+  if (scan.afterSeparator) {
+    return staticQuery();
+  }
+
+  if (prefix.startsWith("-")) {
+    return staticQuery([
+      ...optionCandidates(command.options, usedOptions, prefix),
+      ...optionCandidates(GLOBAL_OPTIONS, usedOptions, prefix),
+    ]);
+  }
+
+  const spec = command.positionals[scan.positionals.length];
+
+  if (spec?.name === "slug" || spec?.name === "name|file") {
+    return { ...overrides(scan), kind: "slugs", prefix };
+  }
+
+  return staticQuery(spec?.name === "shell" ? shellChoiceCandidates(prefix) : []);
 }
 
 export function analyzeCompletion(
@@ -201,48 +136,53 @@ export function analyzeCompletion(
   cword: number,
   words: readonly string[],
 ): CompletionQuery {
-  const normalized = normalizeLine(shell, words, cword);
+  const line = normalizeLine(shell, words, cword);
 
-  if (!normalized) {
-    return { kind: "static", candidates: [] };
+  if (!line) {
+    return staticQuery();
   }
 
   const visible = commands.filter((command) => !command.hidden);
-  const state = walkCommandLine(visible, normalized.before, normalized.after);
-  const pendingQuery = queryForPending(state, normalized.current);
+  const scan = scanCompletion(visible, line.before, line.after);
 
-  if (pendingQuery) {
-    return pendingQuery;
+  if (!scan) {
+    return staticQuery();
   }
 
-  if (normalized.inlineEquals) {
-    return queryForInlineEquals(state, normalized.inlineEquals);
+  const { current, inlineEquals } = line;
+
+  if (scan.pending) {
+    return queryForValue(scan, { name: scan.pending, prefix: current, style: "plain" });
   }
 
-  if (state.command) {
-    return queryForCommand(state, normalized.current);
+  if (inlineEquals) {
+    return queryForValue(scan, {
+      name: inlineEquals.option.slice(2),
+      prefix: inlineEquals.valuePrefix,
+      style: inlineEquals.style,
+      optionPrefix: inlineEquals.option,
+    });
   }
 
-  if (normalized.current.startsWith("-")) {
-    return {
-      kind: "static",
-      candidates: optionCandidates(GLOBAL_OPTIONS, state.usedOptions, normalized.current),
-    };
+  if (scan.command) {
+    return queryForCommand(scan.command, scan, current);
   }
 
-  if (state.commandGroup) {
-    return {
-      kind: "static",
-      candidates: subcommandCandidates(visible, state.commandGroup, normalized.current),
-    };
+  if (scan.afterSeparator) {
+    return staticQuery();
   }
 
-  if (state.positionals.length === 0) {
-    return {
-      kind: "static",
-      candidates: topLevelCandidates(visible, normalized.current),
-    };
+  if (current.startsWith("-")) {
+    return staticQuery(
+      optionCandidates(GLOBAL_OPTIONS, new Set([...scan.flags, ...scan.values.keys()]), current),
+    );
   }
 
-  return { kind: "static", candidates: [] };
+  const [group] = scan.positionals;
+
+  if (scan.positionals.length === 1 && group) {
+    return staticQuery(subcommandCandidates(visible, group, current));
+  }
+
+  return staticQuery(group === undefined ? topLevelCandidates(visible, current) : []);
 }

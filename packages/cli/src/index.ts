@@ -17,7 +17,16 @@ export const main = (args = process.argv.slice(2)) =>
       return;
     }
 
-    yield* parsed.command.run(yield* resolveContext(parsed.globals), parsed.arguments);
+    const { command, globals, arguments: parsedArgs } = parsed;
+
+    const retiresSchedule =
+      command.path[0] === "schedule" &&
+      (parsedArgs.flags.has("off") || parsedArgs.flags.has("disable"));
+
+    yield* command.run(
+      yield* resolveContext(globals, retiresSchedule ? "allow-missing" : undefined),
+      parsedArgs,
+    );
   });
 
 export async function runCli() {

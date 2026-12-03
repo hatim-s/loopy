@@ -40,6 +40,17 @@ function collapseSplitEquals(shell: CompletionShell, tokens: readonly string[]):
   return result;
 }
 
+// COMP_WORDS preserves the spelling of quoted and escaped words. Strip shell quoting without expansion.
+function dequoteBashWord(word: string): string {
+  return word.replaceAll(
+    /'([^']*)(?:'|$)|"((?:\\[\s\S]|[^"\\])*)(?:"|$)|\\([\s\S])/g,
+    (raw, single: string | undefined, double: string | undefined, escaped: string | undefined) =>
+      single ??
+      double?.replaceAll(/\\\n/g, "").replaceAll(/\\([$\x60"\\])/g, "$1") ??
+      (escaped === "\n" ? "" : (escaped ?? raw)),
+  );
+}
+
 /**
  * Splits words around the active cursor and recombines `--flag = value` sequences produced
  * when bash keeps `=` in COMP_WORDBREAKS.
@@ -53,7 +64,7 @@ export function normalizeLine(
     return undefined;
   }
 
-  const args = words.slice(1);
+  const args = words.slice(1).map((word) => (shell === "bash" ? dequoteBashWord(word) : word));
   const cursor = cword - 1;
   const before: string[] = [];
   let inlineEquals: InlineEquals | undefined;

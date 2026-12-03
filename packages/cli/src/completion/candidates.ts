@@ -156,6 +156,10 @@ export function slugCandidates(
   return filterPrefix(candidates, prefix);
 }
 
+export function hasJsonInput(options: Pick<ReadonlySet<string>, "has">): boolean {
+  return options.has("input-json") || options.has("input-file");
+}
+
 export function runFlagCandidates(options: {
   readonly command: Command;
   readonly inputSpec: RecordSpec | "schema" | undefined;
@@ -166,7 +170,7 @@ export function runFlagCandidates(options: {
 }): CompletionCandidate[] {
   const { command, inputSpec, prefix, afterSeparator, usedOptions, usedInputs } = options;
   const reserved = new Set([...Object.keys(GLOBAL_OPTIONS), ...Object.keys(command.options)]);
-  const jsonInputSelected = usedOptions.has("input-json") || usedOptions.has("input-file");
+  const jsonInputSelected = hasJsonInput(usedOptions);
   const fields = inputSpec && inputSpec !== "schema" ? sortFields(recordFields(inputSpec)) : [];
 
   if (afterSeparator) {
