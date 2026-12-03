@@ -1,16 +1,16 @@
-import { loopy, step } from "loopy";
+import { code, log, loopy } from "loopy";
 
-export default loopy({
-  name: "hello",
-  description: "Greet someone and record the result as a durable step.",
+export default loopy("hello", {
+  description: "Greet someone and record the result as a durable node.",
   input: { name: "string", "enthusiastic?": "boolean" },
-  run: async ({ input, log }) => {
-    const greeting = await step(
-      "greet",
-      () => `Hello, ${input.name}${input.enthusiastic ? "!" : "."}`,
-    );
+  run: ({ input }) => {
+    const greeting = code("greet", {
+      in: { input },
+      out: { kind: "value", type: "string" },
+      module: "./greet.ts",
+    });
 
-    log.info(greeting);
+    log(greeting);
 
     return { greeting };
   },

@@ -1,18 +1,12 @@
 import { expect, test } from "bun:test";
 import { parseSummary } from "../uacode-asset-sync/prompt";
-import { requestSchema } from "../uacode-asset-sync/request";
+import { validateRequest } from "../uacode-asset-sync/request";
 
-test("asset summary rejects outside paths, traversal, unsafe characters and unknown checks", async () => {
-  const validated = await requestSchema["~standard"].validate({
+test("asset summary rejects outside paths, traversal, unsafe characters and unknown checks", () => {
+  const request = validateRequest({
     repository: "/fixture/uacode",
     assets: [{ assetClass: "asset", assetId: "id" }],
   });
-
-  if (validated.issues) {
-    throw new Error("Invalid fixture request");
-  }
-
-  const request = validated.value;
 
   const path = "configs/platform-features/ai-agents/asset-repository/fixture.json";
   expect(

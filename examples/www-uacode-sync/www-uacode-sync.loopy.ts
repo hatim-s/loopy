@@ -1,21 +1,27 @@
-import { mkdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { git, log, loopy, sh, step } from "loopy";
-import { readOptions, writeOptions } from "../options";
-import { findPullRequest, readSnapshot, remoteSha } from "./github";
-import { validateInput } from "./publication";
 import {
-  type Files,
-  planSync,
-  pullRequestBody,
-  sourceFiles,
-  syncCommitMessage,
-  targetFiles,
-} from "./sync";
-import { verifyExisting } from "./verify";
+  and,
+  branch,
+  code,
+  eq,
+  fail,
+  format,
+  git,
+  log,
+  loopy,
+  lte,
+  map,
+  ne,
+  sh,
+  size,
+  uuid,
+} from "loopy";
+import { readRetry, readTimeout } from "../options";
+import { requireUacodeOrigin } from "../uacode-origin";
+import { readSnapshot, remoteSha, requireRef } from "./github";
+import { verifyExisting } from "./observed";
+import { publishBranch } from "./publish";
 
-export default loopy({
-  name: "www-uacode-sync",
+export default loopy("www-uacode-sync", {
   description: "Copy www prompts and skills into uacode assets and open a PR per changed branch.",
   mode: "full",
   input: {
@@ -24,232 +30,159 @@ export default loopy({
     "sourceRef?": "string",
     "targetBranches?": "string",
   },
-  run: async ({ input, uuid }) => {
-    const options = validateInput(input);
-    await prerequisites(options.repository);
-    const sourceSha = await requireRef("www", options.sourceRef);
-    const source = await readSnapshot("www", sourceSha, sourceFiles);
-    const id = await uuid();
-    const results = [];
-
-    for (const branch of options.targetBranches) {
-      results.push(await syncBranch({ ...options, branch, sourceSha, source, id }));
-    }
-
-    log.info("Prompt and skill synchronization completed.", { dryRun: options.dryRun });
-
-    return { sourceSha, dryRun: options.dryRun, results };
-  },
-});
-
-async function prerequisites(cwd: string) {
-  const top = await git.revParse({ flags: { showToplevel: true } }, { ...readOptions, cwd });
-
-  if (resolve(top) !== resolve(cwd)) {
-    throw new Error(
-      "Repository must be the checkout root. Supply the path returned by git rev-parse --show-toplevel.",
-    );
-  }
-
-  const remotes = await git.remote(undefined, { ...readOptions, cwd });
-
-  if (
-    !remotes.some(
-      (remote) =>
-        remote.name === "origin" &&
-        /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)unify-apps\/uacode(?:\.git)?$/.test(
-          remote.fetch ?? "",
-        ),
-    )
-  ) {
-    throw new Error("Origin must be unify-apps/uacode on github.com. Use the correct checkout.");
-  }
-}
-
-type BranchOptions = ReturnType<typeof validateInput> & {
-  branch: string;
-  sourceSha: string;
-  source: Files;
-  id: string;
-};
-
-type BranchResult = {
-  branch: string;
-  branchName: string;
-  base: string;
-  changed: string[];
-  pullRequest: string | null;
-};
-
-async function requireRef(repo: string, ref: string) {
-  const sha = await remoteSha(repo, ref);
-
-  if (!sha) {
-    throw new Error(`Missing ${repo} branch ${ref}. Choose an existing source or target branch.`);
-  }
-
-  return sha;
-}
-
-async function syncBranch(options: BranchOptions) {
-  const { branch, sourceSha, source } = options;
-  const base = await requireRef("uacode", branch);
-  const target = await readSnapshot("uacode", base, targetFiles);
-  const changes = planSync(source, target, sourceSha);
-  const branchName = `chore/www-agent-assets-${sourceSha.slice(0, 8)}-${branch.replaceAll(/[^a-zA-Z0-9-]/g, "-")}`;
-
-  const result: BranchResult = {
-    branch,
-    branchName,
-    base,
-    changed: changes.map((change) => change.path),
-    pullRequest: null,
-  };
-
-  if (!changes.length) {
-    log.info(`no changes on ${branch}`);
-
-    return result;
-  }
-
-  return syncChangedBranch(options, result, changes);
-}
-
-async function syncChangedBranch(
-  options: BranchOptions,
-  result: BranchResult,
-  changes: ReturnType<typeof planSync>,
-) {
-  const existing = await findPullRequest(options.branch);
-  const branchName = existing?.headRefName ?? result.branchName;
-  const sha = await remoteSha("uacode", branchName);
-  const observed = sha ? await verifyExisting(sha) : null;
-
-  if (existing && !observed) {
-    throw new Error(
-      "The open sync PR has no remote branch. Restore or close the PR before retrying.",
-    );
-  }
-
-  const next = { ...result, branchName, pullRequest: existing?.url ?? null };
-
-  if (options.dryRun) {
-    log.info("Dry run: skip fetch, worktree, file writes, staging, commit, push, PR and cleanup.", {
-      branch: options.branch,
+  run: ({ input }) => {
+    const options = code("validate-options", {
+      in: { input },
+      out: {
+        kind: "record",
+        fields: {
+          repository: "string",
+          dryRun: "boolean",
+          sourceRef: "string",
+          targetBranches: "string[]",
+          sourceFiles: "string[]",
+          targetFiles: "string[]",
+        },
+      },
+      module: "./nodes/options.ts",
     });
 
-    return next;
-  }
+    const repository = options.get("repository");
+    const dryRun = options.get("dryRun");
 
-  return publishBranch({
-    options,
-    base: result.base,
-    branchName,
-    changes,
-    observed,
-    existing,
-    result: next,
-  });
-}
-
-type Publication = {
-  options: BranchOptions;
-  cwd: string;
-  base: string;
-  branchName: string;
-  changes: ReturnType<typeof planSync>;
-  observed: { sha: string; tree: string } | null;
-  existing: Awaited<ReturnType<typeof findPullRequest>>;
-};
-
-async function publishBranch(input: Omit<Publication, "cwd"> & { result: BranchResult }) {
-  const { options, base, observed, result } = input;
-  const { repository, branch } = options;
-  const cwd = `${repository}-loopy-${options.id}-${branch.replaceAll("/", "-")}`;
-  const commands = { ...writeOptions, cwd: repository };
-  await git.fetch({ args: ["origin", base] }, commands);
-
-  if (observed) {
-    await git.fetch({ args: ["origin", observed.sha] }, commands);
-  }
-
-  await git.worktree.add({ args: [cwd, observed?.sha ?? base], flags: { detach: true } }, commands);
-
-  try {
-    return { ...result, pullRequest: await publish({ ...input, cwd }) };
-  } finally {
-    await git.worktree.remove({ args: [cwd], flags: { force: true } }, commands);
-  }
-}
-
-async function publish(publication: Publication) {
-  const { options, cwd, base, branchName, changes, observed } = publication;
-  const commands = { ...writeOptions, cwd };
-
-  if (observed) {
-    await sh.exec(["git", "merge", "--no-commit", "--no-ff", "-s", "ours", base], commands);
-    await sh.exec(["git", "read-tree", "--reset", "-u", base], commands);
-  }
-
-  for (const { path, contents } of changes) {
-    await step(
-      `write ${path}`,
-      async () => {
-        await mkdir(dirname(join(cwd, path)), { recursive: true });
-
-        return Bun.write(join(cwd, path), contents);
+    const top = git.revParse(
+      { flags: { showToplevel: true } },
+      {
+        cwd: repository,
+        label: "checkout-root",
+        retry: readRetry,
+        timeout: readTimeout,
       },
-      writeOptions,
     );
-  }
 
-  const tree = await stage(cwd, base);
+    code("check-checkout-root", {
+      in: { repository, top },
+      out: { kind: "value", type: "json" },
+      module: "./nodes/check-root.ts",
+    });
+    requireUacodeOrigin(repository);
+    const sourceSha = requireRef("www", options.get("sourceRef"));
+    const sourcePaths = options.get("sourceFiles");
+    const targetPaths = options.get("targetFiles");
+    const source = readSnapshot("www", sourceSha, sourcePaths);
+    const id = uuid();
 
-  if (!observed || tree !== observed.tree) {
-    await git.commit({ flags: { message: syncCommitMessage(options.sourceSha, base) } }, commands);
-    await git.push({ args: ["origin", `HEAD:refs/heads/${branchName}`] }, commands);
-  }
+    const results = map(
+      options.get("targetBranches"),
+      (targetBranch) => {
+        const base = requireRef("uacode", targetBranch);
+        const target = readSnapshot("uacode", base, targetPaths);
 
-  return publishPullRequest(publication);
-}
+        const plan = code("plan-sync", {
+          in: { sourceSha, branchName: targetBranch, source, target },
+          out: {
+            kind: "record",
+            fields: { branchName: "string", changed: "string[]", changes: "json[]" },
+          },
+          module: "./nodes/plan.ts",
+        });
 
-async function stage(cwd: string, base: string) {
-  const diff = await git.diff({ revisions: [base] }, { ...readOptions, cwd });
-  const paths = diff.flatMap((file) => (file.from ? [file.from, file.path] : [file.path]));
+        const changed = plan.get("changed");
+        const generated = plan.get("branchName");
 
-  if (paths.some((path) => !targetFiles.includes(path))) {
-    throw new Error(
-      "Sync changed an unapproved path. Inspect the generated worktree before retrying.",
+        return branch(lte(size(changed), 0), {
+          yes: () => {
+            log(format("no changes on {targetBranch}", { targetBranch }));
+
+            return {
+              branch: targetBranch,
+              branchName: generated,
+              base,
+              changed,
+              pullRequest: null,
+            };
+          },
+          no: () => {
+            const listed = sh(
+              [
+                "gh",
+                "pr",
+                "list",
+                "--repo",
+                "unify-apps/uacode",
+                "--base",
+                targetBranch,
+                "--state",
+                "open",
+                "--limit",
+                "500",
+                "--json",
+                "url,headRefName",
+              ],
+              { label: "list-open-prs", retry: readRetry, timeout: readTimeout },
+            );
+
+            const selected = code("select-pr", {
+              in: { stdout: listed.get("stdout"), branchName: targetBranch, generated },
+              out: { kind: "record", fields: { branchName: "string", existingUrl: "string" } },
+              module: "./nodes/select-pr.ts",
+            });
+
+            const branchName = selected.get("branchName");
+            const existingUrl = selected.get("existingUrl");
+            const remote = remoteSha("uacode", branchName);
+            const found = remote.get("found");
+
+            const observed = branch(eq(found, true), {
+              yes: () => verifyExisting(remote.get("sha"), sourcePaths, targetPaths),
+              no: () => null,
+            });
+
+            branch(and(ne(existingUrl, ""), eq(found, false)), {
+              yes: () =>
+                fail(
+                  "The open sync PR has no remote branch. Restore or close the PR before retrying.",
+                ),
+              no: () => null,
+            });
+
+            const pullRequest = branch(eq(dryRun, true), {
+              yes: () => {
+                log(
+                  "Dry run: skip fetch, worktree, file writes, staging, commit, push, PR and cleanup.",
+                  {
+                    branch: targetBranch,
+                  },
+                );
+
+                return branch(eq(existingUrl, ""), { yes: () => null, no: () => existingUrl });
+              },
+              no: () =>
+                publishBranch({
+                  repository,
+                  id,
+                  base,
+                  targetBranch,
+                  branchName,
+                  sourceSha,
+                  changed,
+                  changes: plan.get("changes"),
+                  targetPaths,
+                  observed,
+                  hasObserved: found,
+                  existingUrl,
+                }),
+            });
+
+            return { branch: targetBranch, branchName, base, changed, pullRequest };
+          },
+        });
+      },
+      { concurrency: 1, onError: "fail" },
     );
-  }
 
-  await sh.exec(["git", "diff", "--check", base], { ...readOptions, cwd });
-  await git.add({ args: targetFiles }, { ...writeOptions, cwd });
+    log("Prompt and skill synchronization completed.", { dryRun });
 
-  return (await sh.exec(["git", "write-tree"], { ...writeOptions, cwd })).stdout.trim();
-}
-
-async function publishPullRequest(publication: Publication) {
-  const { options, cwd, base, branchName, changes, existing } = publication;
-
-  const body = pullRequestBody(
-    options.sourceSha,
-    base,
-    changes.map((change) => change.path),
-  );
-
-  const title = `Sync www agent assets (${options.sourceSha.slice(0, 8)})`;
-  const details = ["--repo", "unify-apps/uacode", "--title", title, "--body", body];
-
-  const result = await sh.exec(
-    existing
-      ? ["gh", "pr", "edit", existing.url, ...details]
-      : ["gh", "pr", "create", "--base", options.branch, "--head", branchName, ...details],
-    { ...writeOptions, cwd },
-  );
-
-  const url = existing?.url ?? result.stdout.trim();
-  log.info(`PR ${existing ? "updated" : "created"} ${url}`);
-
-  return url;
-}
+    return { sourceSha, dryRun, results };
+  },
+});

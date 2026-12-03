@@ -1,32 +1,37 @@
-import { git, loopy } from "loopy";
+import { branch, code, git, log, loopy, lte, size } from "loopy";
 import { codexExec } from "./codex";
 
-export default loopy({
-  name: "review",
+export default loopy("review", {
   description: "Ask Codex to review the uncommitted changes in a repository.",
   mode: "full",
   input: { "instructions?": "string" },
-  run: async ({ input, log }) => {
-    const changes = await git.diff();
+  run: ({ input }) => {
+    const changes = git.diff({}, { label: "changes" });
 
-    if (changes.length === 0) {
-      log.info("No uncommitted changes.");
+    return branch(lte(size(changes), 0), {
+      yes: () => {
+        log("No uncommitted changes.");
 
-      return { outcome: "clean", review: null };
-    }
-
-    const diff = (await git.diff.raw()).stdout;
-
-    const review = await codexExec(
-      { args: ["-"], flags: { sandbox: "read-only" } },
-      {
-        stdin: `Review these changes without editing files.\n${diff}\n${input.instructions ?? "Report actionable findings."}`,
-        timeout: "10m",
+        return { outcome: "clean", review: null };
       },
-    );
+      no: () => {
+        const diff = git.diff.raw({}, { label: "diff" });
 
-    log.info("Review completed.");
+        const prompt = code("review-prompt", {
+          in: { diff: diff.get("stdout"), input },
+          out: { kind: "value", type: "string" },
+          module: "./review-prompt.ts",
+        });
 
-    return { outcome: "reviewed", review: review.stdout };
+        const review = codexExec(
+          { args: ["-"], flags: { sandbox: "read-only" } },
+          { label: "codex-review", stdin: prompt, timeout: "10m" },
+        );
+
+        log("Review completed.");
+
+        return { outcome: "reviewed", review: review.get("stdout") };
+      },
+    });
   },
 });

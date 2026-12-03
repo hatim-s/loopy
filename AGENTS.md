@@ -26,7 +26,7 @@ tools/anti-slop/         custom ESLint rules; their tests run under bun run lint
 scripts/                 repository build and global-install orchestration only.
 ```
 
-The real workflows in `examples/` use the removed step SDK. PR 7 owns their migration; they are outside semantic TypeScript checking until then, except the helper modules `examples/_tests_` imports, which are checked and gated. Graph example fixtures remain compiled and checked.
+The workflows in `examples/` use the public graph builder. The root typecheck covers the definitions and their executable modules. Helper tests live in `examples/_tests_/`.
 
 The public entries are `loopy` for the builder, `loopy/engine` for the reducer, `loopy/local` for daemon, service and store composition, and `loopy/contract`, which re-exports the whole main contract entry. The dashboard imports only `@loopy/contract` from the implementation packages. `@loopy/contract/sandbox` holds the sandbox protocol and `@loopy/contract/server` holds artifact validation and SSE framing; neither is public.
 

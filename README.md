@@ -52,7 +52,7 @@ loopy run hello --input-file input.json
 
 Choose one input source. Use `--key=value` for dash-prefixed values or `-- --key value` for input names that collide with command options. Definitions may set description, mode, scope, declared secrets and schedule. The defaults are project scope and sandbox mode. Saving a new version leaves existing runs pinned to their original graph and bundles.
 
-The workflows under `examples/` still use the removed executable step SDK. Their migration belongs to PR 7; they are not runnable examples of the current builder. The graph fixtures under `packages/sdk/_tests_/fixtures/graph-examples` exercise the current API.
+Start with [hello](examples/hello.loopy.ts) for typed flags and [review](examples/review.loopy.ts) for a read-only Codex review of a local diff. The [asset sync](examples/uacode-asset-sync/README.md) and [branch sync](examples/www-uacode-sync/README.md) examples use Git worktrees, preview changes, and publish pull requests when requested.
 
 ## Run, inspect and schedule
 
