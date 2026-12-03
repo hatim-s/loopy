@@ -192,7 +192,7 @@ test("v2 import upgrades a project with missing source and preserves old pins, s
 
   // A secret added after capture must not be copied to a new revision.
   await run(service.putSecret("SOURCE_TEXT", "Archived source"));
-  const pin = join(f.home, "sources", "saved", `${body.revision  }.json`);
+  const pin = join(f.home, "sources", "saved", `${body.revision}.json`);
   rmSync(pin);
   await run(rollbackCatalog(f.home, "saved", "apply"));
   expect((await f.migrate("apply")).entries).toMatchObject([{ status: "migrated" }]);
