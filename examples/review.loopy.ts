@@ -2,7 +2,7 @@ import { branch, code, git, log, loopy, lte, size } from "loopy";
 import { codexExec } from "./codex";
 
 export default loopy("review", {
-  description: "Ask Codex to review the uncommitted changes in a repository.",
+  description: "Ask Codex to review unstaged changes to tracked files.",
   mode: "full",
   input: { "instructions?": "string" },
   run: ({ input }) => {
@@ -10,7 +10,7 @@ export default loopy("review", {
 
     return branch(lte(size(changes), 0), {
       yes: () => {
-        log("No uncommitted changes.");
+        log("No unstaged changes to tracked files.");
 
         return { outcome: "clean", review: null };
       },

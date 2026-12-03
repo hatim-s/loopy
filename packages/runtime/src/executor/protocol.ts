@@ -40,9 +40,14 @@ export function runnerSource(module: string, exportName: string, kind: "code" | 
     const {${exportName}: run} = await import(${JSON.stringify(module)});
     export default run;
     if (main) {
-      const input = await Bun.stdin.json();
-      const output = await ${invocation};
-      process.stdout.write("\\n" + JSON.stringify(output ?? null) + "\\n");
+      try {
+        const input = await Bun.stdin.json();
+        const output = await ${invocation};
+        process.stdout.write("\\n" + JSON.stringify(output ?? null) + "\\n");
+      } catch (error) {
+        log("Bundle failed", error instanceof Error ? error.message : String(error));
+        process.exitCode = 1;
+      }
     }
   `;
 }
