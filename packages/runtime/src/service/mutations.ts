@@ -62,8 +62,18 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
       Effect.catchTag("OwnershipError", () =>
         Effect.gen(function* () {
           const current = yield* requireRun(id);
+          const owner = current.owner;
+          const error = cancelRefusal(current);
 
-          return yield* Effect.fail(cancelRefusal(current) ?? new ServiceError("owned_elsewhere"));
+          return yield* Effect.fail(
+            error ??
+              new ServiceError(
+                "owned_elsewhere",
+                owner
+                  ? `Run '${id}' is owned by PID ${owner.pid} on ${owner.host}. Stop its runner before retrying.`
+                  : `Run '${id}' changed ownership. Try cancelling it again.`,
+              ),
+          );
         }),
       ),
       Effect.catchTag("StorageError", (error) =>
