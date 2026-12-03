@@ -20,7 +20,7 @@ const serviceGraph = loopy("test", { input: { name: "string" }, run: ({ input })
 async function fixture(meta: Partial<Pick<Graph["meta"], "scope" | "schedule">> = {}) {
   const root = qualityTestRoot("service");
   const home = join(root, "home");
-  const registry = await Effect.runPromise(Registry.make(home, root));
+  const registry = await Effect.runPromise(Registry.make(home));
 
   const body = await compiledBody("service", join(root, "service.ts"), {
     ...meta,

@@ -31,13 +31,11 @@ async function fixture() {
   const caller = join(root, "caller");
   mkdirSync(directory, { recursive: true });
   mkdirSync(caller);
-  const registry = await run(Registry.make(home, caller));
-  const projectRegistry = await run(Registry.make(home, project));
+  const registry = await run(Registry.make(home));
 
-  const migrate = (mode: "preview" | "apply") =>
-    run(migrateCatalog({ home, cwd: caller, project, mode }));
+  const migrate = (mode: "preview" | "apply") => run(migrateCatalog({ home, project, mode }));
 
-  return { home, project, directory, caller, registry, projectRegistry, migrate };
+  return { home, project, directory, caller, registry, migrate };
 }
 
 test("v2 import upgrades a project with missing source and preserves old pins, schedule and secrets", async () => {
@@ -224,7 +222,7 @@ test("a missing bundle or busy slug leaves a project import retryable", async ()
     { path: join(f.project, "offline.ts"), workspace: f.project },
   );
 
-  const entry = await run(saveCompiled(f.projectRegistry, body));
+  const entry = await run(saveCompiled(f.registry, body));
   const target = join(f.registry.globalDirectory, "offline.json");
   const projectFile = join(f.directory, "offline.json");
   renameSync(target, projectFile);
@@ -272,7 +270,7 @@ test("a missing bundle or busy slug leaves a project import retryable", async ()
   await expect(run(service.setScheduleEnabled("offline", true, f.caller))).rejects.toThrow();
   expect(await run(service.deleteSchedule("offline", f.caller))).toEqual({ deleted: true });
   expect(await run(f.registry.get("offline"))).toBeNull();
-  expect(await run(f.projectRegistry.get("offline"))).toEqual(entry);
+  expect(JSON.parse(readFileSync(projectFile, "utf8"))).toEqual(entry);
 });
 
 test("import reports slug collisions and rollback refuses to replace a later save", async () => {
@@ -292,7 +290,7 @@ test("import reports slug collisions and rollback refuses to replace a later sav
     { status: "conflict", message: expect.stringContaining("another source") },
   ]);
   expect(await run(f.registry.get("shared"))).toMatchObject({ revision: globalSave.revision });
-  expect(await run(f.projectRegistry.get("shared"))).toMatchObject({
+  expect(JSON.parse(readFileSync(join(f.directory, "shared.json"), "utf8"))).toMatchObject({
     revision: projectSave.revision,
   });
   rmSync(target);
@@ -303,5 +301,5 @@ test("import reports slug collisions and rollback refuses to replace a later sav
   await expect(run(rollbackCatalog(f.home, "shared", "apply"))).rejects.toThrow(
     "changed after migration",
   );
-  expect(await run(f.projectRegistry.get("shared"))).toMatchObject({ revision: newer.revision });
+  expect(await run(f.registry.get("shared"))).toMatchObject({ revision: newer.revision });
 });

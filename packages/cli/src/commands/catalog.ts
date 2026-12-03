@@ -28,7 +28,6 @@ export const catalogMigrate = defineCommand({
 
       const report = yield* migrateCatalog({
         home: cli.home,
-        cwd: cli.cwd,
         project: project === undefined ? undefined : resolve(cli.cwd, project),
         slug: cli.args[0],
         mode: cli.values.apply ? "apply" : "preview",

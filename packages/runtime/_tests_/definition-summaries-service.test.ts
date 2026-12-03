@@ -27,11 +27,10 @@ test("definition projection hides graph, bundles and secrets and displays JSON i
   });
 });
 
-test("one grouped counts read lists a global once and each project definition in its own workspace", async () => {
+test("one catalog read projects global definitions and their counts across workspaces", async () => {
   const f = await fixture();
   await f.save(f.a, "shared", "global");
   await f.save(f.a, "project");
-  await f.save(f.b, "project");
   await f.save(f.b, "zero");
   await f.run("a-global", f.a, "shared", "queued");
   await f.run("b-global", f.b, "shared", "failed");
@@ -47,8 +46,7 @@ test("one grouped counts read lists a global once and each project definition in
   expect(views.map((view) => [view.workspace, view.slug])).toEqual([
     [f.a, "project"],
     [f.a, "shared"],
-    [f.b, "project"],
-    [f.b, "zero"],
+    [f.a, "zero"],
   ]);
   expect(views.find((view) => view.slug === "shared")?.counts).toEqual({
     ...emptyRunCounts(),
@@ -57,18 +55,12 @@ test("one grouped counts read lists a global once and each project definition in
   });
   expect(views.find((view) => view.slug === "project")).toMatchObject({
     workspace: f.a,
-    counts: { succeeded: 1, failed: 0 },
-  });
-  expect(views.find((view) => view.slug === "project" && view.workspace === f.b)).toMatchObject({
-    counts: { succeeded: 0, failed: 1 },
+    scope: "global",
+    counts: { succeeded: 1, failed: 1 },
   });
   expect(views.find((view) => view.slug === "zero")?.counts).toEqual(emptyRunCounts());
-  expect(f.calls.lists).toEqual(
-    new Map([
-      [f.a, 1],
-      [f.b, 1],
-    ]),
-  );
+  expect(f.calls.registries).toBe(1);
+  expect(f.calls.lists).toBe(1);
   expect(f.calls.graphs).toEqual([]);
 });
 
@@ -85,7 +77,7 @@ test("run views read no registry, including runs of deleted definitions", async 
     ["missing", "removed"],
   ]);
   expect(f.calls.registries).toBe(0);
-  expect(f.calls.lists.size).toBe(0);
+  expect(f.calls.lists).toBe(0);
   expect(f.calls.graphs).toEqual([]);
 });
 
@@ -105,7 +97,7 @@ test("start and schedule use direct get, distinguishing absent definitions from 
   ).toEqual([]);
   expect(await Effect.runPromise(f.store.listSchedules())).toEqual([]);
   expect(f.calls.graphs).toEqual(["missing", "missing", "corrupt", "corrupt"]);
-  expect(f.calls.lists.size).toBe(0);
+  expect(f.calls.lists).toBe(0);
 });
 
 test("native adapter distinguishes absence from corrupt existing files", async () => {
@@ -126,7 +118,7 @@ test("native adapter distinguishes absence from corrupt existing files", async (
     code: "not_found",
   });
   // An old-format entry is corrupt saved data, never an absent definition.
-  writeFileSync(join(f.a, ".loopy", "loopies", "obsolete.json"), JSON.stringify({ version: 1 }));
+  writeFileSync(join(f.registry.globalDirectory, "obsolete.json"), JSON.stringify({ version: 1 }));
   await expect(Effect.runPromise(service.startRun("obsolete", {}, f.a))).rejects.toMatchObject({
     _tag: "RegistryError",
     message: expect.stringContaining("uses an old or invalid format"),
@@ -134,7 +126,7 @@ test("native adapter distinguishes absence from corrupt existing files", async (
   await expect(
     Effect.runPromise(service.putSchedule("obsolete", { cron: "* * * * *" }, f.a)),
   ).rejects.toHaveProperty("_tag", "RegistryError");
-  writeFileSync(join(f.a, ".loopy", "loopies", "native.json"), JSON.stringify({ version: 3 }));
+  writeFileSync(join(f.registry.globalDirectory, "native.json"), JSON.stringify({ version: 3 }));
   await expect(Effect.runPromise(service.startRun("native", {}, f.a))).rejects.toHaveProperty(
     "_tag",
     "RegistryError",
@@ -142,7 +134,7 @@ test("native adapter distinguishes absence from corrupt existing files", async (
   await expect(
     Effect.runPromise(service.putSchedule("native", { cron: "* * * * *" }, f.a)),
   ).rejects.toHaveProperty("_tag", "RegistryError");
-  writeFileSync(join(f.a, ".loopy", "loopies", "native.json"), "{invalid");
+  writeFileSync(join(f.registry.globalDirectory, "native.json"), "{invalid");
   await expect(Effect.runPromise(service.startRun("native", {}, f.a))).rejects.toHaveProperty(
     "_tag",
     "RegistryError",

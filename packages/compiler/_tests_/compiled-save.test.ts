@@ -65,7 +65,7 @@ test("compiled save route verifies artifacts, stores private bundles and returns
   expect(response.status).toBe(200);
   const serialized = JSON.stringify(await response.json());
   expect(serialized).not.toMatch(/"(?:bytes|bundleHash|source|revision)":/);
-  const registry = await Effect.runPromise(Registry.make(f.home, f.cwd));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   const saved = await Effect.runPromise(registry.get("compiled-save"));
 
   if (saved === null) {
@@ -141,7 +141,7 @@ test("saving another revision retains the earlier graph and executable artifacts
     source,
     `import {loopy,code} from "loopy"; export default loopy("revisions", {input:{},run:()=>code("value",{in:{},out:{kind:"value",type:"number"},module:"./value.ts"})});`,
   );
-  const registry = await Effect.runPromise(Registry.make(f.home, f.cwd));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   const revisions: string[] = [];
 
   for (const value of [1, 2]) {

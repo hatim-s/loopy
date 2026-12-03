@@ -1,7 +1,6 @@
 import {
   emptyRunCounts,
   encodeRunCursor,
-  type LoopyView,
   loopyView,
   type RunDefinitionCount,
   type RunPageQuery,
@@ -15,7 +14,6 @@ import type { RunRecord, RuntimeEvent } from "@loopy/core";
 import type { Schema } from "effect";
 import { Effect } from "effect";
 import { runNotFound, type ServiceContext } from "./context";
-import { type DefinitionCatalog, makeDefinitionCatalog } from "./definition-catalog";
 
 function definitionCounts(rows: RunDefinitionCount[]) {
   const projects = new Map<string, Map<string, StatusCounts>>();
@@ -74,43 +72,30 @@ export function makeRunViews(context: ServiceContext) {
   });
 
   const listLoopies = Effect.fn("run-views.listLoopies")(function* (callerWorkspace: string) {
-    const [workspaces, schedules, rows] = yield* Effect.all([
-      context.store.runWorkspaces(),
+    const workspace = yield* context.canonicalWorkspace(callerWorkspace);
+    const registry = yield* context.registry(workspace);
+
+    const [definitions, schedules, rows] = yield* Effect.all([
+      registry.listSummaries(),
       context.store.listSchedules(),
       context.store.runCountsByDefinition(),
     ]);
 
     const counts = definitionCounts(rows);
-    const views = new Map<string, LoopyView>();
-    const catalog: DefinitionCatalog = makeDefinitionCatalog(context.registry);
 
-    // Load each selected registry once before resolving recent runs across workspaces.
-    const selected = new Set([
-      callerWorkspace,
-      ...workspaces,
-      ...schedules.map((schedule) => schedule.workspace),
-    ]);
+    const workspaceSchedules = new Map(
+      schedules
+        .filter((schedule) => schedule.workspace === workspace)
+        .map((schedule) => [schedule.slug, schedule]),
+    );
 
-    for (const workspace of selected) {
-      yield* catalog.list(workspace);
-    }
-
-    for (const workspace of selected) {
-      const { identity } = yield* catalog.resolve(workspace);
-
-      for (const saved of yield* catalog.list(workspace)) {
-        // Every workspace lists a global definition; the caller's workspace names it first.
-        const key =
-          saved.scope === "global" ? `global\0${saved.slug}` : `${identity}\0${saved.slug}`;
-
-        if (views.has(key)) {
-          continue;
-        }
-
+    return yield* Effect.forEach(definitions, (saved) =>
+      Effect.gen(function* () {
         const filter: Pick<RunPageQuery, "slug" | "workspace"> = { slug: saved.slug };
+        const global = saved.scope === "global";
 
-        if (saved.scope !== "global") {
-          filter.workspace = identity;
+        if (!global) {
+          filter.workspace = workspace;
         }
 
         const recent = yield* context.store.queryRuns({
@@ -120,26 +105,14 @@ export function makeRunViews(context: ServiceContext) {
         });
 
         const resolved = yield* resolve(recent);
+        const selectedCounts = global ? counts.global : counts.projects.get(workspace);
 
-        const selectedCounts =
-          saved.scope === "global"
-            ? counts.global.get(saved.slug)
-            : counts.projects.get(identity)?.get(saved.slug);
-
-        views.set(
-          key,
-          loopyView(
-            { ...saved, workspace: identity },
-            schedules.find(
-              (schedule) => schedule.slug === saved.slug && schedule.workspace === identity,
-            ) ?? null,
-            { counts: selectedCounts ?? emptyRunCounts(), latest: recent.map(resolved) },
-          ),
-        );
-      }
-    }
-
-    return [...views.values()];
+        return loopyView({ ...saved, workspace }, workspaceSchedules.get(saved.slug) ?? null, {
+          counts: selectedCounts?.get(saved.slug) ?? emptyRunCounts(),
+          latest: recent.map(resolved),
+        });
+      }),
+    );
   });
 
   const runSnapshot = Effect.fn("run-views.runSnapshot")(function* (id: string) {

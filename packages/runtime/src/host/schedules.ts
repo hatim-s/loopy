@@ -2,7 +2,7 @@ import {
   errorMessage,
   type Graph,
   nextFire,
-  type Schedule,
+  type ScheduledWork,
   type Store,
   validateGraphInput,
 } from "@loopy/core";
@@ -16,7 +16,7 @@ export class ScheduleDefinitionError extends Data.TaggedError("ScheduleDefinitio
   }
 }
 
-export type ScheduleDefinition = { revision: string; graph: Graph };
+export type ScheduleDefinition = { revision: string; graph: Graph } | { blocked: string };
 
 // A slot more than graceMs late is skipped rather than fired, on every host.
 export const SCHEDULE_POLICY = {
@@ -28,12 +28,14 @@ export const SCHEDULE_POLICY = {
 
 export type ScheduleFiringOptions = {
   store: Pick<Store, "dueSchedules" | "fireSchedule" | "skipSchedule" | "failSchedule">;
-  definitionFor: (schedule: Schedule) => Effect.Effect<ScheduleDefinition, ScheduleDefinitionError>;
+  definitionFor: (
+    schedule: ScheduledWork,
+  ) => Effect.Effect<ScheduleDefinition, ScheduleDefinitionError>;
   stopped?: () => boolean;
   report?: (cause: Cause.Cause<unknown>) => Effect.Effect<void>;
 };
 
-const fireOne = (options: ScheduleFiringOptions, schedule: Schedule, now: string) =>
+const fireOne = (options: ScheduleFiringOptions, schedule: ScheduledWork, now: string) =>
   Effect.gen(function* () {
     const next = nextFire(schedule.cron, new Date(now), schedule.tz).toISOString();
 
@@ -43,7 +45,15 @@ const fireOne = (options: ScheduleFiringOptions, schedule: Schedule, now: string
       return false;
     }
 
-    const { revision, graph } = yield* options.definitionFor(schedule);
+    const definition = yield* options.definitionFor(schedule);
+
+    if ("blocked" in definition) {
+      yield* options.store.failSchedule({ schedule, error: definition.blocked, retryAt: null });
+
+      return false;
+    }
+
+    const { revision, graph } = definition;
     const input = validateGraphInput(graph, schedule.input);
 
     if (!input.ok) {

@@ -39,7 +39,7 @@ export async function largeMapFixture(root: string, scope: Scope.Scope) {
     'export default loopy("reindex-docs", ...);\n',
   );
 
-  const registry = await Effect.runPromise(Registry.make(home, root));
+  const registry = await Effect.runPromise(Registry.make(home));
   let now = Date.parse("2026-10-22T06:00:00.000Z");
   const store = await openStore(home, scope);
   const onClock = runAt(() => now);

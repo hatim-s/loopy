@@ -36,6 +36,9 @@ export type WaitResolution =
 
 export type ScheduleRef = Pick<Schedule, "workspace" | "slug" | "version">;
 
+// The source path is private to stored schedule work. Retained rows may have no binding.
+export type ScheduledWork = Schedule & { definitionSource?: string };
+
 export type ScheduleFailure = Pick<Schedule, "workspace" | "slug"> & {
   error: string;
   retryAt: string | null;
@@ -89,7 +92,7 @@ export interface Store {
   dueRuns(now: string): Effect.Effect<RunRecord[], StorageError>;
   nextWakeAt(): Effect.Effect<string | undefined, StorageError>;
   nextScheduleAt(): Effect.Effect<string | undefined, StorageError>;
-  putSchedule(schedule: Omit<Schedule, "version">): Effect.Effect<Schedule, StorageError>;
+  putSchedule(schedule: Omit<ScheduledWork, "version">): Effect.Effect<Schedule, StorageError>;
   setScheduleEnabled(
     options: Pick<Schedule, "workspace" | "slug" | "enabled"> & {
       nextFireAt?: string;
@@ -97,7 +100,7 @@ export interface Store {
   ): Effect.Effect<Schedule, StorageError>;
   listSchedules(): Effect.Effect<Schedule[], StorageError>;
   deleteSchedule(workspace: string, slug: string): Effect.Effect<void, StorageError>;
-  dueSchedules(now: string, limit: number): Effect.Effect<Schedule[], StorageError>;
+  dueSchedules(now: string, limit: number): Effect.Effect<ScheduledWork[], StorageError>;
   /** Fences on the observed slot; the store derives the fire key from it. */
   fireSchedule(options: {
     schedule: ScheduleRef & Pick<Schedule, "nextFireAt">;

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { basename, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute } from "node:path";
 import { LOCAL_MAX_REQUEST_BYTES, type SavedLoopy } from "@loopy/contract";
 import { validateCompiled } from "@loopy/contract/server";
 import { canonicalJson, revision } from "@loopy/core";
@@ -82,7 +82,7 @@ export const prepareImport = Effect.fn(function* (registry: Registry, file: stri
     graph: saved.graph,
     revision: upgraded,
     bundles: pins.bundles,
-    source: { path: saved.source, workspace: registry.project },
+    source: { path: saved.source, workspace: dirname(saved.source) },
     sourceArtifact,
     replace: false,
   });

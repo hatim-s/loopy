@@ -150,12 +150,11 @@ const migrateOne = Effect.fn(function* (
 
 export const migrateCatalog = Effect.fn(function* (options: {
   home: string;
-  cwd: string;
   project?: string;
   slug?: string;
   mode: CatalogMode;
 }) {
-  const registry = yield* Registry.make(options.home, options.cwd);
+  const registry = yield* Registry.make(options.home);
 
   const directory = yield* registrySync("find migration catalog", () => {
     if (options.project === undefined) {

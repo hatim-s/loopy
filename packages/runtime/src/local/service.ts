@@ -7,9 +7,11 @@ import { Registry } from "./registry";
 import { generateCommand } from "./typegen/generate";
 
 export function makeLocalService(options: { home: string; store: Store & DashboardReader }) {
+  const registry = Registry.make(options.home);
+
   return makeService({
     store: options.store,
-    registry: (workspace) => Registry.make(options.home, workspace),
+    registry: () => registry,
     canonicalWorkspace: (workspace) =>
       Effect.try({
         try: () => canonicalPath(workspace),

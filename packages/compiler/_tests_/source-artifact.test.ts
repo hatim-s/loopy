@@ -57,7 +57,7 @@ test("source stays pinned after author edits, same-revision saves and later revi
     files: [{ content: source }],
     ranges: [{ nodeId: first.graph.nodes[0]?.id, startLine: 3, endLine: 3 }],
   });
-  const registry = await Effect.runPromise(Registry.make(f.home, f.root));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   await Effect.runPromise(saveCompiled(registry, first));
   await writeFile(f.file, `\n${source}`);
   const formatting = await compiled(f.file, f.root);
@@ -85,7 +85,7 @@ test("source stays pinned after author edits, same-revision saves and later revi
 test("old registry metadata never gains today's source for an existing revision", async () => {
   const f = await fixture();
   const body = await compiledBody("legacy", f.file);
-  const registry = await Effect.runPromise(Registry.make(f.home, f.root));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   await Effect.runPromise(registry.save(body));
 
   const unavailable = {
@@ -110,7 +110,7 @@ test("old registry metadata never gains today's source for an existing revision"
 test("source lookup rejects traversal and never opens source metadata paths", async () => {
   const f = await fixture();
   const body = await compiledBody("safe", join(f.root, "never-read-this.ts"));
-  const registry = await Effect.runPromise(Registry.make(f.home, f.root));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   await Effect.runPromise(saveCompiled(registry, body));
   await expect(
     Effect.runPromise(registry.revisionSource("../outside", body.revision)),
@@ -138,7 +138,7 @@ test("source lookup rejects traversal and never opens source metadata paths", as
 test("source boundaries validate ranges and byte caps while save checks graph identity", async () => {
   const f = await fixture();
   const body = await compiledBody("validated", f.file);
-  const registry = await Effect.runPromise(Registry.make(f.home, f.root));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   await expect(
     Effect.runPromise(
       saveCompiled(registry, { ...body, sourceArtifact: artifact("a".repeat(64), "x") }),
@@ -201,7 +201,7 @@ test("source boundaries validate ranges and byte caps while save checks graph id
 test("source containing a stored secret is withheld before persistence and on later retrieval", async () => {
   const f = await fixture();
   const body = await compiledBody("private", f.file);
-  const registry = await Effect.runPromise(Registry.make(f.home, f.root));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   const secrets = new SecretStore(f.home);
   await Effect.runPromise(secrets.set("TOKEN", "private-token-42"));
   await Effect.runPromise(

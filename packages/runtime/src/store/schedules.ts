@@ -1,4 +1,4 @@
-import type { Schedule, ScheduleFailure, Store } from "@loopy/core";
+import type { Schedule, ScheduledWork, ScheduleFailure, Store } from "@loopy/core";
 import type { SqlContext, SqlWrite } from "./context";
 import { emit } from "./events";
 import { StoreRejectedError } from "./operation";
@@ -53,7 +53,7 @@ export function readSchedules(ctx: SqlContext): Schedule[] {
     .map(rowToSchedule);
 }
 
-export function readDueSchedules(ctx: SqlContext, now: string, limit: number): Schedule[] {
+export function readDueSchedules(ctx: SqlContext, now: string, limit: number): ScheduledWork[] {
   return ctx.db
     .query<ScheduleRow, [string, string, number]>(
       `SELECT s.* FROM schedules s LEFT JOIN schedule_failures f ON ${CURRENT_FAILURE}
@@ -61,7 +61,15 @@ export function readDueSchedules(ctx: SqlContext, now: string, limit: number): S
       ORDER BY s.next_fire_at,s.workspace,s.slug LIMIT ?`,
     )
     .all(utc(now), utc(now), limit)
-    .map(rowToSchedule);
+    .map((row) => {
+      const schedule: ScheduledWork = rowToSchedule(row);
+
+      if (row.definition_source !== null) {
+        schedule.definitionSource = row.definition_source;
+      }
+
+      return schedule;
+    });
 }
 
 export function readNextScheduleAt(ctx: SqlContext): string | undefined {
@@ -84,11 +92,20 @@ export function readScheduleFailures(ctx: SqlContext, limit: number): ScheduleFa
     .all(limit);
 }
 
-export function putSchedule(write: SqlWrite, schedule: Omit<Schedule, "version">): Schedule {
+export function putSchedule(
+  write: SqlWrite,
+  schedule: Parameters<Store["putSchedule"]>[0],
+): Schedule {
   const row = write.db
-    .query<ScheduleRow, [string, string, string, string, string, number, string | null, string]>(
-      `INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,1) ON CONFLICT(workspace,slug) DO UPDATE SET
+    .query<
+      ScheduleRow,
+      [string, string, string, string, string, number, string | null, string, string | null]
+    >(
+      `INSERT INTO schedules
+      (workspace,slug,cron,tz,input_json,enabled,last_fire_key,next_fire_at,version,definition_source)
+      VALUES (?,?,?,?,?,?,?,?,1,?) ON CONFLICT(workspace,slug) DO UPDATE SET
     cron=excluded.cron,tz=excluded.tz,input_json=excluded.input_json,enabled=excluded.enabled,
+    definition_source=excluded.definition_source,
     last_fire_key=excluded.last_fire_key,next_fire_at=excluded.next_fire_at,version=schedules.version+1 RETURNING *`,
     )
     .get(
@@ -100,6 +117,7 @@ export function putSchedule(write: SqlWrite, schedule: Omit<Schedule, "version">
       Number(schedule.enabled),
       schedule.lastFireKey ?? null,
       utc(schedule.nextFireAt),
+      schedule.definitionSource ?? null,
     );
 
   if (!row) {

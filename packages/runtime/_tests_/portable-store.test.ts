@@ -71,7 +71,7 @@ test("portable schema reopens with its epoch, records and cursor intact", async 
   expect(await Effect.runPromise(reopened.getRun("run"))).toEqual(newRun());
   expect(sqlite.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
   expect(sqlite.query("SELECT value FROM meta WHERE key='schema_version'").get()).toEqual({
-    value: "16",
+    value: "17",
   });
 });
 

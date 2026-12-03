@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { decodeBoundary, LOCAL_MAX_REQUEST_BYTES, savedLoopySchema } from "@loopy/contract";
-import { canonicalJson, errnoCode, isRecord, isString, validateSlug } from "@loopy/core";
+import { canonicalJson, errnoCode, isRecord, validateSlug } from "@loopy/core";
 import { Schema } from "effect";
 import { acquireLockDirectory, publishExclusive, readRegularFile } from "../os";
 
@@ -67,7 +67,6 @@ export function decodeRegistration(file: string, text: string) {
     return {
       kind: "legacy",
       version: isVersion(raw.version) ? raw.version : null,
-      source: isString(raw.source) && isAbsolute(raw.source) ? raw.source : null,
       raw,
     } as const;
   }
@@ -82,7 +81,7 @@ export function decodeRegistration(file: string, text: string) {
     );
   }
 
-  return { kind: "current", source: entry.source, entry } as const;
+  return { kind: "current", entry } as const;
 }
 
 export function readRegistration(file: string) {
