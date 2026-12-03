@@ -311,51 +311,6 @@ With Vercel Portless installed, run `portless proxy start --unprivileged` and
 `portless alias loopy 4310` once. Start the dashboard with `loopy ui` and
 open [http://loopy.localhost](http://loopy.localhost). Paste the address printed by `loopy ui` into the dashboard to authenticate this browser tab.
 
-## Exporting definitions from a prior local cloud stack
+## Migrate a local cloud prototype
 
-If you saved workflow definitions in the removed local cloud prototype (`.loopy/cloud/wrangler`) and no longer have their original source files on disk, export them before switching away from the prior commit (for example `473dc9b6`).
-
-1. On the prior revision, start the local cloud stack with `bun run cloud:start` so the workspace Worker serves `http://127.0.0.1:14870`.
-2. Export each workspace listed in `.loopy/cloud/local.json` (`principals[].workspace` and `principals[].token`) over the authenticated Worker API:
-
-```sh
-bun -e '
-  import { mkdir, writeFile } from "node:fs/promises";
-  import { join } from "node:path";
-
-  const api = "http://127.0.0.1:14870";
-  const outDir = "cloud-export";
-  const { principals } = await Bun.file(".loopy/cloud/local.json").json();
-
-  for (const { workspace, token } of principals) {
-    const headers = { Authorization: `Bearer ${token}` };
-    const get = async (path: string) => {
-      const res = await fetch(`${api}${path}`, { headers });
-      if (!res.ok) throw new Error(`${path} returned ${res.status}`);
-      return res.json();
-    };
-    const loopies = await get("/api/loopies");
-    const schedules = await get("/api/schedules");
-    const wsDir = join(outDir, workspace);
-    await mkdir(wsDir, { recursive: true });
-    await writeFile(join(wsDir, "loopies.json"), JSON.stringify(loopies, null, 2));
-    await writeFile(join(wsDir, "schedules.json"), JSON.stringify(schedules, null, 2));
-    for (const loopy of loopies) {
-      const slug = encodeURIComponent(loopy.slug);
-      const slugDir = join(wsDir, loopy.slug);
-      await mkdir(slugDir, { recursive: true });
-      const graph = await get(`/api/loopies/${slug}/graph`);
-      const source = await get(`/api/loopies/${slug}/source`);
-      await writeFile(join(slugDir, "graph.json"), JSON.stringify(graph, null, 2));
-      await writeFile(join(slugDir, "source.json"), JSON.stringify(source, null, 2));
-      if (source.status === "available") {
-        for (const file of source.files) {
-          await writeFile(join(slugDir, file.path), file.content);
-        }
-      }
-    }
-  }
-'
-```
-
-3. Stop `cloud:start`, switch to this revision, and save the recovered `.loopy.ts` entry files into your local daemon with `loopy save <file>`. Check `schedules.json` to recreate any active schedules with `loopy schedule`.
+Stop the old stack and keep a copy of its local persistence directory. The [offline migration tool](tools/migration/) reads that copy and exports each workspace's saved definitions, compiled bundles and schedule settings to a separate directory. The new local daemon can use the compiled definitions even when the author source is missing. Retain the original snapshot for historical runs and receipts.
