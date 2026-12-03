@@ -3,6 +3,7 @@ import {
   code,
   eq,
   finally_,
+  format,
   git,
   type Json,
   log,
@@ -14,6 +15,8 @@ import {
   subgraph,
 } from "loopy";
 import { writeRetry, writeTimeout } from "../options";
+import { pushUacode } from "../uacode-push";
+import { removeWorktree, reserveWorktree } from "../worktree";
 import { stage } from "./stage";
 
 const updatePullRequest = subgraph(
@@ -97,7 +100,7 @@ export const publishBranch = subgraph(
     branchName,
     sourceSha,
     changed,
-    changes,
+    edits,
     targetPaths,
     observed,
     hasObserved,
@@ -110,7 +113,7 @@ export const publishBranch = subgraph(
     branchName: Ref<string>;
     sourceSha: Ref<string>;
     changed: Ref<string[]>;
-    changes: Ref<Json[]>;
+    edits: Ref<string>;
     targetPaths: Ref<string[]>;
     observed: Ref<Json>;
     hasObserved: Ref<boolean>;
@@ -125,6 +128,7 @@ export const publishBranch = subgraph(
           checkout: "string",
           observedTree: "string",
           refspec: "string",
+          lease: "string",
           message: "string",
           title: "string",
           body: "string",
@@ -133,7 +137,6 @@ export const publishBranch = subgraph(
       module: "./nodes/prepare-publication.ts",
     });
 
-    const cwd = publication.get("cwd");
     const checkout = publication.get("checkout");
     git.fetch(
       { args: ["origin", base] },
@@ -157,18 +160,14 @@ export const publishBranch = subgraph(
         ),
       no: () => null,
     });
-    git.worktree.add(
-      { args: [cwd, checkout], flags: { detach: true } },
-      {
-        cwd: repository,
-        label: "create-worktree",
-        retry: writeRetry,
-        timeout: writeTimeout,
-      },
-    );
+    const cwd = reserveWorktree(repository, publication.get("cwd"));
 
     return finally_(
       () => {
+        git.worktree.add(
+          { args: [cwd, checkout], flags: { detach: true } },
+          { cwd: repository, label: "create-worktree", retry: writeRetry, timeout: writeTimeout },
+        );
         branch(eq(hasObserved, true), {
           yes: () => {
             sh(["git", "merge", "--no-commit", "--no-ff", "-s", "ours", base], {
@@ -188,30 +187,14 @@ export const publishBranch = subgraph(
           no: () => null,
         });
         map(
-          changes,
-          (file) => {
-            const change = code("asset-content", {
-              in: { file },
-              out: { kind: "record", fields: { path: "string", contents: "string" } },
-              module: "./nodes/change.ts",
+          changed,
+          (path) => {
+            sh(["cp", "--", format("{edits}/{path}", { edits, path }), path], {
+              cwd,
+              label: "write-asset",
+              retry: writeRetry,
+              timeout: writeTimeout,
             });
-
-            sh(
-              [
-                "sh",
-                "-c",
-                'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"',
-                "write-asset",
-                change.get("path"),
-              ],
-              {
-                cwd,
-                stdin: change.get("contents"),
-                label: "write-asset",
-                retry: writeRetry,
-                timeout: writeTimeout,
-              },
-            );
 
             return null;
           },
@@ -230,15 +213,14 @@ export const publishBranch = subgraph(
               },
             );
 
-            return git.push(
-              { args: ["origin", publication.get("refspec")] },
-              {
-                cwd,
-                label: "push",
-                retry: writeRetry,
-                timeout: writeTimeout,
-              },
-            );
+            sh(["git", "merge-base", "--is-ancestor", checkout, "HEAD"], {
+              cwd,
+              label: "verify-push-ancestry",
+              retry: writeRetry,
+              timeout: writeTimeout,
+            });
+
+            return pushUacode(cwd, publication.get("refspec"), publication.get("lease"));
           },
           no: () => null,
         });
@@ -252,16 +234,7 @@ export const publishBranch = subgraph(
           url: existingUrl,
         });
       },
-      () =>
-        git.worktree.remove(
-          { args: [cwd], flags: { force: true } },
-          {
-            cwd: repository,
-            label: "remove-worktree",
-            retry: writeRetry,
-            timeout: writeTimeout,
-          },
-        ),
+      () => removeWorktree(repository, cwd),
     );
   },
 );

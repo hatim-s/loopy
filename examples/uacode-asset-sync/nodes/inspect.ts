@@ -10,15 +10,14 @@ type Status = {
 
 export default function inspect(input: {
   request: Request;
-  branch: string;
   status: Status;
   diff: { path: string; from?: string }[];
 }) {
-  const { request, branch, status, diff } = input;
+  const { request, status, diff } = input;
 
-  if (status.staged.length || status.conflicts.length || status.branch !== branch) {
+  if (status.staged.length || status.conflicts.length || status.branch !== null) {
     throw new Error(
-      "Sync must keep its branch and leave changes unstaged and without conflicts. Restore the generated branch and unstage or resolve changes before retrying.",
+      "Sync must keep its detached HEAD and leave changes unstaged and without conflicts. Restore the detached checkout and unstage or resolve changes before retrying.",
     );
   }
 

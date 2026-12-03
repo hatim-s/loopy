@@ -4,7 +4,21 @@ import { readSnapshot } from "./github";
 
 export const verifyExisting = subgraph(
   "verify-existing",
-  (sha: Ref<string>, sourcePaths: Ref<string[]>, targetPaths: Ref<string[]>) => {
+  ({
+    sha,
+    branchName,
+    targetBranch,
+    sourcePaths,
+    targetPaths,
+    scratch,
+  }: {
+    sha: Ref<string>;
+    branchName: Ref<string>;
+    targetBranch: Ref<string>;
+    sourcePaths: Ref<string[]>;
+    targetPaths: Ref<string[]>;
+    scratch: Ref<string>;
+  }) => {
     const commit = sh(["gh", "api", format("repos/unify-apps/uacode/git/commits/{sha}", { sha })], {
       label: "read-commit",
       retry: readRetry,
@@ -12,15 +26,15 @@ export const verifyExisting = subgraph(
     });
 
     const metadata = code("commit-metadata", {
-      in: { stdout: commit.get("stdout") },
+      in: { stdout: commit.get("stdout"), branchName, targetBranch },
       out: { kind: "record", fields: { source: "string", base: "string", tree: "string" } },
       module: "./nodes/commit-metadata.ts",
     });
 
     const sourceSha = metadata.get("source");
     const base = metadata.get("base");
-    const source = readSnapshot("www", sourceSha, sourcePaths);
-    const target = readSnapshot("uacode", base, targetPaths);
+    const source = readSnapshot("www", sourceSha, sourcePaths, scratch);
+    const target = readSnapshot("uacode", base, targetPaths, scratch);
 
     const comparison = sh(
       ["gh", "api", format("repos/unify-apps/uacode/compare/{base}...{sha}", { base, sha })],

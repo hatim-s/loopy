@@ -12,7 +12,7 @@ export default function target({
   const date = new Date(time).toISOString().slice(0, 10).replaceAll("-", "");
 
   return {
-    branch: `${request.branchPrefix}-${date}-${id.slice(0, 8)}`,
+    branch: `${request.branchPrefix}-${date}-${id}`,
     worktree: `${request.repository}-loopy-${id}`,
   };
 }
