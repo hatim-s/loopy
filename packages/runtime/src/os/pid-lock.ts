@@ -82,19 +82,3 @@ export function tryPidLock(path: string): PidLockAttempt {
     },
   };
 }
-
-/** Takes a process lock file or explains which process to stop first. */
-export function acquirePidLock(path: string): () => void {
-  const attempt = tryPidLock(path);
-
-  switch (attempt.kind) {
-    case "acquired":
-      return attempt.release;
-    case "held":
-      throw new Error(`Process ${attempt.pid} holds '${path}'. Stop it before starting another.`);
-    case "starting":
-      throw new Error(
-        `Lock guard '${path}.guard' is held. Verify no process is starting, then remove the guard.`,
-      );
-  }
-}

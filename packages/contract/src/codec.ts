@@ -46,18 +46,14 @@ export const isoDateTime = Schema.String.check(
   ),
 );
 
-export const boundedToken = Schema.String.check(Schema.isMinLength(1)).check(
-  Schema.isMaxLength(256),
-);
-
-export const base64Text = Schema.String.check(
+const base64Text = Schema.String.check(
   Schema.isPattern(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
 );
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 // atob ignores the unused low bits of the last symbol, so only zero bits there are canonical.
-export function canonicalPadding(text: string) {
+function canonicalPadding(text: string) {
   const padding = text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0;
 
   if (padding === 0) {
@@ -69,11 +65,7 @@ export function canonicalPadding(text: string) {
   return (last & (padding === 2 ? 0x0f : 0x03)) === 0;
 }
 
-/** The longest base64 text whose decoded bytes can fit within maxBytes. */
-export const base64Length = (maxBytes: number) => Math.ceil(maxBytes / 3) * 4;
-
-export const base64Decode = (text: string) =>
-  Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+const base64Decode = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 
 /** Chunked, because spreading a multi-megabyte bundle into one call overflows the stack. */
 export function base64Encode(bytes: Uint8Array): string {
@@ -85,10 +77,6 @@ export function base64Encode(bytes: Uint8Array): string {
 
   return btoa(binary);
 }
-
-/** Base64 text whose decoded size stays within maxBytes. */
-export const boundedBase64 = (maxBytes: number) =>
-  base64Text.check(Schema.isMaxLength(base64Length(maxBytes)));
 
 // Web Crypto digests need bytes backed by a plain ArrayBuffer.
 const bufferBytes = Schema.declare(

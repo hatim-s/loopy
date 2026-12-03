@@ -10,7 +10,7 @@ export {
   writeFileAtomically,
 } from "./fs";
 
-export { acquirePidLock, tryPidLock } from "./pid-lock";
+export { tryPidLock } from "./pid-lock";
 
 export { executeLocalCommand } from "./process";
 

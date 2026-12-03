@@ -111,9 +111,7 @@ export function initializeSchema(db: SqlDriver): void {
       .query<{ name: string }, []>(
         "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",
       )
-      .all()
-      // Durable Objects keep their own _cf and __cf tables in the same database.
-      .filter((table) => !table.name.startsWith("_cf") && !table.name.startsWith("__cf"));
+      .all();
 
     if (tables.length === 0) {
       createSchema(db);

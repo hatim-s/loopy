@@ -1,7 +1,5 @@
 import { Clock, Effect } from "effect";
 
-// This module imports nothing from bun:test, so workerd probes can use it too.
-
 /** Stores and hosts read time from Effect's Clock, so a test that moves time by hand provides this one. */
 export function fixedClock(now: () => number): Clock.Clock {
   const platform = Effect.runSync(Clock.Clock);

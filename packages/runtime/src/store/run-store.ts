@@ -9,7 +9,6 @@ import {
   type ScopeItemsQuery,
 } from "@loopy/contract";
 import {
-  type DurableTurnStore,
   type ExecutionKey,
   executionKeyString,
   type Json,
@@ -62,6 +61,7 @@ import {
   readDueRuns,
   readNextWakeAt,
   readRun,
+  readRunningCount,
   releaseRun,
   wakeRun,
 } from "./runs";
@@ -80,20 +80,12 @@ import {
 } from "./schedules";
 import { initializeSchema } from "./schema/fresh";
 import { utc } from "./timestamps";
-import {
-  readDueTurns,
-  readNextTurnAt,
-  readRunningCount,
-  readStrandedTurns,
-  readTurnErrors,
-  saveTurn,
-} from "./turns";
 import { readWaits, resolveWait } from "./waits";
 
 export const DEFAULT_LEASE_MS = 60_000;
 
-/** The caller owns the connection, including Durable Object eviction and disposal. */
-export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
+/** The caller owns the connection lifecycle and disposal. */
+export class SqlRunStore implements Store, DashboardReader {
   readonly leaseMs: number;
   private readonly ctx: SqlContext;
   private readonly listeners = new EventListeners();
@@ -282,26 +274,6 @@ export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
 
   scheduleFailures(limit: number) {
     return this.query("scheduleFailures", (ctx) => readScheduleFailures(ctx, limit));
-  }
-
-  strandedTurns(now: string, limit: number) {
-    return this.query("strandedTurns", (ctx) => readStrandedTurns(ctx, now, limit));
-  }
-
-  dueTurns(now: string, concurrency: number) {
-    return this.snapshot("dueTurns", (ctx) => readDueTurns(ctx, now, concurrency));
-  }
-
-  saveTurn(turn: Parameters<DurableTurnStore["saveTurn"]>[0]) {
-    return this.write("saveTurn", (write) => saveTurn(write, turn));
-  }
-
-  nextTurnAt(concurrency: number) {
-    return this.query("nextTurnAt", (ctx) => readNextTurnAt(ctx, concurrency));
-  }
-
-  turnErrors(limit: number) {
-    return this.query("turnErrors", (ctx) => readTurnErrors(ctx, limit));
   }
 
   scheduleOverview() {

@@ -10,8 +10,7 @@
       "!.loopy",
       "!tools/anti-slop",
       "!.notes",
-      "!**/routeTree.gen.ts",
-      "!**/.wrangler"
+      "!**/routeTree.gen.ts"
     ]
   },
   "formatter": {

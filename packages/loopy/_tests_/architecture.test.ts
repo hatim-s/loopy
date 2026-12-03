@@ -87,7 +87,7 @@ function sourceRoot(owner: Package): string {
   return join(packageRoot(owner), "src");
 }
 
-const GENERATED = new Set(["node_modules", "dist", ".wrangler"]);
+const GENERATED = new Set(["node_modules", "dist"]);
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

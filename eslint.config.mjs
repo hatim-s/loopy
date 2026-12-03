@@ -8,7 +8,6 @@ export default tseslint.config(
     ignores: [
       "**/node_modules/**",
       "**/dist/**",
-      "**/.wrangler/**",
       "coverage/**",
       ".notes/**",
       ".loopy/**",
@@ -50,7 +49,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["packages/cli/src/output.ts", "scripts/**", "apps/cloud/dev/**", "examples/**"],
+    files: ["packages/cli/src/output.ts", "scripts/**", "examples/**"],
     rules: { "no-console": "off" },
   },
   {
