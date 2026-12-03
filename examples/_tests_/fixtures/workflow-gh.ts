@@ -15,6 +15,8 @@ const source = join(root, "www");
 
 const prsPath = join(root, "prs.json");
 
+const prWritesPath = join(root, "pr-writes");
+
 type PullRequest = { headRefName: string; url: string; isCrossRepository: boolean };
 
 function git(cwd: string, ...argv: string[]) {
@@ -100,7 +102,7 @@ async function pullRequest() {
   }
 
   if (args[1] === "create" || args[1] === "edit") {
-    appendFileSync(join(root, "pr-writes"), `${JSON.stringify(args)}\n`);
+    appendFileSync(prWritesPath, `${JSON.stringify(args)}\n`);
   }
 
   if (args[1] === "create") {
