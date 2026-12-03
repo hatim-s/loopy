@@ -36,6 +36,9 @@ export type WaitResolution =
 
 export type ScheduleRef = Pick<Schedule, "workspace" | "slug" | "version">;
 
+// The source path is private to stored schedule work. Retained rows may have no binding.
+export type ScheduledWork = Schedule & { definitionSource?: string };
+
 export type ScheduleFailure = Pick<Schedule, "workspace" | "slug"> & {
   error: string;
   retryAt: string | null;
@@ -49,6 +52,8 @@ export interface Store {
     at: string;
   }): Effect.Effect<WaitResolution, StorageError>;
   wakeRun(runId: string, at: string): Effect.Effect<WakeError | undefined, StorageError>;
+  pauseRun(runId: string): Effect.Effect<WakeError | undefined, StorageError>;
+  recoverPauses(): Effect.Effect<void, StorageError>;
   oldestEventSequence(): Effect.Effect<number | undefined, StorageError>;
   transactionEvents(txn: string, after: number): Effect.Effect<RuntimeEvent[], StorageError>;
   events(after: number, limit: number): Effect.Effect<RuntimeEvent[], StorageError>;
@@ -80,12 +85,14 @@ export interface Store {
     runId: string;
     token: string;
     effects: StoreEffect[];
-  }): Effect.Effect<void, StorageError | OwnershipError>;
+    /** A local turn may commit only this prefix when a pause wins the write race. */
+    settleCount?: number;
+  }): Effect.Effect<"applied" | "pausing", StorageError | OwnershipError>;
   getLogs(runId: string, after?: number, limit?: number): Effect.Effect<LogRecord[], StorageError>;
   dueRuns(now: string): Effect.Effect<RunRecord[], StorageError>;
   nextWakeAt(): Effect.Effect<string | undefined, StorageError>;
   nextScheduleAt(): Effect.Effect<string | undefined, StorageError>;
-  putSchedule(schedule: Omit<Schedule, "version">): Effect.Effect<Schedule, StorageError>;
+  putSchedule(schedule: Omit<ScheduledWork, "version">): Effect.Effect<Schedule, StorageError>;
   setScheduleEnabled(
     options: Pick<Schedule, "workspace" | "slug" | "enabled"> & {
       nextFireAt?: string;
@@ -93,7 +100,7 @@ export interface Store {
   ): Effect.Effect<Schedule, StorageError>;
   listSchedules(): Effect.Effect<Schedule[], StorageError>;
   deleteSchedule(workspace: string, slug: string): Effect.Effect<void, StorageError>;
-  dueSchedules(now: string, limit: number): Effect.Effect<Schedule[], StorageError>;
+  dueSchedules(now: string, limit: number): Effect.Effect<ScheduledWork[], StorageError>;
   /** Fences on the observed slot; the store derives the fire key from it. */
   fireSchedule(options: {
     schedule: ScheduleRef & Pick<Schedule, "nextFireAt">;
@@ -112,24 +119,4 @@ export interface Store {
     retryAt: string | null;
   }): Effect.Effect<boolean, StorageError>;
   scheduleFailures(limit: number): Effect.Effect<ScheduleFailure[], StorageError>;
-}
-
-export type DurableTurn = {
-  runId: string;
-  cursor: string | null;
-  owner: { token: string; heartbeatAt: string | null } | null;
-};
-
-/** Bounded activation turns of a durable host, with their persisted backoff deadlines. */
-export interface DurableTurnStore {
-  strandedTurns(now: string, limit: number): Effect.Effect<DurableTurn[], StorageError>;
-  dueTurns(now: string, concurrency: number): Effect.Effect<DurableTurn[], StorageError>;
-  saveTurn(turn: {
-    runId: string;
-    nextAt: string;
-    cursor: string | null;
-    error: string | null;
-  }): Effect.Effect<void, StorageError>;
-  nextTurnAt(concurrency: number): Effect.Effect<string | undefined, StorageError>;
-  turnErrors(limit: number): Effect.Effect<{ runId: string; error: string }[], StorageError>;
 }

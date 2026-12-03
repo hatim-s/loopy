@@ -39,6 +39,7 @@ export type ScheduleRow = {
   enabled: number;
   last_fire_key: string | null;
   next_fire_at: string;
+  definition_source: string | null;
 };
 
 export type EventRow = {

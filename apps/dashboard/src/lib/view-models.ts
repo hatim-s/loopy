@@ -36,7 +36,7 @@ export type StatusCounts = Record<RunStatus, number>;
 export type RunListFilters = {
   slug?: string;
   workspace?: string;
-  status?: RunStatus;
+  status?: RunStatus | "active";
   waiting?: boolean;
   /** Only runs created inside this window. Absent means every retained run. */
   period?: Period;

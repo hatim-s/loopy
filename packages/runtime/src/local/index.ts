@@ -1,6 +1,10 @@
 export { ServiceError } from "../service";
 
-export { LocalDaemonError, localDaemon } from "./daemon";
+export { rollbackCatalog } from "./catalog-journal";
+
+export { migrateCatalog } from "./catalog-migration";
+
+export { LocalDaemonError, localDaemon, runLocalDaemon } from "./daemon";
 
 export { daemonUrl, readDaemonFile, writeDaemonFile } from "./daemon/file";
 

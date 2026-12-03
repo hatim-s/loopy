@@ -1,4 +1,4 @@
-import { dirname, relative, resolve } from "node:path";
+import { resolve } from "node:path";
 import { compile } from "@loopy/compiler";
 import { routes } from "@loopy/contract";
 import { Effect } from "effect";
@@ -26,10 +26,6 @@ export const save = defineCommand({
         return yield* diagnosticsError(result.diagnostics);
       }
 
-      const path = relative(cli.cwd, source);
-      const outside = path === ".." || path.startsWith("../");
-      // A file outside an implicit workspace registers beside its source instead.
-      const workspace = !cli.cwdExplicit && outside ? dirname(source) : cli.cwd;
       printJson(
         yield* request(cli, routes.putLoopy, {
           params: { slug: result.graph.name },
@@ -38,7 +34,7 @@ export const save = defineCommand({
             revision: result.revision,
             sourceArtifact: result.sourceArtifact,
             bundles: result.bundles,
-            source: { path: source, workspace },
+            source: { path: source, workspace: cli.cwd },
             replace: cli.values.replace,
           },
         }),

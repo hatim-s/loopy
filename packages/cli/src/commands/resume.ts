@@ -6,7 +6,7 @@ import { printJson } from "../output";
 
 export const resume = defineCommand({
   path: ["resume"],
-  summary: "Continue a queued, suspended or abandoned run",
+  summary: "Continue a paused, suspended, queued or abandoned run",
   options: {},
   positionals: [RUN_ID],
   run: (cli) =>

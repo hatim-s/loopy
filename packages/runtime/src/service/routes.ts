@@ -217,6 +217,7 @@ export function apiRoutes({
       service.startRun(slug, body.input, workspace),
     ),
     endpoint(routes.resumeRun, ({ params: { id } }) => service.resumeRun(id)),
+    endpoint(routes.pauseRun, ({ params: { id } }) => service.pauseRun(id)),
     endpoint(routes.cancelRun, ({ params: { id } }) => service.cancelRun(id)),
     endpoint(routes.resolveHook, ({ params: { token }, body }) =>
       service.resolveHook(token, body.payload),

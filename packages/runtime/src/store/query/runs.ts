@@ -41,7 +41,9 @@ function runWhere(filter: RunFilter) {
     ["workspace", filter.workspace],
     ["status", filter.status],
   ] as const) {
-    if (value !== undefined) {
+    if (field === "status" && value === "active") {
+      clauses.push("r.status IN ('running','pausing')");
+    } else if (value !== undefined) {
       clauses.push(`r.${field}=?`);
       values.push(value);
     }
@@ -146,7 +148,7 @@ export function readPendingHooks(ctx: SqlContext, ids: string[], now: string) {
     return hooks;
   }
 
-  // One array binding keeps a full run page below workerd's SQL variable limit.
+  // One array binding keeps a full run page below SQLite's variable limit.
   const rows = ctx.db
     .query<{ id: string; record: string | null }, SqlValue[]>(
       `${PENDING_HOOK_PROJECTION} WHERE r.id IN (SELECT value FROM json_each(?))`,

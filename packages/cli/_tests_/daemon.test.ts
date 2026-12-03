@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { daemonUrl, localDaemon, readDaemonFile } from "@loopy/runtime/local";
 import { openRunStore } from "@loopy/runtime/store";
@@ -82,6 +82,15 @@ test("second foreground daemon reports an actionable error", async () => {
   expect(second.code).toBe(1);
   expect(second.stderr).toContain("A daemon is already running for this home");
   expect(readDaemonFile(at.home)?.pid).toBe(process.pid);
+});
+
+test("a live legacy daemon prevents the next version from opening the database", async () => {
+  const at = place();
+  writeFileSync(join(at.home, "daemon.lock"), `${process.pid} existing-owner`);
+  const second = await cli(at, "daemon", "run", "--port", "0");
+  expect(second.code).toBe(1);
+  expect(second.stderr).toContain("A daemon is already running for this home");
+  expect(existsSync(join(at.home, "runs.sqlite"))).toBe(false);
 });
 
 test("ui refuses an explicit port that differs from the running daemon", async () => {

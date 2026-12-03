@@ -22,9 +22,9 @@ async function setup() {
     run: ({ input }) => input,
   });
 
-  const registry = await Effect.runPromise(Registry.make(f.home, f.workspace));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   await Effect.runPromise(
-    registry.publish({
+    registry.save({
       graph,
       revision: await revision(graph),
       bundles: [],

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type DashboardReader, nodeIdSchema, PAGE_LIMIT } from "@loopy/contract";
-import type { NodeRun, Store, StoreEffect } from "@loopy/core";
+import type { ExecutionKey, NodeRun, Store, StoreEffect } from "@loopy/core";
 import { Effect, Schema } from "effect";
 import { newRun, runIn } from "../../../core/_tests_/fixtures/run";
 
@@ -252,5 +252,68 @@ export function storeRecordContract(
     expect(await Effect.runPromise(store.getRun("run"))).toMatchObject({ wakeAt: at });
     expect(await Effect.runPromise(store.dueRuns("2026-10-16T04:59:59+05:00"))).toEqual([]);
     expect((await Effect.runPromise(store.dueRuns(offset))).map((run) => run.id)).toEqual(["run"]);
+  });
+
+  test("targeted node reads preserve ordered scopes and detach nested data", async () => {
+    const store = await makeStore();
+    await Effect.runPromise(store.createRun(newRun()));
+    await Effect.runPromise(store.claim("run", "owner"));
+
+    const scopedKey: ExecutionKey = {
+      runId: "run",
+      nodeId: Schema.decodeUnknownSync(nodeIdSchema)("work"),
+      scope: [
+        { nodeId: Schema.decodeUnknownSync(nodeIdSchema)("outer"), index: 1 },
+        { nodeId: Schema.decodeUnknownSync(nodeIdSchema)("inner"), index: 2 },
+      ],
+    };
+
+    const scopedNode: NodeRun = {
+      key: scopedKey,
+      status: "succeeded",
+      attempt: 1,
+      maxAttempts: 2,
+      receipt: "finished",
+      startedAt: at,
+      endedAt: at,
+      output: { nested: [42] },
+    };
+
+    await Effect.runPromise(
+      store.apply({
+        runId: "run",
+        token: "owner",
+        effects: [{ kind: "write_node_run", nodeRun: scopedNode }],
+      }),
+    );
+    expect(
+      await Effect.runPromise(store.getNodeRun({ ...scopedKey, runId: "missing" })),
+    ).toBeUndefined();
+    expect(
+      await Effect.runPromise(
+        store.getNodeRun({ ...scopedKey, scope: [...scopedKey.scope].reverse() }),
+      ),
+    ).toBeUndefined();
+    expect(
+      await Effect.runPromise(
+        store.getNodeRun({
+          ...scopedKey,
+          scope: [
+            { nodeId: Schema.decodeUnknownSync(nodeIdSchema)("outer"), index: 0 },
+            ...scopedKey.scope.slice(1),
+          ],
+        }),
+      ),
+    ).toBeUndefined();
+    const read = await Effect.runPromise(store.getNodeRun(scopedKey));
+    expect(read).toEqual(scopedNode);
+
+    if (read?.status !== "succeeded") {
+      throw new Error("Expected succeeded node.");
+    }
+
+    read.key.scope.reverse();
+    read.output = { nested: [0] };
+    expect(await Effect.runPromise(store.getNodeRun(scopedKey))).toEqual(scopedNode);
   });
 }

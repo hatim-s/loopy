@@ -21,7 +21,16 @@ import type {
 import type { RunSnapshotView, RunView } from "./views";
 
 export function emptyRunCounts(): Record<RunStatus, number> {
-  return { queued: 0, running: 0, suspended: 0, succeeded: 0, failed: 0, cancelled: 0 };
+  return {
+    queued: 0,
+    running: 0,
+    suspended: 0,
+    pausing: 0,
+    paused: 0,
+    succeeded: 0,
+    failed: 0,
+    cancelled: 0,
+  };
 }
 
 export type PendingHook = HookRecord & { expiresAt: string | null };

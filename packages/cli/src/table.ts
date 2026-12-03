@@ -1,5 +1,7 @@
 import type { Command } from "./command";
 import { cancel } from "./commands/cancel";
+import { catalogMigrate, catalogRollback } from "./commands/catalog";
+import { completion, makeCompleteCommand } from "./commands/completion";
 import { daemonInstall, daemonRun, daemonStatus, daemonUninstall } from "./commands/daemon";
 import { graph } from "./commands/graph";
 import { hook } from "./commands/hook";
@@ -12,6 +14,7 @@ import { runs } from "./commands/runs";
 import { save } from "./commands/save";
 import { schedule } from "./commands/schedule";
 import { secretsList, secretsRemove, secretsSet } from "./commands/secrets";
+import { stop } from "./commands/stop";
 import { types } from "./commands/types";
 import { ui } from "./commands/ui";
 
@@ -19,12 +22,15 @@ import { ui } from "./commands/ui";
 export const COMMANDS: readonly Command[] = [
   graph,
   save,
+  catalogMigrate,
+  catalogRollback,
   list,
   run,
   runs,
   inspect,
   logs,
   hook,
+  stop,
   resume,
   cancel,
   schedule,
@@ -37,4 +43,6 @@ export const COMMANDS: readonly Command[] = [
   secretsList,
   secretsRemove,
   ui,
+  completion,
+  makeCompleteCommand(() => COMMANDS),
 ];

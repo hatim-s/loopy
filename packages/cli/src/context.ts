@@ -1,9 +1,10 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { defaultHome } from "@loopy/runtime/local";
+import { canonicalPath } from "@loopy/runtime/os";
 import { Effect } from "effect";
 import type { OptionSpec, OptionValues } from "./command";
-import { cliIO } from "./errors";
+import { cliIO, cliSync } from "./errors";
 
 export const GLOBAL_OPTIONS = {
   home: {
@@ -23,7 +24,6 @@ export const GLOBAL_OPTIONS = {
 export type Context = {
   readonly home: string;
   readonly cwd: string;
-  readonly cwdExplicit: boolean;
 };
 
 export type Invocation<Values, Args> = Context & {
@@ -38,12 +38,16 @@ export type CliContext = Pick<
   "cwd" | "values" | "namedInput"
 >;
 
-export const resolveContext = Effect.fn(function* (globals: OptionValues<typeof GLOBAL_OPTIONS>) {
-  const context: Context = {
-    home: resolve(globals.home ?? defaultHome()),
-    cwd: yield* cliIO(() => realpath(resolve(globals.cwd ?? process.cwd()))),
-    cwdExplicit: globals.cwd !== undefined,
-  };
+export const resolveContext = Effect.fn(function* (
+  globals: Pick<OptionValues<typeof GLOBAL_OPTIONS>, "home" | "cwd">,
+  cwdPolicy?: "allow-missing",
+) {
+  const home = resolve(globals.home ?? defaultHome());
+  const candidate = resolve(globals.cwd ?? process.cwd());
 
-  return context;
+  const cwd = yield* cwdPolicy === "allow-missing"
+    ? cliSync(() => canonicalPath(candidate))
+    : cliIO(() => realpath(candidate));
+
+  return { home, cwd } satisfies Context;
 });

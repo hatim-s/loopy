@@ -33,6 +33,17 @@ test("subgraphs expand in each author module's directory", async () => {
   });
 });
 
+test("the evaluator can resolve IANA schedule time zones", async () => {
+  const { file } = await project(
+    'import {loopy} from "loopy"; export default loopy("nightly",{input:{},schedule:{cron:"0 0 * * *",tz:"Asia/Kolkata"},run:()=>null});',
+  );
+
+  expect(await compile(file)).toMatchObject({
+    ok: true,
+    graph: { meta: { schedule: { tz: "Asia/Kolkata" } } },
+  });
+});
+
 for (const effect of ["network", "write"]) {
   test(`evaluation sandbox denies ${effect} even if AST validation is bypassed`, async () => {
     const { root, file } = await project("export default {};");

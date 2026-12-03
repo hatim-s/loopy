@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import {
-  CLOUD_MAX_REQUEST_BYTES,
   canResumeRun,
   decodeBoundary,
   definitionSummary,
   graphView,
+  LOCAL_MAX_REQUEST_BYTES,
   nodeIdSchema,
   routes,
   type SavedLoopy,
@@ -38,7 +38,7 @@ function fixture(isAlive = () => false) {
   onCleanup(() => driver.close());
 
   const store = new SqlRunStore(driver, {
-    owner: { identity: { pid: 0, host: "cloud" }, isAlive },
+    owner: { identity: { pid: 0, host: "portable" }, isAlive },
   });
 
   const entries = new Map<string, SavedLoopy>();
@@ -46,7 +46,6 @@ function fixture(isAlive = () => false) {
   const sources = new Map<string, SourceArtifact>();
 
   const registry: ArtifactRegistry = {
-    workspace: () => Effect.succeed("cloud-workspace"),
     listSummaries: () => Effect.sync(() => [...entries.values()].map(definitionSummary)),
     get: (slug) => Effect.sync(() => entries.get(slug) ?? null),
     revisionGraph: (hash) =>
@@ -94,7 +93,8 @@ function fixture(isAlive = () => false) {
   const service = makeService({
     store,
     registry: () => Effect.succeed(registry),
-    canonicalWorkspace: (workspace) => Effect.succeed(workspace),
+    canonicalWorkspace: (workspace) =>
+      Effect.succeed(workspace === "alias" ? "portable-workspace" : workspace),
     secrets: { list: unsupported, set: unsupported, remove: unsupported },
     generateTypes: unsupported,
   });
@@ -118,7 +118,7 @@ test("portable service validates input and pins graph/source revisions through a
   };
   await Effect.runPromise(service.putLoopy("portable", first));
   await expect(
-    Effect.runPromise(service.startRun("portable", {}, "cloud-workspace")),
+    Effect.runPromise(service.startRun("portable", {}, "portable-workspace")),
   ).rejects.toMatchObject({
     code: "bad_request",
   });
@@ -127,11 +127,11 @@ test("portable service validates input and pins graph/source revisions through a
   ).toEqual([]);
 
   const run = await Effect.runPromise(
-    service.startRun("portable", { name: "Hatim" }, "cloud-workspace"),
+    service.startRun("portable", { name: "Hatim" }, "portable-workspace"),
   );
 
   expect(await Effect.runPromise(store.getRun(run.id))).toMatchObject({
-    workspace: "cloud-workspace",
+    workspace: "portable-workspace",
     revision: first.revision,
   });
 
@@ -147,7 +147,7 @@ test("portable service validates input and pins graph/source revisions through a
     ranges: [],
   };
   await Effect.runPromise(service.putLoopy("portable", second));
-  expect(await Effect.runPromise(service.graph("portable", "cloud-workspace"))).toEqual({
+  expect(await Effect.runPromise(service.graph("portable", "portable-workspace"))).toEqual({
     revision: second.revision,
     graph: graphView(second.graph),
   });
@@ -156,15 +156,15 @@ test("portable service validates input and pins graph/source revisions through a
     graph: graphView(first.graph),
   });
   expect(await Effect.runPromise(service.runSource(run.id))).toEqual(first.sourceArtifact);
-  expect(await Effect.runPromise(service.loopySource("portable", "cloud-workspace"))).toEqual(
+  expect(await Effect.runPromise(service.loopySource("portable", "portable-workspace"))).toEqual(
     second.sourceArtifact,
   );
-  expect(await Effect.runPromise(service.listLoopies("cloud-workspace"))).toMatchObject([
+  expect(await Effect.runPromise(service.listLoopies("portable-workspace"))).toMatchObject([
     { slug: "portable", description: "Updated definition", counts: { queued: 1 } },
   ]);
 });
 
-test("portable schedules use registry workspace identity", async () => {
+test("portable schedules use canonical workspace identity", async () => {
   const { service } = fixture();
 
   const body = await compiledBody("portable", "/virtual/portable.ts", {
@@ -173,7 +173,7 @@ test("portable schedules use registry workspace identity", async () => {
 
   await Effect.runPromise(service.putLoopy("portable", body));
   expect(await Effect.runPromise(service.putSchedule("portable", {}, "alias"))).toMatchObject({
-    workspace: "cloud-workspace",
+    workspace: "portable-workspace",
   });
   expect(await Effect.runPromise(service.listSchedules("alias"))).toHaveLength(1);
   expect(
@@ -191,9 +191,9 @@ test("portable routes use explicit daemon identity", async () => {
   const table = apiRoutes({
     service,
     store,
-    cwd: "cloud-workspace",
+    cwd: "portable-workspace",
     daemon: { pid: 0, startedAt: new Date(now).toISOString(), concurrency: 4 },
-    maxBodyBytes: CLOUD_MAX_REQUEST_BYTES,
+    maxBodyBytes: LOCAL_MAX_REQUEST_BYTES,
   });
 
   const daemonRequest = new Request("https://loopy.example/api/daemon");
@@ -254,7 +254,7 @@ async function seededTransaction() {
   const f = fixture();
   const body = await compiledBody("portable", "/virtual/portable.ts");
   await Effect.runPromise(f.service.putLoopy("portable", body));
-  const run = await Effect.runPromise(f.service.startRun("portable", {}, "cloud-workspace"));
+  const run = await Effect.runPromise(f.service.startRun("portable", {}, "portable-workspace"));
   await Effect.runPromise(f.store.claim(run.id, "owner"));
   const before = await Effect.runPromise(f.store.eventCursor());
   await Effect.runPromise(
@@ -347,7 +347,7 @@ test("portable routes refuse a request body over their limit before parsing it",
   const table = apiRoutes({
     service,
     store,
-    cwd: "cloud-workspace",
+    cwd: "portable-workspace",
     daemon: { pid: 0, startedAt: new Date(now).toISOString(), concurrency: 4 },
     maxBodyBytes: 64,
   });

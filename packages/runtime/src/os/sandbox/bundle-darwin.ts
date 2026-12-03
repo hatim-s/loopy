@@ -27,7 +27,7 @@ export function macBundle(
     // Bun resolves the executable and bundle by reading their ancestor directories.
     "(allow file-read-metadata)",
     `(allow file-read-data ${[...directories].map((path) => `(literal ${quote(path)})`).join(" ")})`,
-    `(allow file-read* (literal ${quote(bundle)}) (literal ${quote(bun)}) (subpath ${quote(workspace)}) (subpath "/usr/lib") (subpath "/System/Library") (subpath "/private/var/db/dyld") (subpath "/private/var/db/timezone"))`,
+    `(allow file-read* (literal ${quote(bundle)}) (literal ${quote(bun)}) (subpath ${quote(workspace)}) (subpath "/usr/share/icu") (subpath "/usr/lib") (subpath "/System/Library") (subpath "/private/var/db/dyld") (subpath "/private/var/db/timezone"))`,
     `(allow file-write* (subpath ${quote(workspace)}) (literal "/dev/null"))`,
     '(allow file-read* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/urandom") (literal "/dev/random"))',
     `(deny file-write* (subpath ${quote(dirname(bundle))}))`,

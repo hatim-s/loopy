@@ -7,6 +7,7 @@ import { Effect, Scope } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
 import { makeSqliteRunStore } from "../src/store";
 import { BunSqlDriver } from "../src/store/bun-driver";
+import { SCHEMA_15_TO_16 } from "../src/store/schema/upgrade";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
 import { legacyDatabase, schema15Database } from "./fixtures/sqlite/legacy";
 import { closeTestStore, openTestStore } from "./fixtures/stores";
@@ -104,7 +105,7 @@ test("schema 13 upgrades to the fresh tables, indexes and records", async () => 
   });
   expect(legacy.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
   expect(legacy.query("SELECT value FROM meta WHERE key='schema_version'").get()).toEqual({
-    value: "16",
+    value: "17",
   });
 
   const tables = fresh
@@ -260,7 +261,7 @@ for (const version of [13, 14, 15] as const) {
     const persisted = new Database(file);
     expect(persisted.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
     expect(persisted.query("SELECT value FROM meta WHERE key='schema_version'").get()).toEqual({
-      value: "16",
+      value: "17",
     });
 
     const plans = persisted
@@ -302,6 +303,41 @@ const schedule = {
   lastFireKey: "fire",
   nextFireAt: later,
 };
+
+test("schema 16 schedules keep their identity and settings without gaining an inferred source", async () => {
+  const file = join(qualityTestRoot("schedules-v16"), "runs.sqlite");
+  const db = schema15Database(file);
+  db.exec(SCHEMA_15_TO_16);
+  db.exec("UPDATE meta SET value='16' WHERE key='schema_version'");
+  db.query("INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?)").run(
+    schedule.workspace,
+    schedule.slug,
+    schedule.cron,
+    schedule.tz,
+    JSON.stringify(schedule.input),
+    Number(schedule.enabled),
+    schedule.lastFireKey,
+    schedule.nextFireAt,
+    schedule.version,
+  );
+  db.close();
+
+  const store = await openStore(file);
+  expect(await Effect.runPromise(store.dueSchedules(later, 10))).toEqual([schedule]);
+  const { version, ...settings } = schedule;
+
+  const bound = await Effect.runPromise(
+    store.putSchedule({ ...settings, definitionSource: "/workspace/test.ts" }),
+  );
+
+  expect(bound).toEqual({ ...schedule, version: version + 1 });
+  await Effect.runPromise(store.close());
+
+  const reopened = await openStore(file);
+  expect(await Effect.runPromise(reopened.dueSchedules(later, 10))).toEqual([
+    { ...bound, definitionSource: "/workspace/test.ts" },
+  ]);
+});
 
 const hook = { token: "token", runId: "run", seq: 1, name: "approve", createdAt: at };
 

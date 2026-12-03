@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
 import { localDaemon, Registry, readDaemonFile } from "@loopy/runtime/local";
@@ -7,6 +7,7 @@ import { openRunStore } from "@loopy/runtime/store";
 import { Effect, Schema } from "effect";
 import { fixture } from "../../compiler/_tests_/fixtures/project";
 import { newRun } from "../../core/_tests_/fixtures/run";
+import { compiledBody } from "../../runtime/_tests_/fixtures/compiled";
 import { object } from "../../runtime/_tests_/fixtures/project";
 import { onCleanup, runScoped } from "../../runtime/_tests_/fixtures/test-scope";
 import { waitForExit } from "../../runtime/_tests_/fixtures/wait";
@@ -84,7 +85,7 @@ test("HTTP commands queue schema-validated graph runs and pin the saved revision
   const run = object(queued.stdout);
   expect(run).toMatchObject({ status: "queued", input: { count: 2 } });
   expect(await runGraph(f.home, String(run.id))).toMatchObject({
-    revision: (await registryEntry(f.home, f.cwd, "compiled")).revision,
+    revision: (await registryEntry(f.home, "compiled")).revision,
   });
   expect(object((await cli(f, "inspect", String(run.id))).stdout).run).toMatchObject({
     id: run.id,
@@ -94,20 +95,60 @@ test("HTTP commands queue schema-validated graph runs and pin the saved revision
   });
 });
 
-test("save forwards --replace and registers outside files beside their source unless --cwd is explicit", async () => {
+test("nested CLI commands use the selected home even when an ancestor catalog has the same slug", async () => {
   const f = await graphFixture();
-  expect((await cli(f, "save", f.file)).code).toBe(0);
-  const other = join(f.cwd, "other.ts");
-  writeFileSync(other, await Bun.file(f.file).text());
-  expect((await cli(f, "save", other, "--replace")).code).toBe(0);
-  expect((await registryEntry(f.home, f.cwd, "compiled")).source).toBe(other);
-  const caller = join(f.cwd, "caller");
+  const saved = await cli(f, "save", f.file);
+  expect(saved.code).toBe(0);
+  const foreign = await Effect.runPromise(Registry.make(join(f.cwd, ".loopy")));
+  await Effect.runPromise(
+    foreign.save(
+      await compiledBody("compiled", join(f.cwd, "foreign.ts"), { description: "Foreign owner" }),
+    ),
+  );
+  await Effect.runPromise(
+    foreign.save(await compiledBody("foreign-only", join(f.cwd, "foreign.ts"))),
+  );
+
+  const caller = join(f.cwd, "caller", "nested");
   mkdirSync(caller, { recursive: true });
-  mkdirSync(join(caller, ".loopy", "loopies"), { recursive: true });
-  expect((await cli({ ...f, cwd: caller }, "save", other)).code).toBe(0);
-  expect((await registryEntry(f.home, f.cwd, "compiled")).source).toBe(other);
-  expect((await cli({ ...f, cwd: caller }, "save", other, "--cwd", caller)).code).toBe(0);
-  expect((await registryEntry(f.home, caller, "compiled")).source).toBe(other);
+  const other = join(caller, "other.ts");
+  writeFileSync(
+    other,
+    (await Bun.file(f.file).text()).replace("input:", 'description: "Replacement", input:'),
+  );
+  const nested = { ...f, cwd: caller };
+
+  const listed = await cli(nested, "list");
+  expect(listed.code).toBe(0);
+  expect(JSON.parse(listed.stdout)).toMatchObject([
+    { slug: "compiled", scope: "global", workspace: caller, description: null },
+  ]);
+  expect(object((await cli(nested, "graph", "compiled")).stdout)).toEqual(object(saved.stdout));
+  expect(await cli(nested, "graph", "foreign-only")).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("No saved loopy 'foreign-only'"),
+  });
+
+  expect(await cli(nested, "save", other)).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("belongs to another source"),
+  });
+  const replacement = await cli(nested, "save", other, "--replace");
+  expect(replacement.code).toBe(0);
+  expect(object((await cli(f, "graph", "compiled")).stdout)).toEqual(object(replacement.stdout));
+  expect(object((await cli(nested, "graph", "compiled")).stdout)).toEqual(
+    object(replacement.stdout),
+  );
+  const entry = await registryEntry(f.home, "compiled");
+  expect(entry.source).toBe(other);
+  expect(await Effect.runPromise(foreign.get("compiled"))).toMatchObject({
+    source: join(f.cwd, "foreign.ts"),
+  });
+  const ran = await cli(f, "--cwd", caller, "run", "compiled", "--count", "2");
+  expect(ran.code).toBe(0);
+  const run = object(ran.stdout);
+  expect(run.workspace).toBe(caller);
+  expect(await runGraph(f.home, String(run.id))).toMatchObject({ revision: entry.revision });
 });
 
 test("compiler diagnostics include locations and do not create registry entries", async () => {
@@ -119,9 +160,9 @@ test("compiler diagnostics include locations and do not create registry entries"
   const result = await cli(f, "save", f.file);
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("[synchronous_run]");
-  expect(
-    await Effect.runPromise(Effect.flatMap(Registry.make(f.home, f.cwd), (r) => r.list())),
-  ).toEqual([]);
+  expect(await Effect.runPromise(Effect.flatMap(Registry.make(f.home), (r) => r.list()))).toEqual(
+    [],
+  );
 });
 
 test("CLI rejects invalid graph formats, short daemon leases and leases on data commands", async () => {
@@ -155,7 +196,7 @@ test("save starts the daemon on demand and leaves artifact writes to the service
   expect(result).toMatchObject({ code: 0, stderr: "" });
   expect(concurrent).toMatchObject({ code: 0, stderr: "" });
   expect(record?.pid).not.toBe(process.pid);
-  expect((await registryEntry(f.home, f.cwd, "on-demand")).graph.name).toBe("on-demand");
+  expect((await registryEntry(f.home, "on-demand")).graph.name).toBe("on-demand");
 });
 
 test("list and schedules use the caller workspace when the daemon started elsewhere", async () => {
@@ -180,19 +221,18 @@ test("types uses the daemon's command-help endpoint and writes the returned sour
   expect(await Bun.file(join(f.cwd, "git.ts")).text()).toContain("defineCommand");
 });
 
-test("an absolute source in another project is registered beside that source", async () => {
+test("an absolute source saves globally and an unrelated caller chooses the run workspace", async () => {
   const source = await graphFixture("external-source");
-  const caller = fixture("unrelated-caller", "run: () => null");
-  const saved = await cli({ ...caller, home: source.home }, "save", source.file);
+  const caller = { ...fixture("unrelated-caller", "run: () => null"), home: source.home };
+  const saved = await cli(caller, "save", source.file);
   expect(saved).toMatchObject({ code: 0, stderr: "" });
-  expect((await registryEntry(source.home, source.cwd, "external-source")).source).toBe(
-    source.file,
+  expect((await registryEntry(source.home, "external-source")).source).toBe(source.file);
+  expect(object((await cli(caller, "graph", "external-source")).stdout)).toEqual(
+    object(saved.stdout),
   );
-  expect(
-    await Effect.runPromise(
-      Effect.flatMap(Registry.make(source.home, caller.cwd), (r) => r.list()),
-    ),
-  ).toEqual([]);
+  const run = await cli(caller, "run", "external-source", "--count", "2");
+  expect(run).toMatchObject({ code: 0, stderr: "" });
+  expect(object(run.stdout)).toMatchObject({ workspace: caller.cwd, status: "queued" });
 });
 
 test("HTTP schedule enable, disable and off persist their state", async () => {
@@ -216,6 +256,44 @@ test("HTTP schedule enable, disable and off persist their state", async () => {
 
   expect((await cli(f, "schedule", "compiled", "--off")).code).toBe(0);
   expect(JSON.parse((await cli(f, "list")).stdout)).toMatchObject([{ schedule: null }]);
+});
+
+test("a recorded schedule can be retired after its workspace is deleted", async () => {
+  const f = await graphFixture();
+  const parent = join(f.cwd, "workspaces");
+  const alias = join(f.cwd, "linked-workspaces");
+  mkdirSync(parent);
+  symlinkSync(parent, alias, "dir");
+  const workspace = join(alias, "removed");
+  mkdirSync(workspace);
+  expect((await cli(f, "save", f.file)).code).toBe(0);
+  const leaf = join(f.cwd, "direct-link");
+  symlinkSync(join("linked-workspaces", "removed"), leaf, "dir");
+  const args = ["--cwd", leaf, "schedule", "compiled"];
+  expect((await cli(f, ...args, "--cron", "0 0 * * *", "--input-json", '{"count":2}')).code).toBe(
+    0,
+  );
+  rmdirSync(workspace);
+
+  const slugs = await cli(
+    f,
+    "__complete",
+    "bash",
+    "4",
+    "--",
+    "loopy",
+    "--cwd",
+    workspace,
+    "schedule",
+    "comp",
+  );
+
+  expect(slugs.stdout.trim()).toBe("compiled");
+  expect((await cli(f, "--cwd", workspace, "schedule", "compiled", "--disable")).code).toBe(0);
+  expect((await cli(f, ...args, "--off")).code).toBe(0);
+  expect((await cli(f, ...args, "--off")).code).toBe(1);
+  expect(await Effect.runPromise(f.store.listSchedules())).toEqual([]);
+  expect(existsSync(workspace)).toBe(false);
 });
 
 test("HTTP cancel refuses an active owner and inspect diagnoses a missing run", async () => {
@@ -399,10 +477,8 @@ async function runGraph(home: string, id: string) {
   return object(await response.text());
 }
 
-async function registryEntry(home: string, cwd: string, slug: string) {
-  const entry = await Effect.runPromise(
-    Effect.flatMap(Registry.make(home, cwd), (r) => r.get(slug)),
-  );
+async function registryEntry(home: string, slug: string) {
+  const entry = await Effect.runPromise(Effect.flatMap(Registry.make(home), (r) => r.get(slug)));
 
   if (entry === null) {
     throw new Error(`Expected saved loopy '${slug}'.`);

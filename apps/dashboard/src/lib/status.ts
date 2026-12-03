@@ -7,13 +7,7 @@ export type NodeRunStatus = NodeRun["status"];
  * failed run and a failed node read the same everywhere. `awaiting` is a suspended run held on
  * a hook; `sleeping` is one held on a clock.
  */
-export type Status =
-  | Exclude<RunStatus, "suspended">
-  | NodeRunStatus
-  | "awaiting"
-  | "suspended"
-  | "active"
-  | "paused";
+export type Status = RunStatus | NodeRunStatus | "awaiting" | "active";
 
 export type Tone = "ok" | "bad" | "warn" | "blue" | "neutral";
 
@@ -39,6 +33,7 @@ export const STATUS = {
   waiting: { tone: "warn", glyph: "hourglass", word: "Waiting" },
   sleeping: { tone: "warn", glyph: "hourglass", word: "Sleeping" },
   suspended: { tone: "neutral", glyph: "paused", word: "Suspended" },
+  pausing: { tone: "blue", glyph: "running", word: "Pausing" },
   rate_limited: { tone: "warn", glyph: "hourglass", word: "Rate limited" },
   retrying: { tone: "warn", glyph: "retrying", word: "Retrying" },
   active: { tone: "ok", glyph: "active", word: "Active" },

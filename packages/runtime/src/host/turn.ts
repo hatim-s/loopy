@@ -23,6 +23,7 @@ export type HostWork = Extract<EngineEffect, { kind: "dispatch" | "sample" }>;
 
 export type TurnDisposition =
   | { kind: "active" }
+  | { kind: "pausing" }
   | { kind: "suspended" }
   | { kind: "finished"; outcome: RunOutcome };
 
@@ -55,7 +56,16 @@ export function commitTurn(options: TurnOptions, event: EngineEvent) {
       }
     }
 
-    yield* store.apply({ runId, token, effects });
+    const applied = yield* store.apply({
+      runId,
+      token,
+      effects,
+      settleCount: transition.settledEffectCount,
+    });
+
+    if (applied === "pausing") {
+      return { disposition: { kind: "pausing" }, work: [], deadline: null } as const;
+    }
 
     const disposition: TurnDisposition =
       transition.state.phase.kind === "finished"

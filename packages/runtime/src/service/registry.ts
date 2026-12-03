@@ -40,7 +40,6 @@ export class ArtifactValidationError extends Data.TaggedError("ArtifactValidatio
 
 /** Artifact writes finish before a definition becomes visible to new runs. */
 export interface ArtifactRegistry {
-  workspace(): Effect.Effect<string, RegistryError>;
   listSummaries(): Effect.Effect<DefinitionSummary[], RegistryError>;
   get(slug: string): Effect.Effect<SavedLoopy | null, RegistryError>;
   revisionGraph(revision: string): Effect.Effect<Graph, RegistryError>;

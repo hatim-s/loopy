@@ -87,7 +87,7 @@ function sourceRoot(owner: Package): string {
   return join(packageRoot(owner), "src");
 }
 
-const GENERATED = new Set(["node_modules", "dist", ".wrangler"]);
+const GENERATED = new Set(["node_modules", "dist"]);
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -479,10 +479,17 @@ test("private manifests expose explicit existing source entries and declare the 
   expect(violations).toEqual([]);
 });
 
+// An incremental checkout can leave dependencies and build output in a removed app directory.
+const apps = readdirSync(join(ROOT, "apps")).filter((name) =>
+  ["package.json", "src", "dev", "_tests_"].some((part) =>
+    existsSync(join(ROOT, "apps", name, part)),
+  ),
+);
+
 test("apps use public workspace exports and dashboard uses only contract", () => {
   const violations: string[] = [];
 
-  for (const app of readdirSync(join(ROOT, "apps"))) {
+  for (const app of apps) {
     const root = join(ROOT, "apps", app, "src");
     const config = manifest(join(ROOT, "apps", app));
 
@@ -522,7 +529,7 @@ test("apps use public workspace exports and dashboard uses only contract", () =>
 test("app tests and development tools declare the workspace packages they import", () => {
   const violations: string[] = [];
 
-  for (const app of readdirSync(join(ROOT, "apps"))) {
+  for (const app of apps) {
     const directory = join(ROOT, "apps", app);
     const config = manifest(directory);
     const roots = ["_tests_", "dev"].map((path) => join(directory, path));

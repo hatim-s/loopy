@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
   type CursorView,
   decodeEventBatch,
@@ -52,10 +53,13 @@ const daemon = Effect.fn(function* (context: ClientContext) {
     return current;
   }
 
+  // A schedule can still name a workspace that has since been removed.
+  const cwd = existsSync(context.cwd) ? context.cwd : process.cwd();
+
   return yield* Effect.acquireUseRelease(
     cliSync(() =>
-      Bun.spawn(daemonCommand({ home: context.home, cwd: context.cwd, port: 0 }), {
-        cwd: context.cwd,
+      Bun.spawn(daemonCommand({ home: context.home, cwd, port: 0 }), {
+        cwd,
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
@@ -88,20 +92,30 @@ const daemon = Effect.fn(function* (context: ClientContext) {
   );
 });
 
-/** Calls one contract route on the daemon, starting it first when no daemon is published. */
-export const request = <R extends Route>(context: ClientContext, route: R, input: RouteInput<R>) =>
+const COMPLETION_TIMEOUT_MS = 1500;
+
+const fetchRoute = <R extends Route>(
+  record: { readonly port: number; readonly token: string },
+  route: R,
+  input: RouteInput<R>,
+  timeoutMs?: number,
+) =>
   Effect.gen(function* () {
     const { method, url, headers, body } = yield* cliSync(() => routeRequest(route, input));
-    const record = yield* daemon(context);
 
     // Consume the body while fetch still owns its cancellation signal. Never retry mutations.
     const { status, text } = yield* Effect.tryPromise({
       try: async (signal) => {
+        const requestSignal =
+          timeoutMs === undefined
+            ? signal
+            : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+
         const response = await fetch(`http://127.0.0.1:${record.port}${url}`, {
           method,
           headers: { ...headers, Authorization: `Bearer ${record.token}` },
           body,
-          signal,
+          signal: requestSignal,
         });
 
         return { status: response.status, text: await response.text() };
@@ -124,6 +138,34 @@ export const request = <R extends Route>(context: ClientContext, route: R, input
         return yield* new TransportError({ operation: "decode", method, cause: undefined });
       }
     }
+  });
+
+/** Calls one contract route on the daemon, starting it first when no daemon is published. */
+export const request = <R extends Route>(context: ClientContext, route: R, input: RouteInput<R>) =>
+  Effect.gen(function* () {
+    const record = yield* daemon(context);
+
+    return yield* fetchRoute(record, route, input);
+  });
+
+/**
+ * Calls one contract route only when a daemon is already published for this home.
+ * Tab completion uses this so pressing Tab never spawns a daemon or activates workflows.
+ */
+export const requestIfRunning = <R extends Route>(
+  context: Pick<ClientContext, "home">,
+  route: R,
+  input: RouteInput<R>,
+  timeoutMs = COMPLETION_TIMEOUT_MS,
+) =>
+  Effect.gen(function* () {
+    const record = yield* cliSync(() => readDaemonFile(context.home));
+
+    if (!record) {
+      return null;
+    }
+
+    return yield* fetchRoute(record, route, input, timeoutMs);
   });
 
 type StreamOutcome =

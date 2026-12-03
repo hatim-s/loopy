@@ -1,7 +1,12 @@
 import { realpath } from "node:fs/promises";
 import { DEFAULT_PORT } from "@loopy/contract";
-import { installDaemon, localDaemon, readDaemonFile, uninstallDaemon } from "@loopy/runtime/local";
-import { DEFAULT_LEASE_MS, openRunStore } from "@loopy/runtime/store";
+import {
+  installDaemon,
+  readDaemonFile,
+  runLocalDaemon,
+  uninstallDaemon,
+} from "@loopy/runtime/local";
+import { DEFAULT_LEASE_MS } from "@loopy/runtime/store";
 import { Cause, Deferred, Effect } from "effect";
 import { defineCommand, type Options } from "../command";
 import type { Context } from "../context";
@@ -47,8 +52,6 @@ export const runForeground = Effect.fn(function* (
 ) {
   yield* Effect.scoped(
     Effect.gen(function* () {
-      // Only daemon control opens the database; data commands use HTTP.
-      const store = yield* openRunStore(options.home, { leaseMs: options.leaseMs });
       const terminated = yield* Deferred.make<void>();
 
       yield* Effect.acquireRelease(
@@ -69,18 +72,18 @@ export const runForeground = Effect.fn(function* (
           }),
       );
 
-      const daemon = yield* localDaemon({
-        home: options.home,
-        cwd: options.cwd,
-        store,
-        port: options.port,
-        concurrency: options.concurrency,
-        assets: DASHBOARD_ASSETS,
-        onError: (cause, run) => report(`${run ? `Run ${run.id}: ` : ""}${Cause.pretty(cause)}`),
-      });
-
-      onStarted(yield* daemon.start);
-      yield* Effect.raceFirst(daemon.run, Deferred.await(terminated));
+      yield* Effect.raceFirst(
+        runLocalDaemon(
+          {
+            ...options,
+            assets: DASHBOARD_ASSETS,
+            onError: (cause, run) =>
+              report(`${run ? `Run ${run.id}: ` : ""}${Cause.pretty(cause)}`),
+          },
+          onStarted,
+        ),
+        Deferred.await(terminated),
+      );
     }),
   );
 });

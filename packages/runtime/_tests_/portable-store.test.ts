@@ -71,7 +71,7 @@ test("portable schema reopens with its epoch, records and cursor intact", async 
   expect(await Effect.runPromise(reopened.getRun("run"))).toEqual(newRun());
   expect(sqlite.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
   expect(sqlite.query("SELECT value FROM meta WHERE key='schema_version'").get()).toEqual({
-    value: "16",
+    value: "17",
   });
 });
 
@@ -188,13 +188,9 @@ test("row retention removes an entire transaction prefix and keeps replay bounda
   expect(await Effect.runPromise(store.eventCursor())).toMatchObject({ cursor: 100003 });
 });
 
-test("portable initialization ignores Cloudflare internal tables and retains nullable owner identity", async () => {
+test("portable store retains nullable owner identity and expires leases on time", async () => {
   const sqlite = new BunSqlDriver(":memory:");
   onCleanup(() => sqlite.close());
-  sqlite.exec(
-    "CREATE TABLE __cf_kv (key TEXT PRIMARY KEY, value BLOB); CREATE TABLE _cf_metadata (value TEXT)",
-  );
-  sqlite.query("INSERT INTO __cf_kv VALUES ('saved','retained')").run();
   const driver = new PortableDriver(sqlite);
   let now = Date.parse(at);
   const runNow = runAt(() => now);
@@ -213,7 +209,4 @@ test("portable initialization ignores Cloudflare internal tables and retains nul
     owner: { token: "second", pid: null },
   });
   expect(await runNow(store.heartbeat("run", "first"))).toBe(false);
-  expect(sqlite.query("SELECT value FROM __cf_kv WHERE key='saved'").get()).toEqual({
-    value: "retained",
-  });
 });

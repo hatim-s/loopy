@@ -14,7 +14,15 @@ import { statusWord } from "../lib/status";
 import type { RunListFilters } from "../lib/view-models";
 
 /** Awaiting is a suspended run held on a hook; it reads as its own status here. */
-const STATUS_TABS = ["all", "failed", "awaiting", "running", "succeeded", "cancelled"] as const;
+const STATUS_TABS = [
+  "all",
+  "failed",
+  "awaiting",
+  "running",
+  "paused",
+  "succeeded",
+  "cancelled",
+] as const;
 
 type StatusTab = (typeof STATUS_TABS)[number];
 
@@ -37,7 +45,8 @@ const TAB_FILTER = {
   all: {},
   failed: { status: "failed" },
   awaiting: { status: "suspended", waiting: true },
-  running: { status: "running" },
+  running: { status: "active" },
+  paused: { status: "paused" },
   succeeded: { status: "succeeded" },
   cancelled: { status: "cancelled" },
 } satisfies Record<StatusTab, RunListFilters>;

@@ -88,6 +88,8 @@ export const makeDaemon = (options: DaemonOptions) =>
 
       const fired = yield* fireDueSchedules(schedules, now);
 
+      yield* store.recoverPauses();
+
       for (const run of yield* store.dueRuns(now)) {
         yield* pool.start(run);
       }

@@ -46,6 +46,17 @@ export function runResult(run: RunView): RunResult {
       return { text: "Cancelled", tone: "text-muted" };
     }
 
+    case "pausing": {
+      return {
+        text: run.ownerStale ? "Owner stopped heartbeating" : "Finishing admitted work",
+        tone: "text-muted",
+      };
+    }
+
+    case "paused": {
+      return { text: "Ready to resume", tone: "text-muted" };
+    }
+
     default: {
       return {
         text: run.ownerStale ? "Owner stopped heartbeating" : "In progress",

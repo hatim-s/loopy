@@ -14,6 +14,14 @@ import { ServiceError } from "./error";
 import { validateDefinitionInput } from "./input";
 import type { RunViews } from "./run-views";
 
+function cancelRefusal(run: RunRecord) {
+  if (run.status === "paused" || run.status === "pausing") {
+    return new ServiceError("not_claimable", "Resume the run before cancelling it.");
+  }
+
+  return isTerminalRun(run.status) ? new ServiceError("not_claimable") : null;
+}
+
 export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
   const { store, now, requireRun } = context;
 
@@ -44,20 +52,29 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
   });
 
   const claim = Effect.fn("mutations.claim")(function* (id: string, token: string) {
-    const run = yield* requireRun(id);
+    const refusal = cancelRefusal(yield* requireRun(id));
 
-    if (isTerminalRun(run.status)) {
-      return yield* Effect.fail(new ServiceError("not_claimable"));
+    if (refusal) {
+      return yield* Effect.fail(refusal);
     }
 
     return yield* store.claim(id, token).pipe(
       Effect.catchTag("OwnershipError", () =>
-        Effect.fail(
-          new ServiceError(
-            "owned_elsewhere",
-            `Run '${id}' is owned by PID ${run.owner?.pid} on ${run.owner?.host}. Stop its runner before retrying.`,
-          ),
-        ),
+        Effect.gen(function* () {
+          const current = yield* requireRun(id);
+          const owner = current.owner;
+          const error = cancelRefusal(current);
+
+          return yield* Effect.fail(
+            error ??
+              new ServiceError(
+                "owned_elsewhere",
+                owner
+                  ? `Run '${id}' is owned by PID ${owner.pid} on ${owner.host}. Stop its runner before retrying.`
+                  : `Run '${id}' changed ownership. Try cancelling it again.`,
+              ),
+          );
+        }),
       ),
       Effect.catchTag("StorageError", (error) =>
         error.reason === "rejected"
@@ -77,6 +94,31 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
 
   const resumeRun = Effect.fn("mutations.resumeRun")(function* (id: string) {
     const code = yield* store.wakeRun(id, yield* now);
+
+    if (code === "owned_elsewhere" && (yield* requireRun(id)).status === "pausing") {
+      return yield* Effect.fail(
+        new ServiceError(
+          code,
+          `Run '${id}' is pausing. Resume it after its admitted work finishes.`,
+        ),
+      );
+    }
+
+    if (code) {
+      return yield* Effect.fail(new ServiceError(code));
+    }
+
+    return yield* view(yield* requireRun(id));
+  });
+
+  const pauseRun = Effect.fn("mutations.pauseRun")(function* (id: string) {
+    const code = yield* store.pauseRun(id);
+
+    if (code === "not_claimable") {
+      return yield* Effect.fail(
+        new ServiceError(code, `Run '${id}' has finished and cannot be stopped.`),
+      );
+    }
 
     if (code) {
       return yield* Effect.fail(new ServiceError(code));
@@ -101,10 +143,10 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
   });
 
   const cancelRun = Effect.fn("mutations.cancelRun")(function* (id: string) {
-    const run = yield* requireRun(id);
+    const refusal = cancelRefusal(yield* requireRun(id));
 
-    if (isTerminalRun(run.status)) {
-      return yield* Effect.fail(new ServiceError("not_claimable"));
+    if (refusal) {
+      return yield* Effect.fail(refusal);
     }
 
     yield* cancellableNodes(id);
@@ -123,7 +165,13 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
           });
 
           effects.push({ kind: "finish_run", outcome: { status: "cancelled" }, at });
-          yield* store.apply({ runId: id, token, effects });
+          const result = yield* store.apply({ runId: id, token, effects, settleCount: 0 });
+
+          if (result === "pausing") {
+            return yield* Effect.fail(
+              new ServiceError("not_claimable", "The run is pausing. Resume it before cancelling."),
+            );
+          }
         }),
     );
 
@@ -178,7 +226,7 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
     return yield* view(yield* requireRun(result.runId));
   });
 
-  return { startRun, resumeRun, cancelRun, resolveNamedHook, resolveHook };
+  return { startRun, pauseRun, resumeRun, cancelRun, resolveNamedHook, resolveHook };
 }
 
 export type RunOperations = ReturnType<typeof makeRunOperations>;

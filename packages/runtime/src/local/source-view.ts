@@ -11,7 +11,8 @@ export const redactSourceArtifact = (home: string, artifact: SourceArtifact) =>
     }
 
     const source = canonicalJson(artifact);
-    const redact = secretRedactor(Object.values(yield* new SecretStore(home).snapshot()));
+    const secrets = yield* new SecretStore(home).snapshot({ repairPermissions: false });
+    const redact = secretRedactor(Object.values(secrets));
 
     return redact(source) === source ? artifact : unavailableSource(artifact.revision, "redacted");
   });

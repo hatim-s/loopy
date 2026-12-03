@@ -6,11 +6,11 @@ import type { StatusCounts } from "../../lib/view-models";
 
 type Bucket = OverviewView["buckets"][number];
 
-/** What the chart stacks. In-flight folds queued, running and suspended into one series. */
 export const SERIES = [
   { key: "succeeded", label: statusWord("succeeded"), fill: "var(--chart-ok)" },
   { key: "failed", label: statusWord("failed"), fill: "var(--chart-bad)" },
   { key: "cancelled", label: statusWord("cancelled"), fill: "var(--chart-cancel)" },
+  { key: "paused", label: statusWord("paused"), fill: "var(--neutral)" },
   { key: "inFlight", label: "In flight", fill: "var(--chart-live)" },
 ] as const;
 
@@ -23,7 +23,8 @@ function values(counts: StatusCounts): Record<SeriesKey, number> {
     succeeded: counts.succeeded,
     failed: counts.failed,
     cancelled: counts.cancelled,
-    inFlight: counts.queued + counts.running + counts.suspended,
+    paused: counts.paused,
+    inFlight: counts.queued + counts.running + counts.suspended + counts.pausing,
   };
 }
 

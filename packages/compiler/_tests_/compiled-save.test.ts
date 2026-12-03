@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { encodeBoundary, putLoopyBodySchema } from "@loopy/contract";
 import { revision } from "@loopy/core";
@@ -65,7 +65,7 @@ test("compiled save route verifies artifacts, stores private bundles and returns
   expect(response.status).toBe(200);
   const serialized = JSON.stringify(await response.json());
   expect(serialized).not.toMatch(/"(?:bytes|bundleHash|source|revision)":/);
-  const registry = await Effect.runPromise(Registry.make(f.home, f.cwd));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   const saved = await Effect.runPromise(registry.get("compiled-save"));
 
   if (saved === null) {
@@ -73,7 +73,7 @@ test("compiled save route verifies artifacts, stores private bundles and returns
   }
 
   const paths = [
-    join(registry.projectDirectory, "compiled-save.json"),
+    join(registry.globalDirectory, "compiled-save.json"),
     registry.graphPath(saved.revision),
     ...saved.bundles.map((bundle) => registry.bundlePath(bundle.bundleHash)),
   ];
@@ -102,6 +102,9 @@ test("compiled save route verifies artifacts, stores private bundles and returns
     source: { ...body.source, path: `${source}-global` },
   };
 
+  expect((await put({ ...globalBody, replace: false })).status).toBe(409);
+  expect(existsSync(registry.graphPath(globalBody.revision))).toBe(false);
+  expect(artifactState(paths)).toEqual(before);
   expect((await put(globalBody)).status).toBe(200);
 
   const globalPaths = [
@@ -113,7 +116,11 @@ test("compiled save route verifies artifacts, stores private bundles and returns
   const globalBefore = artifactState(globalPaths);
   expect((await put(globalBody)).status).toBe(200);
   expect(artifactState(globalPaths)).toEqual(globalBefore);
-  expect(await Effect.runPromise(registry.get("compiled-save"))).toEqual(saved);
+  expect(await Effect.runPromise(registry.get("compiled-save"))).toMatchObject({
+    source: globalBody.source.path,
+    revision: globalBody.revision,
+  });
+  expect(await Effect.runPromise(registry.revisionGraph(saved.revision))).toEqual(body.graph);
   expect(saved.revision).toBe(result.revision);
   expect(saved.bundles).toEqual(
     result.bundles.map(({ nodeId, bundleHash }) => ({ nodeId, bundleHash })),
@@ -134,7 +141,7 @@ test("saving another revision retains the earlier graph and executable artifacts
     source,
     `import {loopy,code} from "loopy"; export default loopy("revisions", {input:{},run:()=>code("value",{in:{},out:{kind:"value",type:"number"},module:"./value.ts"})});`,
   );
-  const registry = await Effect.runPromise(Registry.make(f.home, f.cwd));
+  const registry = await Effect.runPromise(Registry.make(f.home));
   const revisions: string[] = [];
 
   for (const value of [1, 2]) {

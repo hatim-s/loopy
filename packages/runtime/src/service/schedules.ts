@@ -7,22 +7,12 @@ import { ServiceError } from "./error";
 import { validateDefinitionInput } from "./input";
 
 export function makeScheduleOperations(context: ServiceContext) {
-  const scheduleTarget = Effect.fn("schedules.scheduleTarget")(function* (
-    slug: string,
-    callerWorkspace: string,
-  ) {
-    const registry = yield* context.registry(callerWorkspace);
-    const saved = yield* requireDefinition(registry, slug);
-
-    return { registry, saved, workspace: yield* registry.workspace() };
-  });
-
   const scheduleOverview = Effect.fn("schedules.scheduleOverview")(function* () {
     return yield* context.store.scheduleOverview();
   });
 
   const listSchedules = Effect.fn("schedules.listSchedules")(function* (callerWorkspace: string) {
-    const workspace = yield* (yield* context.registry(callerWorkspace)).workspace();
+    const workspace = yield* context.canonicalWorkspace(callerWorkspace);
     const schedules = yield* context.store.listSchedules();
 
     const failures = new Map(
@@ -41,7 +31,8 @@ export function makeScheduleOperations(context: ServiceContext) {
     body: PutScheduleBody,
     callerWorkspace: string,
   ) {
-    const { saved, workspace } = yield* scheduleTarget(slug, callerWorkspace);
+    const workspace = yield* context.canonicalWorkspace(callerWorkspace);
+    const saved = yield* requireDefinition(yield* context.registry(workspace), slug);
     const declared = saved.graph.meta.schedule;
     const cron = body.cron ?? declared?.cron;
 
@@ -67,6 +58,7 @@ export function makeScheduleOperations(context: ServiceContext) {
         tz,
         input,
         enabled: body.enabled ?? true,
+        definitionSource: saved.source,
         nextFireAt,
       }),
       null,
@@ -104,13 +96,15 @@ export function makeScheduleOperations(context: ServiceContext) {
     slug: string,
     callerWorkspace: string,
   ) {
-    const { workspace } = yield* scheduleTarget(slug, callerWorkspace);
+    const workspace = yield* context.canonicalWorkspace(callerWorkspace);
 
     const schedule = (yield* context.store.listSchedules()).find(
       (entry) => entry.workspace === workspace && entry.slug === slug,
     );
 
     if (!schedule) {
+      yield* requireDefinition(yield* context.registry(workspace), slug);
+
       return yield* Effect.fail(new ServiceError("not_found"));
     }
 
@@ -123,6 +117,10 @@ export function makeScheduleOperations(context: ServiceContext) {
     callerWorkspace: string,
   ) {
     const current = yield* requireSchedule(slug, callerWorkspace);
+
+    if (enabled) {
+      yield* requireDefinition(yield* context.registry(current.workspace), slug);
+    }
 
     // Saving or toggling bumps the version, which retires any failure of the previous version.
     const schedule = yield* context.store.setScheduleEnabled({
@@ -139,7 +137,7 @@ export function makeScheduleOperations(context: ServiceContext) {
     slug: string,
     callerWorkspace: string,
   ) {
-    const { workspace } = yield* scheduleTarget(slug, callerWorkspace);
+    const { workspace } = yield* requireSchedule(slug, callerWorkspace);
     yield* context.store.deleteSchedule(workspace, slug);
 
     return { deleted: true as const };

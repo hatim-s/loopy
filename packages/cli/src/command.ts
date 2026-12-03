@@ -71,6 +71,7 @@ export type Command = {
   readonly options: Options;
   readonly positionals: readonly PositionalSpec[];
   readonly namedInput: boolean;
+  readonly hidden?: boolean;
   readonly run: (context: Context, parsed: Arguments) => Effect.Effect<void, Error>;
 };
 
@@ -184,6 +185,7 @@ export function defineCommand<
   readonly options: O;
   readonly positionals: P;
   readonly namedInput?: true;
+  readonly hidden?: true;
   readonly run: (
     invocation: Invocation<OptionValues<O>, PositionalValues<P>>,
   ) => Effect.Effect<void, E>;
@@ -199,6 +201,7 @@ export function defineCommand<
     options: spec.options,
     positionals: spec.positionals,
     namedInput: spec.namedInput ?? false,
+    hidden: spec.hidden ?? false,
     run: (context, parsed) =>
       Effect.gen(function* () {
         const values = yield* Effect.mapError(decodeOptions(spec.options, parsed), withUsage);

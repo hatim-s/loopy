@@ -47,6 +47,8 @@ const runBaseSchema = struct({
 export const runViewSchema = Schema.Union([
   struct({ ...runBaseSchema.fields, status: Schema.Literal("queued") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("running") }),
+  struct({ ...runBaseSchema.fields, status: Schema.Literal("pausing") }),
+  struct({ ...runBaseSchema.fields, status: Schema.Literal("paused") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("cancelled") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("succeeded"), output: jsonSchema }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("failed"), error: Schema.String }),
@@ -69,7 +71,7 @@ export type ScheduleView = Schema.Schema.Type<typeof scheduleViewSchema>;
 
 export const loopyViewSchema = struct({
   slug: Schema.String,
-  // The project root whose registry resolved this entry; graph and start requests send it back.
+  // The selected workspace; graph and start requests send it back.
   workspace: Schema.String,
   description: Schema.NullOr(Schema.String),
   scope: Schema.Literals(LOOPY_SCOPES),

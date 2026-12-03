@@ -1,15 +1,11 @@
 import { rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { errnoCode } from "@loopy/core";
-import {
-  processAlive,
-  publishExclusive,
-  readRegularFile,
-  syncDirectory,
-  writeExclusive,
-} from "./fs";
+import { tryFileLock } from "./file-lock";
+import { processAlive, readRegularFile, syncDirectory, writeFileAtomically } from "./fs";
 
 const LOCK_BYTES = 1024;
+
+const OS_LOCK = "os-lock";
 
 export type PidLockAttempt =
   | { readonly kind: "acquired"; readonly release: () => void }
@@ -23,78 +19,62 @@ function lockOwner(path: string) {
     return null;
   }
 
-  const [pid = "", nonce = ""] = bytes.toString("utf8").split(" ");
+  const [pid = "", nonce = "", format] = bytes.toString("utf8").split(" ");
 
   if (!/^[1-9]\d*$/.test(pid) || !nonce) {
     throw new Error(`Lock file '${path}' is malformed. Inspect it before removing it.`);
   }
 
-  return { pid: Number(pid), nonce };
+  return { pid: Number(pid), nonce, format };
 }
 
 /**
- * Takes a process lock file unless a live process holds it, reclaiming it from an owner that has
- * exited. A separate exclusive guard stops two starting processes from both reclaiming the same
- * dead owner, so a process that finds the guard taken reports "starting".
+ * Holds the OS lock through shutdown. Keep the PID file readable by older versions and honor
+ * their live owners. Once the OS lock is available, a marker written by this version is stale.
  */
 export function tryPidLock(path: string): PidLockAttempt {
-  const guard = `${path}.guard`;
-  const nonce = crypto.randomUUID();
-
-  try {
-    writeExclusive(guard, String(process.pid), 0o600);
-  } catch (error) {
-    if (errnoCode(error) === "EEXIST") {
-      return { kind: "starting" };
-    }
-
-    throw error;
-  }
+  const unlock = tryFileLock(`${path}.sqlite`);
+  let acquired = false;
 
   try {
     const owner = lockOwner(path);
 
-    if (owner !== null) {
-      if (processAlive(owner.pid)) {
-        return { kind: "held", pid: owner.pid };
-      }
-
-      rmSync(path);
+    if (
+      owner !== null &&
+      (unlock === null || owner.format !== OS_LOCK) &&
+      processAlive(owner.pid)
+    ) {
+      return { kind: "held", pid: owner.pid };
     }
 
-    // A linked file appears with its full contents, so a crash never leaves an ownerless lock.
-    if (!publishExclusive(path, `${process.pid} ${nonce}`, 0o600)) {
-      throw new Error(`Lock '${path}' appeared while its guard was held. Inspect its directory.`);
+    if (unlock === null) {
+      return { kind: "starting" };
     }
+
+    const nonce = crypto.randomUUID();
+    writeFileAtomically(path, `${process.pid} ${nonce} ${OS_LOCK}`, 0o600);
+    acquired = true;
+
+    return {
+      kind: "acquired",
+      release: () => {
+        try {
+          if (lockOwner(path)?.nonce !== nonce) {
+            throw new Error(
+              `Lock '${path}' changed owner. Leave it intact and inspect its directory.`,
+            );
+          }
+
+          rmSync(path);
+          syncDirectory(dirname(path));
+        } finally {
+          unlock();
+        }
+      },
+    };
   } finally {
-    rmSync(guard, { force: true });
-  }
-
-  return {
-    kind: "acquired",
-    release: () => {
-      if (lockOwner(path)?.nonce !== nonce) {
-        throw new Error(`Lock '${path}' changed owner. Leave it intact and inspect its directory.`);
-      }
-
-      rmSync(path);
-      syncDirectory(dirname(path));
-    },
-  };
-}
-
-/** Takes a process lock file or explains which process to stop first. */
-export function acquirePidLock(path: string): () => void {
-  const attempt = tryPidLock(path);
-
-  switch (attempt.kind) {
-    case "acquired":
-      return attempt.release;
-    case "held":
-      throw new Error(`Process ${attempt.pid} holds '${path}'. Stop it before starting another.`);
-    case "starting":
-      throw new Error(
-        `Lock guard '${path}.guard' is held. Verify no process is starting, then remove the guard.`,
-      );
+    if (!acquired) {
+      unlock?.();
+    }
   }
 }

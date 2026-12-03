@@ -1,16 +1,17 @@
 export { CommandExecutionError, type ResolvedCommand } from "./command-error";
 
+export { acquireFileLock } from "./file-lock";
+
 export {
   canonicalPath,
   processAlive,
   publishExclusive,
   readRegularFile,
   syncDirectory,
-  withLockDirectory,
   writeFileAtomically,
 } from "./fs";
 
-export { acquirePidLock, tryPidLock } from "./pid-lock";
+export { tryPidLock } from "./pid-lock";
 
 export { executeLocalCommand } from "./process";
 

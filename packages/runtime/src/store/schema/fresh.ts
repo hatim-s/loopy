@@ -2,7 +2,7 @@ import type { SqlDriver } from "../driver";
 import { StoreRejectedError } from "../operation";
 import { SCHEMA_15_TO_16 } from "./upgrade";
 
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 
 const FRESH_SCHEMA = `
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -70,7 +70,7 @@ const FRESH_SCHEMA = `
   CREATE TABLE schedules (
     workspace TEXT NOT NULL, slug TEXT NOT NULL, cron TEXT NOT NULL, tz TEXT NOT NULL,
     input_json TEXT NOT NULL, enabled INTEGER NOT NULL,
-    last_fire_key TEXT, next_fire_at TEXT NOT NULL, version INTEGER NOT NULL,
+    last_fire_key TEXT, next_fire_at TEXT NOT NULL, version INTEGER NOT NULL, definition_source TEXT,
     PRIMARY KEY(workspace,slug)
   );
   CREATE INDEX schedules_enabled_next ON schedules(enabled,next_fire_at,workspace,slug);
@@ -79,10 +79,6 @@ const FRESH_SCHEMA = `
     retry_at TEXT, error TEXT NOT NULL,
     PRIMARY KEY(workspace,slug),
     FOREIGN KEY(workspace,slug) REFERENCES schedules(workspace,slug) ON DELETE CASCADE
-  );
-  CREATE TABLE run_turns (
-    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
-    next_at TEXT NOT NULL, cursor TEXT, error TEXT
   );
 `;
 
@@ -111,9 +107,7 @@ export function initializeSchema(db: SqlDriver): void {
       .query<{ name: string }, []>(
         "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",
       )
-      .all()
-      // Durable Objects keep their own _cf and __cf tables in the same database.
-      .filter((table) => !table.name.startsWith("_cf") && !table.name.startsWith("__cf"));
+      .all();
 
     if (tables.length === 0) {
       createSchema(db);
@@ -128,6 +122,10 @@ export function initializeSchema(db: SqlDriver): void {
 
     if (version === "15") {
       runScript(db, SCHEMA_15_TO_16);
+    }
+
+    if (version === "15" || version === "16") {
+      db.exec("ALTER TABLE schedules ADD COLUMN definition_source TEXT");
       markSchemaVersion(db);
 
       return;

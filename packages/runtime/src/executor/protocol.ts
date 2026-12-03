@@ -69,7 +69,7 @@ function exitMessage(exitCode: number, stderr: string) {
     : `Command exited with code ${exitCode}. Correct the command.`;
 }
 
-/** Both the local executor and the sandbox worker interpret a command exit here. */
+/** Interprets a command exit into a finished result or a parser bundle step. */
 export function commandResult(spec: CommandSpec, raw: ParserInput, redact: Redact): CommandStep {
   const stdout = redact(raw.stdout);
   const stderr = redact(raw.stderr);

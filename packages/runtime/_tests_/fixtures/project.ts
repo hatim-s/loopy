@@ -40,7 +40,7 @@ export function saveBody(f: Project, body: PutLoopyBody) {
         const store = yield* openRunStore(f.home);
         const service = makeLocalService({ store, home: f.home });
         yield* service.putLoopy(body.graph.name, body);
-        const registry = yield* Registry.make(f.home, f.cwd);
+        const registry = yield* Registry.make(f.home);
 
         return yield* registry.get(body.graph.name);
       }),
@@ -53,7 +53,7 @@ export async function runFixture(f: Project) {
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const registry = yield* Registry.make(f.home, f.cwd);
+        const registry = yield* Registry.make(f.home);
         const saved = (yield* registry.list())[0];
 
         if (!saved) {

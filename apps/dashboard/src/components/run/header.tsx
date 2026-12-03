@@ -1,5 +1,6 @@
 import {
   canCancelRun,
+  canPauseRun,
   canResumeRun,
   cleanupRefusal,
   type GraphView,
@@ -22,7 +23,7 @@ import { RespondRow } from "../respond";
 import { Load } from "../ui/load";
 import { RunPill } from "../ui/status";
 
-type RunAction = "resume" | "cancel" | "again";
+type RunAction = "pause" | "resume" | "cancel" | "again";
 
 /** One mutation for the header's actions, so only one runs at a time and its error shows. */
 function useRunAction(run: RunView) {
@@ -30,6 +31,10 @@ function useRunAction(run: RunView) {
 
   const mutation = useRunMutation((backend, action: RunAction) => {
     switch (action) {
+      case "pause": {
+        return backend.call("pauseRun", { params: { id: run.id } });
+      }
+
       case "resume": {
         return backend.call("resumeRun", { params: { id: run.id } });
       }
@@ -75,6 +80,15 @@ function RunActions({ snapshot, graph }: { snapshot: RunSnapshotView; graph: Gra
   return (
     <div className="flex flex-col items-end gap-2">
       <div className="flex flex-wrap justify-end gap-2">
+        {canPauseRun(run) && (
+          <Button
+            disabled={busy}
+            title="Pause after admitted work finishes"
+            onClick={() => action.start("pause")}
+          >
+            {action.pending === "pause" ? "Requesting pause" : "Pause run"}
+          </Button>
+        )}
         {canCancelRun(run) && (
           <Button
             variant="danger"
@@ -89,9 +103,9 @@ function RunActions({ snapshot, graph }: { snapshot: RunSnapshotView; graph: Gra
           <Button
             disabled={busy}
             title={
-              run.status === "running"
+              run.ownerStale
                 ? "Recover the run from its stale owner and queue it"
-                : "Wake the run now"
+                : "Continue this run"
             }
             onClick={() => action.start("resume")}
           >
@@ -259,7 +273,12 @@ export function RunHeader(props: {
         </div>
         <RunActions snapshot={snapshot} graph={graph} />
       </div>
-      {run.status === "suspended" && isWaiting(run) && <Waiting run={run} now={now} />}
+      {run.status === "pausing" && (
+        <p className="text-sm text-muted">The run will pause after admitted work finishes.</p>
+      )}
+      {(run.status === "suspended" || run.status === "paused") && isWaiting(run) && (
+        <Waiting run={run} now={now} />
+      )}
       {run.status === "failed" && (
         <div
           role="alert"

@@ -63,11 +63,13 @@ function optionTable(options: Options) {
 }
 
 export function usage(commands: readonly Command[]): string {
+  const visible = commands.filter((command) => !command.hidden);
+
   return [
     "loopy: compiled workflow graphs for CLI tools",
     "",
     "Commands:",
-    ...commands.flatMap((command) => [`  ${synopsis(command)}`, `      ${command.summary}`]),
+    ...visible.flatMap((command) => [`  ${synopsis(command)}`, `      ${command.summary}`]),
     "",
     "Global options:",
     ...optionTable(GLOBAL_OPTIONS),

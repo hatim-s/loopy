@@ -19,11 +19,11 @@ async function fixture(options: { concurrency?: number } = {}) {
   await mkdir(home);
   const source = join(root, "workflow.ts");
   await writeFile(source, "export default null;");
-  const registry = await Effect.runPromise(Registry.make(home, root));
+  const registry = await Effect.runPromise(Registry.make(home));
   const store = await runScoped(makeSqliteRunStore(join(home, "runs.sqlite")));
 
   const body = await compiledBody("workflow", source);
-  await Effect.runPromise(registry.publish(body));
+  await Effect.runPromise(registry.save(body));
 
   const service = makeLocalService({ store, home });
   const { request, causes } = serveHttp({ service, store, cwd: root, ...options });

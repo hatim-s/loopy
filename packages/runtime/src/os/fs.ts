@@ -2,14 +2,14 @@ import {
   chmodSync,
   closeSync,
   constants,
-  existsSync,
   fstatSync,
   fsyncSync,
   linkSync,
-  mkdirSync,
+  lstatSync,
   mkdtempSync,
   openSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -19,30 +19,28 @@ import { basename, dirname, join, resolve } from "node:path";
 import { errnoCode } from "@loopy/core";
 
 export function canonicalPath(path: string): string {
-  return existsSync(path) ? realpathSync(path) : resolve(path);
+  return canonical(resolve(path), new Set());
 }
 
-/**
- * Serialises writers with a lock directory, since mkdir is atomic on every
- * filesystem. `holder` names the kind of work in the busy message.
- */
-export function withLockDirectory<T>(lock: string, holder: string, work: () => T): T {
+function canonical(absolute: string, links: Set<string>): string {
   try {
-    mkdirSync(lock, { mode: 0o700 });
+    return realpathSync(absolute);
   } catch (error) {
-    if (errnoCode(error) === "EEXIST") {
-      throw new Error(
-        `Another ${holder} holds '${lock}'. If its process stopped, remove that lock directory and retry.`,
-      );
+    if (errnoCode(error) !== "ENOENT" || dirname(absolute) === absolute) {
+      throw error;
     }
 
-    throw error;
-  }
+    if (lstatSync(absolute, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      if (links.has(absolute)) {
+        throw new Error(`Cannot resolve circular symbolic link '${absolute}'.`);
+      }
 
-  try {
-    return work();
-  } finally {
-    rmSync(lock, { recursive: true });
+      links.add(absolute);
+
+      return canonical(resolve(dirname(absolute), readlinkSync(absolute)), links);
+    }
+
+    return join(canonical(dirname(absolute), links), basename(absolute));
   }
 }
 

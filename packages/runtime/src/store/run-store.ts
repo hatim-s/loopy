@@ -9,15 +9,12 @@ import {
   type ScopeItemsQuery,
 } from "@loopy/contract";
 import {
-  type DurableTurnStore,
   type ExecutionKey,
   executionKeyString,
   type Json,
   type RunRecord,
   type RuntimeEvent,
-  type Schedule,
   type Store,
-  type StoreEffect,
 } from "@loopy/core";
 import { Clock, Effect } from "effect";
 import { applyBatch } from "./apply";
@@ -54,6 +51,7 @@ import {
 } from "./query/runs";
 import { acquireRateLimit } from "./rate-limits";
 import { rowToRun } from "./rows";
+import { pauseRun, recoverPauses, stalePauses } from "./run-pauses";
 import {
   claimRun,
   heartbeatRun,
@@ -62,6 +60,7 @@ import {
   readDueRuns,
   readNextWakeAt,
   readRun,
+  readRunningCount,
   releaseRun,
   wakeRun,
 } from "./runs";
@@ -80,20 +79,12 @@ import {
 } from "./schedules";
 import { initializeSchema } from "./schema/fresh";
 import { utc } from "./timestamps";
-import {
-  readDueTurns,
-  readNextTurnAt,
-  readRunningCount,
-  readStrandedTurns,
-  readTurnErrors,
-  saveTurn,
-} from "./turns";
 import { readWaits, resolveWait } from "./waits";
 
 export const DEFAULT_LEASE_MS = 60_000;
 
-/** The caller owns the connection, including Durable Object eviction and disposal. */
-export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
+/** The caller owns the connection lifecycle and disposal. */
+export class SqlRunStore implements Store, DashboardReader {
   readonly leaseMs: number;
   private readonly ctx: SqlContext;
   private readonly listeners = new EventListeners();
@@ -204,6 +195,21 @@ export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
     return this.write("wakeRun", (write) => wakeRun(write, runId, at));
   }
 
+  pauseRun(runId: string) {
+    return this.write("pauseRun", (write) => pauseRun(write, runId));
+  }
+
+  recoverPauses() {
+    return Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      storageOperation("recoverPauses", () => {
+        if (stalePauses(this.ctx, now).length > 0) {
+          // Recheck ownership inside the transaction before releasing a stale lease.
+          this.commit(now, recoverPauses);
+        }
+      }),
+    );
+  }
+
   heartbeat(runId: string, token: string) {
     return this.write("heartbeat", (write) => heartbeatRun(write, runId, token));
   }
@@ -228,7 +234,7 @@ export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
     return this.query("getNodeRuns", (ctx) => readNodes(ctx, runId));
   }
 
-  apply(batch: { runId: string; token: string; effects: StoreEffect[] }) {
+  apply(batch: Parameters<Store["apply"]>[0]) {
     return this.ownedWrite("apply", (write) => applyBatch(write, batch));
   }
 
@@ -244,7 +250,7 @@ export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
     return this.write("resolveWait", (write) => resolveWait(write, options));
   }
 
-  putSchedule(schedule: Omit<Schedule, "version">) {
+  putSchedule(schedule: Parameters<Store["putSchedule"]>[0]) {
     return this.write("putSchedule", (write) => putSchedule(write, schedule));
   }
 
@@ -282,26 +288,6 @@ export class SqlRunStore implements Store, DurableTurnStore, DashboardReader {
 
   scheduleFailures(limit: number) {
     return this.query("scheduleFailures", (ctx) => readScheduleFailures(ctx, limit));
-  }
-
-  strandedTurns(now: string, limit: number) {
-    return this.query("strandedTurns", (ctx) => readStrandedTurns(ctx, now, limit));
-  }
-
-  dueTurns(now: string, concurrency: number) {
-    return this.snapshot("dueTurns", (ctx) => readDueTurns(ctx, now, concurrency));
-  }
-
-  saveTurn(turn: Parameters<DurableTurnStore["saveTurn"]>[0]) {
-    return this.write("saveTurn", (write) => saveTurn(write, turn));
-  }
-
-  nextTurnAt(concurrency: number) {
-    return this.query("nextTurnAt", (ctx) => readNextTurnAt(ctx, concurrency));
-  }
-
-  turnErrors(limit: number) {
-    return this.query("turnErrors", (ctx) => readTurnErrors(ctx, limit));
   }
 
   scheduleOverview() {

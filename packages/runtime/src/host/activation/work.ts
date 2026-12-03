@@ -66,10 +66,15 @@ type Message =
   | { kind: "completion"; id: string; exit: Exit.Exit<EngineEvent, WorkError> }
   | { kind: "wake" };
 
+type Pending = {
+  kind: "work" | "timer";
+  exit?: Exit.Exit<EngineEvent, WorkError>;
+};
+
 export const makeActivationWork = (options: ActivationOptions) =>
   Effect.gen(function* () {
     const inbox = yield* Queue.unbounded<Message>();
-    const pending = new Map<string, Exit.Exit<EngineEvent, WorkError> | undefined>();
+    const pending = new Map<string, Pending>();
     let wakeQueued = false;
 
     yield* subscribeStore(options.store, (events) => {
@@ -77,7 +82,9 @@ export const makeActivationWork = (options: ActivationOptions) =>
         !wakeQueued &&
         events.some(
           (event) =>
-            event.runId === options.runId && event.entity === "hook" && event.kind === "resolved",
+            event.runId === options.runId &&
+            ((event.entity === "hook" && event.kind === "resolved") ||
+              (event.entity === "run" && event.kind === "pause_requested")),
         )
       ) {
         wakeQueued = true;
@@ -85,17 +92,22 @@ export const makeActivationWork = (options: ActivationOptions) =>
       }
     });
 
-    const start = (id: string, effect: Effect.Effect<EngineEvent, WorkError>) =>
+    const start = (
+      id: string,
+      kind: Pending["kind"],
+      effect: Effect.Effect<EngineEvent, WorkError>,
+    ) =>
       Effect.gen(function* () {
         if (pending.has(id)) {
           return;
         }
 
-        pending.set(id, undefined);
+        const task: Pending = { kind };
+        pending.set(id, task);
         yield* effect.pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => {
-              pending.set(id, exit);
+              task.exit = exit;
               Queue.offerUnsafe(inbox, { kind: "completion", id, exit });
             }),
           ),
@@ -103,14 +115,14 @@ export const makeActivationWork = (options: ActivationOptions) =>
         );
       });
 
-    const dispatch = (effects: HostWork[], deadline: string | null) =>
+    const dispatch = (effects: readonly HostWork[], deadline: string | null) =>
       Effect.gen(function* () {
         for (const work of effects) {
-          yield* start(workId(work), perform(options, work));
+          yield* start(workId(work), "work", perform(options, work));
         }
 
         if (deadline !== null) {
-          yield* start(`retry/${deadline}`, retryWhenDue(deadline));
+          yield* start(`retry/${deadline}`, "timer", retryWhenDue(deadline));
         }
       });
 
@@ -134,7 +146,7 @@ export const makeActivationWork = (options: ActivationOptions) =>
 
     const checkCleanup = (primary: Exit.Exit<unknown, unknown>) =>
       Effect.suspend(() => {
-        const failures = [...pending.values()].flatMap((exit) =>
+        const failures = [...pending.values()].flatMap(({ exit }) =>
           exit !== undefined && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
             ? [exit]
             : [],
@@ -151,5 +163,9 @@ export const makeActivationWork = (options: ActivationOptions) =>
             );
       });
 
-    return { dispatch, next, checkCleanup };
+    const hasAdmittedWork = Effect.sync(() =>
+      [...pending.values()].some((task) => task.kind === "work"),
+    );
+
+    return { dispatch, next, checkCleanup, hasAdmittedWork };
   });

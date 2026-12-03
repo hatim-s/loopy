@@ -15,7 +15,7 @@ import "./style.css";
 reloadOnNewAddress();
 
 const session = bootSession({
-  baseUrl: import.meta.env.VITE_API_BASE_URL ?? window.location.origin,
+  baseUrl: window.location.origin,
   pageUrl: window.location.href,
   storage: () => sessionStorage,
   replaceUrl: (url) => history.replaceState(null, "", url),
