@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Executor } from "@loopy/core";
 import { code, loopy } from "@loopy/sdk";
 import { Deferred, Effect, Fiber } from "effect";
@@ -118,6 +118,34 @@ test("a pause releases the retry lease and preserves the attempt across its dead
       yield* store.wakeRun("run", after);
       expect(yield* run).toEqual({ status: "succeeded", output: 42 });
       expect(attempts).toEqual([1, 2]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
+
+test("recovery only writes for a stale pausing run and the active list includes it until release", async () => {
+  const store = new MemorySqlStore({ leaseMs: 1000 });
+  onCleanup(() => Effect.runPromise(store.close()));
+  const writes = spyOn(store.driver, "transaction");
+  const at = newRun().createdAt;
+  const active = store.queryRuns({ status: "active", limit: 5, now: at });
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(at));
+      yield* store.recoverPauses();
+      expect(writes).not.toHaveBeenCalled();
+      yield* store.createRun(newRun());
+      yield* store.claim("run", "owner");
+      yield* store.pauseRun("run");
+      expect((yield* active).map((row) => row.status)).toEqual(["pausing"]);
+      writes.mockClear();
+      yield* store.recoverPauses();
+      expect(writes).not.toHaveBeenCalled();
+      yield* TestClock.adjust(1001);
+      yield* store.recoverPauses();
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(yield* active).toEqual([]);
+      expect((yield* store.getRun("run"))?.status).toBe("paused");
     }).pipe(Effect.provide(TestClock.layer())),
   );
 });

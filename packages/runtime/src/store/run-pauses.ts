@@ -1,5 +1,5 @@
 import { isTerminalRun, type WakeError } from "@loopy/core";
-import type { SqlWrite } from "./context";
+import type { SqlContext, SqlWrite } from "./context";
 import type { RunRow } from "./rows";
 import { emitRun, isStale, readRun, releaseOwner } from "./runs";
 
@@ -32,10 +32,15 @@ export function pauseRun(write: SqlWrite, runId: string): WakeError | undefined 
 }
 
 // A crashed owner cannot acknowledge the pause. Resume will reconcile any outstanding receipt.
+export function stalePauses(ctx: SqlContext, now: number) {
+  return ctx.db
+    .query<RunRow, []>("SELECT * FROM runs WHERE status='pausing'")
+    .all()
+    .filter((row) => isStale(ctx, row, now));
+}
+
 export function recoverPauses(write: SqlWrite): void {
-  for (const row of write.db.query<RunRow, []>("SELECT * FROM runs WHERE status='pausing'").all()) {
-    if (isStale(write, row, write.now)) {
-      releaseOwner(write, row);
-    }
+  for (const row of stalePauses(write, write.now)) {
+    releaseOwner(write, row);
   }
 }

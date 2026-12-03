@@ -103,7 +103,7 @@ function RunActions({ snapshot, graph }: { snapshot: RunSnapshotView; graph: Gra
           <Button
             disabled={busy}
             title={
-              run.status === "running"
+              run.ownerStale
                 ? "Recover the run from its stale owner and queue it"
                 : "Continue this run"
             }

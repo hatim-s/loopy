@@ -39,7 +39,9 @@ export function runMatchesQuery(query: RunsQuery, run: RunView): boolean {
 
   return (
     (query.slug === undefined || query.slug === run.slug) &&
-    (query.status === undefined || query.status === run.status) &&
+    (query.status === undefined ||
+      query.status === run.status ||
+      (query.status === "active" && (run.status === "running" || run.status === "pausing"))) &&
     (query.workspace === undefined || query.workspace === run.workspace) &&
     (query.from === undefined || run.createdAt >= query.from) &&
     (query.to === undefined || run.createdAt < query.to) &&

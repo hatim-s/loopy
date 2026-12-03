@@ -74,7 +74,24 @@ export function applyBatch(
 
   // A wake stored before this batch, such as a resolved hook, must survive the batch's suspension.
   const resolvedWake = row.wake_at;
+
+  if (
+    settleCount !== undefined &&
+    (!Number.isSafeInteger(settleCount) || settleCount < 0 || settleCount > effects.length)
+  ) {
+    throw new StoreInvariantError(
+      "The settlement count must identify a prefix of the effect batch.",
+    );
+  }
+
   const selected = pausing ? effects.slice(0, settleCount) : effects;
+
+  if (
+    pausing &&
+    selected.some((effect) => effect.kind === "finish_run" || effect.kind === "suspend_run")
+  ) {
+    throw new StoreInvariantError("A pausing settlement cannot finish or suspend the run.");
+  }
 
   if (selected.some((effect) => (effectKey(effect)?.runId ?? runId) !== runId)) {
     throw new StoreInvariantError("A batch effect belongs to another run.");

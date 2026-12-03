@@ -1,4 +1,10 @@
-import { jsonSchema, logRecordSchema, secretValueSchema, struct } from "@loopy/core";
+import {
+  jsonSchema,
+  logRecordSchema,
+  runStatusSchema,
+  secretValueSchema,
+  struct,
+} from "@loopy/core";
 import { Schema, SchemaGetter } from "effect";
 import { pageLimit, queryCounter, queryPositiveInt } from "./codec";
 import { putLoopyBodySchema } from "./compiled-loopy";
@@ -47,6 +53,7 @@ const runCursorSchema = Schema.String.check(
 
 export const runsQuerySchema = struct({
   ...runFilterFields,
+  status: Schema.optional(Schema.Union([runStatusSchema, Schema.Literal("active")])),
   waiting: Schema.optional(
     Schema.Union([
       Schema.Boolean,

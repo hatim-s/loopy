@@ -45,7 +45,7 @@ const TAB_FILTER = {
   all: {},
   failed: { status: "failed" },
   awaiting: { status: "suspended", waiting: true },
-  running: { status: "running" },
+  running: { status: "active" },
   paused: { status: "paused" },
   succeeded: { status: "succeeded" },
   cancelled: { status: "cancelled" },

@@ -95,6 +95,15 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
   const resumeRun = Effect.fn("mutations.resumeRun")(function* (id: string) {
     const code = yield* store.wakeRun(id, yield* now);
 
+    if (code === "owned_elsewhere" && (yield* requireRun(id)).status === "pausing") {
+      return yield* Effect.fail(
+        new ServiceError(
+          code,
+          `Run '${id}' is pausing. Resume it after its admitted work finishes.`,
+        ),
+      );
+    }
+
     if (code) {
       return yield* Effect.fail(new ServiceError(code));
     }
@@ -104,6 +113,12 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
 
   const pauseRun = Effect.fn("mutations.pauseRun")(function* (id: string) {
     const code = yield* store.pauseRun(id);
+
+    if (code === "not_claimable") {
+      return yield* Effect.fail(
+        new ServiceError(code, `Run '${id}' has finished and cannot be stopped.`),
+      );
+    }
 
     if (code) {
       return yield* Effect.fail(new ServiceError(code));

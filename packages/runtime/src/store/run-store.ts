@@ -51,7 +51,7 @@ import {
 } from "./query/runs";
 import { acquireRateLimit } from "./rate-limits";
 import { rowToRun } from "./rows";
-import { pauseRun, recoverPauses } from "./run-pauses";
+import { pauseRun, recoverPauses, stalePauses } from "./run-pauses";
 import {
   claimRun,
   heartbeatRun,
@@ -200,7 +200,14 @@ export class SqlRunStore implements Store, DashboardReader {
   }
 
   recoverPauses() {
-    return this.write("recoverPauses", recoverPauses);
+    return Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      storageOperation("recoverPauses", () => {
+        if (stalePauses(this.ctx, now).length > 0) {
+          // Recheck ownership inside the transaction before releasing a stale lease.
+          this.commit(now, recoverPauses);
+        }
+      }),
+    );
   }
 
   heartbeat(runId: string, token: string) {

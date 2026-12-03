@@ -41,7 +41,9 @@ function runWhere(filter: RunFilter) {
     ["workspace", filter.workspace],
     ["status", filter.status],
   ] as const) {
-    if (value !== undefined) {
+    if (field === "status" && value === "active") {
+      clauses.push("r.status IN ('running','pausing')");
+    } else if (value !== undefined) {
       clauses.push(`r.${field}=?`);
       values.push(value);
     }

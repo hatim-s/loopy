@@ -88,6 +88,12 @@ export function insertRun(write: SqlWrite, input: RunRecord): void {
     throw new StoreRejectedError(`Run '${input.id}' already exists. Use a new run ID.`);
   }
 
+  if (input.status === "pausing" && !input.owner) {
+    throw new StoreRejectedError(
+      "A pausing run requires an owner. Create an unowned run as paused.",
+    );
+  }
+
   const run = normalizeRun(input);
 
   write.db

@@ -81,7 +81,7 @@ export function AwaitingYou({ now }: { now: number }) {
 }
 
 export function RunningNow({ now }: { now: number }) {
-  const pager = useRunPages({ status: "running" }, LIST_PAGE);
+  const pager = useRunPages({ status: "active" }, LIST_PAGE);
 
   return (
     <section className="panel min-w-0" aria-label="Running now">
