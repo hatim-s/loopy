@@ -9,7 +9,6 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/dist/**",
       "coverage/**",
-      ".notes/**",
       ".loopy/**",
       "**/routeTree.gen.ts",
     ],

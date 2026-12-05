@@ -8,10 +8,6 @@ test-results/
 # Loopy runtime state generated inside repositories using Loopy.
 .loopy/
 
-# Preserve local diagnostic databases without committing SQLite files or sidecars.
-.notes/**/*.sqlite
-.notes/**/*.sqlite-*
-
 packages/loopy/.tsconfig.build.generated-*.json
 
 # scripts/build.ts copies these from the repository root.

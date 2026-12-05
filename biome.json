@@ -9,7 +9,6 @@
       "!coverage",
       "!.loopy",
       "!tools/anti-slop",
-      "!.notes",
       "!**/routeTree.gen.ts"
     ]
   },
