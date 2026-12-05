@@ -4,19 +4,15 @@ import { Effect } from "effect";
 import { defineCommand } from "../command";
 import { CliError, cliSync } from "../errors";
 import { printLine } from "../output";
-import { DAEMON_OPTIONS, runForeground } from "./daemon";
+import { DAEMON_OPTIONS, portOption, runForeground } from "./daemon";
 
 export const ui = defineCommand({
   path: ["ui"],
   summary: "Print the dashboard URL, starting the daemon if needed",
   options: {
-    port: {
-      type: "integer",
-      value: "port",
-      min: 0,
-      max: 65535,
-      description: `Port when ui starts the daemon; a running daemon must match. Default: ${DEFAULT_PORT}.`,
-    },
+    port: portOption(
+      `Port when ui starts the daemon; a running daemon must match. Default: ${DEFAULT_PORT}.`,
+    ),
     "lease-ms": DAEMON_OPTIONS["lease-ms"],
   },
   positionals: [],

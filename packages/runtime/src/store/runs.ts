@@ -24,7 +24,7 @@ export function readRun(ctx: SqlContext, runId: string): RunRow | undefined {
   return ctx.db.query<RunRow, [string]>("SELECT * FROM runs WHERE id=?").get(runId) ?? undefined;
 }
 
-export function requireRun(ctx: SqlContext, runId: string): RunRow {
+function requireRun(ctx: SqlContext, runId: string): RunRow {
   const row = readRun(ctx, runId);
 
   if (!row) {
@@ -214,13 +214,7 @@ export function heartbeatRun(write: SqlWrite, runId: string, token: string): boo
 }
 
 export function releaseRun(write: SqlWrite, runId: string, token: string): void {
-  const previous = requireRun(write, runId);
-
-  if (previous.owner_token !== token) {
-    throw new OwnershipError(runId);
-  }
-
-  releaseOwner(write, previous);
+  releaseOwner(write, requireOwner(write, runId, token));
 }
 
 export function suspendRun(

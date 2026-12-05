@@ -6,25 +6,19 @@ import {
 } from "@loopy/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { Schema } from "effect";
-import { type ReactNode, useMemo } from "react";
-import { SourcePane } from "../components/code/source-pane";
+import { useMemo } from "react";
 import { ErrorBanner } from "../components/error-banner";
-import { GraphPane } from "../components/graph/pane";
-import { HookHistory, RunGuide } from "../components/run/guide";
 import { RunHeader } from "../components/run/header";
-import { MapPicker } from "../components/run/map-items";
-import { type MapPlace, RunNodePanel } from "../components/run/node-panel";
+import { RunSidePanel, RunViewPane } from "../components/run/run-panes";
 import { RunTimeline } from "../components/run/timeline";
-import { Icon } from "../components/ui/icon";
 import { Load } from "../components/ui/load";
-import { Segmented } from "../components/ui/segmented";
 import { useClock } from "../lib/clock";
 import { graphModel } from "../lib/graph";
 import { layoutGraph } from "../lib/graph-layout";
 import { useNodeSelection } from "../lib/node-selection";
 import { useExecutions } from "../lib/pages";
-import { focusOf, focusSummary, openItemTarget, scopeOf } from "../lib/run-focus";
-import { mapRunning, runMarks } from "../lib/run-marks";
+import { focusOf, openItemTarget, RUN_VIEWS, scopeOf } from "../lib/run-focus";
+import { runMarks } from "../lib/run-marks";
 import { searchField } from "../lib/search";
 import {
   useLoopyGraph,
@@ -33,59 +27,18 @@ import {
   useRunSource,
   useScopes,
 } from "../lib/ui-data";
-import type { ScopeTuple } from "../lib/view-models";
-
-const VIEWS = ["code", "split", "graph"] as const;
-
-type View = (typeof VIEWS)[number];
-
-const VIEW_LABEL = { code: "Code", split: "Both", graph: "Graph" } satisfies Record<View, string>;
 
 /** Unknown values in a pasted URL fall back to the default view instead of an error page. */
 const searchSchema = Schema.Struct({
   node: searchField(Schema.String),
   item: searchField(executionKeySchema.fields.scope),
-  view: searchField(Schema.Literals(VIEWS)),
+  view: searchField(Schema.Literals(RUN_VIEWS)),
 });
 
 export const Route = createFileRoute("/runs/$runId")({
   validateSearch: Schema.decodeUnknownSync(searchSchema),
   component: RunPage,
 });
-
-/*
- * Pane heights. Code sizes to its lines between a floor and a cap, so a short file does not
- * leave a screen of empty panel. The graph needs a fixed box, so graph and split views take the
- * cap. The cap leaves room for the run header and the timeline bar on a laptop screen.
- */
-const CODE_HEIGHT =
-  "min-h-[400px] max-h-[70vh] lg:max-h-[clamp(400px,calc(100dvh-var(--head-h)-240px),640px)]";
-
-const FIXED_HEIGHT = "h-[clamp(400px,calc(100dvh-var(--head-h)-240px),640px)]";
-
-const SIDE_HEIGHT = "max-h-[70vh] lg:max-h-[clamp(400px,calc(100dvh-var(--head-h)-240px),640px)]";
-
-function ItemChip({ item, onClose }: { item: ScopeTuple; onClose: () => void }) {
-  return (
-    <span className="flex shrink-0 items-center gap-1 rounded-control bg-active-soft py-0.5 pr-0.5 pl-2 text-xs text-active">
-      Item
-      {item.map((part) => (
-        <code key={`${part.nodeId}:${part.index}`} className="tabular-nums">
-          #{part.index}
-        </code>
-      ))}
-      <button
-        type="button"
-        className="icon-btn size-6 text-active"
-        aria-label="Close item, show the run's top level"
-        title="Close item"
-        onClick={onClose}
-      >
-        <Icon name="close" size={12} />
-      </button>
-    </span>
-  );
-}
 
 function Workspace(props: {
   snapshot: RunSnapshotView;
@@ -99,9 +52,7 @@ function Workspace(props: {
   const navigate = Route.useNavigate();
   const source = useRunSource(runId);
   const latest = useLoopyGraph(snapshot.run.slug, snapshot.run.workspace);
-
   const itemPage = useExecutions(runId, item === null ? null : { scope: item });
-
   const nested = useScopes(runId, item ?? []);
 
   const itemRuns = useMemo(
@@ -171,12 +122,10 @@ function Workspace(props: {
     [model, item, scopes, now],
   );
 
-  // A key set to undefined clears it; a key left out keeps its value.
   const setSearch = (patch: Partial<Schema.Schema.Type<typeof searchSchema>>) =>
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
 
   const select = useNodeSelection(selected, (node) => setSearch({ node }));
-
   const inspected = model.nodes.find((node) => node.id === selected);
 
   const failed = model.nodes.find(
@@ -184,8 +133,6 @@ function Workspace(props: {
   );
 
   const focus = selected ? focusOf(definition, item, selected) : null;
-  const openEntry = focus ? item?.find((part) => part.nodeId === focus.mapId) : undefined;
-  const mapModel = focus ? model.nodes.find((node) => node.id === focus.mapId) : undefined;
 
   const openItem = (index: number) => {
     const target = focus && openItemTarget(focus, graph.graph, index);
@@ -194,94 +141,6 @@ function Workspace(props: {
       setSearch(target);
     }
   };
-
-  const switcher = (
-    <Segmented
-      label="Show"
-      value={view}
-      options={VIEWS.map((value) => ({ value, label: VIEW_LABEL[value] }))}
-      onChange={(value) => setSearch({ view: value === "code" ? undefined : value })}
-    />
-  );
-
-  const code = (
-    <SourcePane
-      source={source}
-      graph={graph.graph}
-      marks={marks}
-      selected={selected}
-      onSelect={select}
-      toolbar={
-        <>
-          {item !== null && <ItemChip item={item} onClose={() => setSearch({ item: undefined })} />}
-          {switcher}
-        </>
-      }
-    />
-  );
-
-  const drawing = (
-    <GraphPane
-      model={model}
-      layout={layout}
-      entry={graph.graph.entry}
-      revision={graph.revision}
-      selected={selected}
-      onSelect={select}
-    />
-  );
-
-  const panel = (place: MapPlace) =>
-    inspected && (
-      <RunNodePanel
-        runId={runId}
-        node={inspected}
-        scope={scopeOf(definition, item, inspected.id)}
-        place={place}
-        openItem={openEntry?.index ?? null}
-        onOpenItem={openItem}
-        onSelectMap={() => focus && select(focus.mapId)}
-        onClose={() => select(null)}
-        now={now}
-      />
-    );
-
-  let side: ReactNode;
-
-  if (!inspected) {
-    side = (
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <RunGuide model={model} marks={marks} onSelect={select} />
-        <HookHistory hooks={snapshot.hooks} truncated={snapshot.hooksTruncated} />
-      </div>
-    );
-  } else if (focus === null) {
-    side = panel({ kind: "none" });
-  } else if (focus.parentScope === null) {
-    side = panel({ kind: "unreachable" });
-  } else {
-    const { mapId, parentScope, inside } = focus;
-
-    // Keyed by map and scope, so the list keeps its page and filter while the reader moves
-    // between the map and the nodes inside it.
-    side = (
-      <MapPicker
-        key={JSON.stringify([mapId, parentScope])}
-        runId={runId}
-        mapId={mapId}
-        parentScope={parentScope}
-      >
-        {(picker) =>
-          panel({
-            kind: inside ? "inside" : "map",
-            picker,
-            summary: focusSummary(scopes, focus),
-            running: mapRunning(mapModel),
-          })
-        }
-      </MapPicker>
-    );
-  }
 
   return (
     <>
@@ -300,29 +159,33 @@ function Workspace(props: {
         </p>
       )}
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <div
-          className={`panel flex min-w-0 flex-col overflow-hidden ${view === "code" ? CODE_HEIGHT : FIXED_HEIGHT}`}
-        >
-          {view === "graph" && (
-            <>
-              <div className="flex min-h-11 items-center justify-end gap-2 border-b border-line px-2">
-                {item !== null && (
-                  <ItemChip item={item} onClose={() => setSearch({ item: undefined })} />
-                )}
-                {switcher}
-              </div>
-              <div className="min-h-0 flex-1">{drawing}</div>
-            </>
-          )}
-          {view === "split" && (
-            <div className="grid min-h-0 flex-1 lg:grid-cols-2">
-              <div className="flex min-h-0 min-w-0 flex-col border-line lg:border-r">{code}</div>
-              <div className="min-h-[360px] min-w-0">{drawing}</div>
-            </div>
-          )}
-          {view === "code" && code}
-        </div>
-        <div className={`panel flex min-h-0 flex-col overflow-hidden ${SIDE_HEIGHT}`}>{side}</div>
+        <RunViewPane
+          view={view}
+          onView={(next) => setSearch({ view: next === "code" ? undefined : next })}
+          item={item}
+          onCloseItem={() => setSearch({ item: undefined })}
+          source={source}
+          graph={graph}
+          model={model}
+          layout={layout}
+          marks={marks}
+          selected={selected}
+          onSelect={select}
+        />
+        <RunSidePanel
+          runId={runId}
+          snapshot={snapshot}
+          model={model}
+          marks={marks}
+          scopes={scopes}
+          inspected={inspected}
+          selectedScope={selectedScope}
+          focus={focus}
+          item={item}
+          onSelect={select}
+          onOpenItem={openItem}
+          now={now}
+        />
       </div>
       <RunTimeline
         run={snapshot.run}

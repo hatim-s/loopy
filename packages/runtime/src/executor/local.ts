@@ -9,7 +9,7 @@ import {
   specBundles,
 } from "@loopy/core";
 import { Effect } from "effect";
-import { spawnCaptured } from "../os";
+import { KILL_GRACE_MS, spawnCaptured } from "../os";
 import { DIAGNOSTIC_TAIL_CHARS } from "./protocol";
 import { FilesystemReceipts } from "./receipts";
 import { type WorkerOptions, type WorkerRequest, workerFailure } from "./worker-protocol";
@@ -82,7 +82,7 @@ export class LocalExecutor implements Executor {
         timeoutMs: attemptBudgetMs(spec),
         maxOutputBytes: 64 * 1024,
         // Let the worker escalate its own process group and persist its receipt first.
-        killGraceMs: 10_000,
+        killGraceMs: KILL_GRACE_MS * 2,
         signal,
       },
     ).pipe(
@@ -92,18 +92,13 @@ export class LocalExecutor implements Executor {
       ),
     );
 
-    const observed = yield* this.receipts.read(identity);
-
-    if (observed?.kind === "finished") {
-      return observed.result;
-    }
-
-    const failure = workerFailure(completed.output.stdout);
     const receipt = yield* this.receipts.reconcile(identity);
 
     if (receipt.kind === "finished" && receipt.source === "stored") {
       return receipt.receipt.result;
     }
+
+    const failure = workerFailure(completed.output.stdout);
 
     // A trusted infrastructure report cannot reopen the reconciled attempt.
     if (failure !== undefined) {

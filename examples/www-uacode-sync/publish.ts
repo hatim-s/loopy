@@ -17,6 +17,7 @@ import {
   uuid,
 } from "loopy";
 import { writeRetry, writeTimeout } from "../options";
+import { createUacodePr } from "../uacode-pr";
 import { pushUacode } from "../uacode-push";
 import { createWorktree, removeWorktree, reserveWorktree } from "../worktree";
 import { stage } from "./stage";
@@ -40,31 +41,7 @@ const updatePullRequest = subgraph(
   }) =>
     branch(eq(url, ""), {
       yes: () => {
-        const created = sh(
-          [
-            "gh",
-            "pr",
-            "create",
-            "--repo",
-            "unify-apps/uacode",
-            "--base",
-            base,
-            "--head",
-            head,
-            "--title",
-            title,
-            "--body",
-            body,
-          ],
-          { cwd, label: "create-pr", retry: writeRetry, timeout: writeTimeout },
-        );
-
-        const createdUrl = code("check-pr-url", {
-          in: { stdout: created.get("stdout") },
-          out: { kind: "value", type: "string" },
-          module: "../check-uacode-pr-url.ts",
-        });
-
+        const createdUrl = createUacodePr({ cwd, base, head, title, body });
         log("PR created.", { url: createdUrl });
 
         return createdUrl;

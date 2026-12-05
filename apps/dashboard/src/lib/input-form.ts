@@ -10,11 +10,11 @@ import {
 export type RecordSpec = Exclude<LoopyView["input"], "schema">;
 
 /** Every field holds the text of its control; booleans are "true", "false" or "" for unset. */
-export type FieldValues = Record<string, string>;
+type FieldValues = Record<string, string>;
 
 export type FieldIssue = { key: string; message: string };
 
-export type Coerced = { valid: true; value: Json } | { valid: false; issues: FieldIssue[] };
+type Coerced = { valid: true; value: Json } | { valid: false; issues: FieldIssue[] };
 
 /** Required booleans start false so the form is submittable without touching them. */
 export function initialValues(fields: RecordField[]): FieldValues {
@@ -72,7 +72,7 @@ export function coerceInput(fields: RecordField[], values: FieldValues): Coerced
     : { valid: true, value: Object.fromEntries(entries) };
 }
 
-export type ParsedJson = { valid: true; value: Json } | { valid: false };
+type ParsedJson = { valid: true; value: Json } | { valid: false };
 
 /** Editor text for a loopy whose input is a schema; the server checks it against the schema. */
 export function parseJsonInput(text: string): ParsedJson {

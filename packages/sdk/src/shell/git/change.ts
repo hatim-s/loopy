@@ -1,5 +1,11 @@
 import { builtin, PATHS } from "../builtin";
-import { parseBranch, parseRemote, parseTag } from "../parse/git";
+import {
+  GIT_BRANCH_FORMAT,
+  GIT_TAG_FORMAT,
+  parseBranch,
+  parseRemote,
+  parseTag,
+} from "../parse/git";
 
 export const change = {
   add: builtin({
@@ -93,8 +99,7 @@ export const change = {
       exclude: ["showCurrent", "delete", "force"],
       preset: {
         flags: {
-          format:
-            "%(refname:short)%00%(HEAD)%00%(upstream:short)%00%(objectname)%00%(upstream:track)",
+          format: GIT_BRANCH_FORMAT,
         },
       },
       program: "git",
@@ -127,7 +132,7 @@ export const change = {
   tag: builtin(
     {
       exclude: ["delete", "annotate", "message"],
-      preset: { flags: { format: "%(refname:short)%00%(objectname)%00%(taggerdate:iso-strict)" } },
+      preset: { flags: { format: GIT_TAG_FORMAT } },
       program: "git",
       path: ["tag"],
       flags: {

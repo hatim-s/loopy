@@ -76,7 +76,7 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export type LocalHttpOptions = {
+type LocalHttpOptions = {
   /** Trusted absolute base URL, optionally including a reverse-proxy path prefix. */
   baseUrl: string;
   token: string | null;
@@ -108,7 +108,6 @@ export function localHttpBackend(options: LocalHttpOptions): LoopyBackend {
     );
   };
 
-  /** Follows one stream until the server drops it, and reports why it stopped. */
   function follow(
     subscription: EventSubscription,
     cursor: { after: number; received: boolean },

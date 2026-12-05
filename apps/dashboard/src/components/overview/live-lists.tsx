@@ -2,6 +2,7 @@ import { describeCron } from "@loopy/contract";
 import { Link } from "@tanstack/react-router";
 import { elapsed, runElapsed, shortId, span } from "../../lib/format";
 import { useRunPages } from "../../lib/pages";
+import { STALE_OWNER_LABEL } from "../../lib/status";
 import { useScheduleOverview } from "../../lib/ui-data";
 import { isWaiting, pageCount, useAwaitingRuns, type WaitingRun } from "../../lib/waiting";
 import { RespondRow } from "../respond";
@@ -115,7 +116,7 @@ export function RunningNow({ now }: { now: number }) {
                     </span>
                   </Link>
                   {run.ownerStale && (
-                    <span className="text-xs text-attention">Owner stopped heartbeating</span>
+                    <span className="text-xs text-attention">{STALE_OWNER_LABEL}</span>
                   )}
                   <span className="ml-auto text-xs text-muted tabular-nums">
                     {elapsed(runElapsed(run, now))}

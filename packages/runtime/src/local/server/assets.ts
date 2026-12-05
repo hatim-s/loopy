@@ -3,7 +3,7 @@ import { extname, join } from "node:path";
 
 export type Asset = { body: Blob; type: string };
 
-export const CONTENT_SECURITY_POLICY =
+const CONTENT_SECURITY_POLICY =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
 
 /** Reads every regular file once so later builds cannot swap code under a running viewer. */

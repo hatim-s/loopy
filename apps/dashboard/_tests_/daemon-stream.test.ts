@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
 import { decodeBoundary, nodeIdSchema, routes } from "@loopy/contract";
-import { localDaemon, makeLocalService } from "@loopy/runtime/local";
-import { Effect, Scope } from "effect";
+import { makeLocalService } from "@loopy/runtime/local";
+import { Effect } from "effect";
 import { fixture, save } from "../../../packages/compiler/_tests_/fixtures/project";
 import { newRun } from "../../../packages/core/_tests_/fixtures/run";
 import { runFixture } from "../../../packages/runtime/_tests_/fixtures/project";
+import { daemonToken, startTestDaemon } from "../../../packages/runtime/_tests_/fixtures/server";
 import { fixtureStore } from "../../../packages/runtime/_tests_/fixtures/service-runtime";
-import { fixtureScope } from "../../../packages/runtime/_tests_/fixtures/test-scope";
+import { localHttpBackend } from "../src/backend/local-http";
 import { applyToSnapshot } from "../src/lib/stream/snapshot";
 
 test("the cache retains the server's streamed output preview size", async () => {
@@ -84,102 +84,60 @@ test("HTTP dashboard reads pin source and page diagnostic payloads outside the s
 
   await save(f);
   const run = await runFixture(f);
-  const store = await fixtureStore(f.home);
+  const { url } = await startTestDaemon({ home: f.home, cwd: f.cwd, concurrency: 1 });
+  const token = daemonToken(url);
+  const backend = localHttpBackend({ baseUrl: url.origin, token });
 
-  const daemon = await Effect.runPromise(
-    localDaemon({
-      home: f.home,
-      cwd: f.cwd,
-      store,
-      concurrency: 1,
-      port: 0,
-      assets: join(f.cwd, "assets"),
-    }).pipe(Effect.provideService(Scope.Scope, fixtureScope())),
-  );
+  const snapshot = await backend.call("run", { params: { id: run.id } });
+  const firstLogs = await backend.call("logs", { params: { id: run.id }, query: { limit: 1 } });
+  expect(firstLogs).toHaveLength(1);
 
-  const url = new URL(await Effect.runPromise(daemon.start));
+  const nextLogs = await backend.call("logs", {
+    params: { id: run.id },
+    query: { limit: 1, after: firstLogs[0]!.seq },
+  });
 
-  const headers = {
-    Authorization: `Bearer ${new URLSearchParams(url.hash.slice(1)).get("token")}`,
-  };
+  expect(nextLogs).toHaveLength(1);
+  expect(nextLogs[0]?.seq).toBeGreaterThan(firstLogs[0]!.seq);
+  expect(snapshot.run.waitingOn?.hook).toBe("approve");
 
-  async function get(path: string) {
-    const response = await fetch(`${url.origin}/api${path}`, { headers });
-    expect(response.status).toBe(200);
+  const source = await backend.call("runSource", { params: { id: run.id } });
+  expect(source.status).toBe("available");
 
-    return response.json();
+  if (source.status === "available") {
+    expect(source.files[0]?.content).toContain('wait("approve"');
+    expect(source.ranges.length).toBeGreaterThan(0);
   }
 
-  try {
-    const snapshot = decodeBoundary(routes.run.response)(await get(`/runs/${run.id}`));
+  const logs = await backend.call("globalLogs", { query: { runId: run.id, limit: 1 } });
+  expect(logs.items).toHaveLength(1);
+  expect(logs.items[0]?.message).toBe("second inspection");
+  expect(logs.items[0]).not.toHaveProperty("data");
 
-    const firstLogs = decodeBoundary(routes.logs.response)(
-      await get(`/runs/${run.id}/logs?limit=1`),
-    );
+  const detail = await backend.call("log", { params: { id: logs.items[0]!.id } });
+  expect(detail.log.message).toBe("second inspection");
 
-    expect(firstLogs).toHaveLength(1);
+  const events = await backend.call("eventHistory", { query: { runId: run.id, limit: 2 } });
+  expect(events.items).toHaveLength(2);
+  expect(events.items[0]).not.toHaveProperty("record");
 
-    const nextLogs = decodeBoundary(routes.logs.response)(
-      await get(`/runs/${run.id}/logs?limit=1&after=${firstLogs[0]?.seq}`),
-    );
+  const event = await backend.call("event", { params: { sequence: events.items[0]!.sequence } });
+  expect(event.runId).toBe(run.id);
 
-    expect(nextLogs).toHaveLength(1);
-    expect(nextLogs[0]?.seq).toBeGreaterThan(firstLogs[0]!.seq);
-    expect(snapshot.run.waitingOn?.hook).toBe("approve");
-    const source = decodeBoundary(routes.runSource.response)(await get(`/runs/${run.id}/source`));
-    expect(source.status).toBe("available");
+  const nodes = await backend.call("executions", { params: { id: run.id }, query: { limit: 1 } });
+  expect(nodes.items).toHaveLength(1);
+  expect(nodes.next).not.toBeNull();
 
-    if (source.status === "available") {
-      expect(source.files[0]?.content).toContain('wait("approve"');
-      expect(source.ranges.length).toBeGreaterThan(0);
-    }
+  const from = new Date(Date.now() - 60000).toISOString();
+  const to = new Date(Date.now() + 60000).toISOString();
+  const overview = await backend.call("overview", { query: { from, to, bucketSeconds: 60 } });
+  expect(overview.counts.suspended).toBe(1);
 
-    const logs = decodeBoundary(routes.globalLogs.response)(
-      await get(`/logs?runId=${run.id}&limit=1`),
-    );
-
-    expect(logs.items).toHaveLength(1);
-    expect(logs.items[0]?.message).toBe("second inspection");
-    expect(logs.items[0]).not.toHaveProperty("data");
-    const detail = decodeBoundary(routes.log.response)(await get(`/logs/${logs.items[0]?.id}`));
-    expect(detail.log.message).toBe("second inspection");
-
-    const events = decodeBoundary(routes.eventHistory.response)(
-      await get(`/event-history?runId=${run.id}&limit=2`),
-    );
-
-    expect(events.items).toHaveLength(2);
-    expect(events.items[0]).not.toHaveProperty("record");
-
-    const event = decodeBoundary(routes.event.response)(
-      await get(`/event-history/${events.items[0]?.sequence}`),
-    );
-
-    expect(event.runId).toBe(run.id);
-
-    const nodes = decodeBoundary(routes.executions.response)(
-      await get(`/runs/${run.id}/executions?limit=1`),
-    );
-
-    expect(nodes.items).toHaveLength(1);
-    expect(nodes.next).not.toBeNull();
-    const from = new Date(Date.now() - 60000).toISOString();
-    const to = new Date(Date.now() + 60000).toISOString();
-
-    const overview = decodeBoundary(routes.overview.response)(
-      await get(`/overview?from=${from}&to=${to}&bucketSeconds=60`),
-    );
-
-    expect(overview.counts.suspended).toBe(1);
-    expect(
-      (
-        await fetch(`${url.origin}/api/runs/${run.id}/source`, {
-          headers: { ...headers, Origin: "https://untrusted.example" },
-        })
-      ).status,
-    ).toBe(403);
-  } finally {
-    await Effect.runPromise(daemon.stop);
-    await Effect.runPromise(store.close());
-  }
+  expect(
+    (
+      await fetch(`${url.origin}/api/runs/${run.id}/source`, {
+        headers: { Authorization: `Bearer ${token}`, Origin: "https://untrusted.example" },
+      })
+    ).status,
+  ).toBe(403);
 });

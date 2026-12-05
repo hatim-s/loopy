@@ -20,7 +20,6 @@ export function eventFrame(sequence: number, events: ServerEvent[]): string {
 
 export type SseFrame = { readonly id: string | null; readonly data: string };
 
-/** Splits buffered stream text into complete data frames and the unfinished tail. */
 export function splitSseFrames(buffer: string) {
   let rest = buffer.replaceAll("\r\n", "\n");
   const frames: SseFrame[] = [];

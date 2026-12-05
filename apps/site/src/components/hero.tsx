@@ -19,13 +19,24 @@ export function Hero() {
 
     // Play once the fonts are in so the lines do not reflow mid-animation, but never wait more than 400ms.
     let alive = true;
-    Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 400))]).then(
-      () => alive && h.classList.add("in"),
-    );
+
+    const reveal = () => {
+      if (!alive) {
+        return;
+      }
+
+      alive = false;
+      clearTimeout(fallbackTimer);
+      h.classList.add("in");
+    };
+
+    const fallbackTimer = window.setTimeout(reveal, 400);
+    document.fonts.ready.then(reveal);
     const unmount = mountHeroField(h, c);
 
     return () => {
       alive = false;
+      clearTimeout(fallbackTimer);
       unmount();
     };
   }, []);

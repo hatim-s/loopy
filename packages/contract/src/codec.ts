@@ -31,19 +31,20 @@ export const pageLimit = (fallback: number) =>
     .check(Schema.isLessThanOrEqualTo(PAGE_LIMIT))
     .pipe(Schema.withDecodingDefault(Effect.succeed(fallback)));
 
+export function isIsoDateTime(value: string): boolean {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)) {
+    return false;
+  }
+
+  const date = new Date(value);
+
+  return Number.isFinite(date.getTime()) && date.toISOString() === value;
+}
+
 export const isoDateTime = Schema.String.check(
-  Schema.makeFilter(
-    (value) => {
-      if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)) {
-        return false;
-      }
-
-      const date = new Date(value);
-
-      return Number.isFinite(date.getTime()) && date.toISOString() === value;
-    },
-    { message: "Supply an ISO UTC timestamp with millisecond precision." },
-  ),
+  Schema.makeFilter(isIsoDateTime, {
+    message: "Supply an ISO UTC timestamp with millisecond precision.",
+  }),
 );
 
 const base64Text = Schema.String.check(
@@ -84,7 +85,6 @@ const bufferBytes = Schema.declare(
     value instanceof Uint8Array && value.buffer instanceof ArrayBuffer,
 );
 
-/** Bytes on the wire as canonical base64, so callers pass the compiler's Uint8Array directly. */
 export const base64Bytes = base64Text
   .check(Schema.makeFilter(canonicalPadding, { message: "Supply canonical base64 padding bits." }))
   .pipe(

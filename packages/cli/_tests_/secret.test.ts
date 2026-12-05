@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import { localDaemon } from "@loopy/runtime/local";
 import { SecretStore } from "@loopy/runtime/os";
-import { openRunStore } from "@loopy/runtime/store";
 import { Effect } from "effect";
 import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
-import { onCleanup, runScoped } from "../../runtime/_tests_/fixtures/test-scope";
+import { startTestDaemon } from "../../runtime/_tests_/fixtures/server";
+import { onCleanup } from "../../runtime/_tests_/fixtures/test-scope";
 import { cli, spawnCli } from "./fixtures/cli";
 
 const READER = resolve(import.meta.dir, "fixtures/secret-reader.ts");
@@ -90,13 +89,7 @@ test("oversized endless secret input releases stdin and exits with a typed failu
 test("CLI stdin entry and name-only listing do not disclose values", async () => {
   const cwd = qualityTestRoot("secret-cli");
   const home = join(cwd, "home");
-  const store = await runScoped(openRunStore(home));
-
-  const daemon = await runScoped(
-    localDaemon({ home, cwd, store, concurrency: 4, port: 0, assets: join(cwd, "assets") }),
-  );
-
-  await runScoped(daemon.start);
+  await startTestDaemon({ home, cwd });
   const child = spawnCli({ cwd, home }, ["secrets", "set", "orbit-cookie", "--stdin"], "pipe");
   child.stdin.write("sensitive-marker\n");
   child.stdin.end();

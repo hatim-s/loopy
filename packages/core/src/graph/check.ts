@@ -5,9 +5,8 @@ import { nodeNames } from "./names";
 import type { Node } from "./nodes";
 import { checkPredicate, hasSize } from "./predicate";
 import { isRef } from "./ref";
-import { structureRules } from "./structure";
+import { type ValidationContext as Context, diagnostic, structureRules } from "./structure";
 import { graphTypeResolver } from "./type";
-import { type ValidationContext as Context, diagnostic } from "./validation";
 import { INPUT_REF, isReservedGraphName, isScalarType, type Ref, type RefLookup } from "./values";
 
 function visible(context: Context, producer: Node, consumer: Node): boolean {
@@ -27,15 +26,13 @@ function visible(context: Context, producer: Node, consumer: Node): boolean {
 }
 
 function validPath(context: Context, ref: RefLookup): boolean {
-  if (context.resolveType(ref) === "never") {
+  const type = context.resolveType(ref);
+
+  if (type === "never") {
     return false;
   }
 
-  if (ref.path.length === 0) {
-    return true;
-  }
-
-  return context.resolveType(ref) !== null;
+  return ref.path.length === 0 || type !== null;
 }
 
 function refError(context: Context, ref: Ref, consumer: Node | null): Diagnostic[] {
@@ -174,10 +171,12 @@ function inputValidation({ graph }: Context): Diagnostic[] {
 }
 
 export function validateGraph(graph: Graph): Diagnostic[] {
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+
   const context: Context = {
     graph,
-    nodes: new Map(graph.nodes.map((node) => [node.id, node])),
-    resolveType: graphTypeResolver(graph),
+    nodes,
+    resolveType: graphTypeResolver(graph, nodes),
   };
 
   return [

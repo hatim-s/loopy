@@ -1,17 +1,15 @@
 import { durationMs } from "../duration";
 import type { AttemptLog } from "../executor";
 import type { NodeRun } from "../graph/node-run";
-import type { ExecutableNode, Node } from "../graph/nodes";
+import type { ControlNode, ExecutableNode, Node } from "../graph/nodes";
 import { isScalar } from "../json";
 import { limitLogs } from "../logs";
-import type { ControlNode } from "./control";
 import { captureInput } from "./input";
 import { addMs, type Execution, runBase, write } from "./node-run";
 import { resolve } from "./resolve";
 import { executionSpec } from "./spec";
 import type { Traversal, TraversalResult } from "./traversal";
 
-/** A log node succeeds with null and hands its bounded line to the inline write. */
 export type InvokeResult = TraversalResult | { kind: "logged"; log: AttemptLog | null };
 
 // A started effect is emitted again only when the run rehydrates after losing its worker.
@@ -29,6 +27,7 @@ function dispatch(traversal: Traversal, execution: Execution<ExecutableNode>): T
   const { transition, at } = traversal;
   const spec = executionSpec(node, transition.state, context);
   const sameAttempt = previous?.status === "running" || previous?.status === "rate_limited";
+  const inputView = sameAttempt ? previous.inputView : captureInput(spec);
 
   const run: NodeRun = sameAttempt
     ? {
@@ -48,12 +47,8 @@ function dispatch(traversal: Traversal, execution: Execution<ExecutableNode>): T
         maxAttempts: node.retry.attempts,
       };
 
-  if (!sameAttempt) {
-    const inputView = captureInput(spec);
-
-    if (inputView !== undefined) {
-      run.inputView = inputView;
-    }
+  if (inputView !== undefined) {
+    run.inputView = inputView;
   }
 
   write(transition, run);
@@ -62,43 +57,54 @@ function dispatch(traversal: Traversal, execution: Execution<ExecutableNode>): T
   return { kind: "pending" };
 }
 
-function pause(
+function waitNode(
   traversal: Traversal,
-  execution: Execution<Extract<Node, { kind: "wait" | "sleep" }>>,
+  execution: Execution<Extract<Node, { kind: "wait" }>>,
 ): TraversalResult {
   const { node, key, previous } = execution;
   const { transition, at } = traversal;
 
   const wakeAt =
-    previous?.status === "waiting" || previous?.status === "sleeping"
+    previous?.status === "waiting"
       ? previous.wakeAt
-      : node.kind === "sleep"
-        ? addMs(at, durationMs(node.duration))
-        : node.timeout === null
-          ? null
-          : addMs(at, durationMs(node.timeout));
+      : node.timeout === null
+        ? null
+        : addMs(at, durationMs(node.timeout));
 
   if (wakeAt !== null && wakeAt <= at) {
-    return node.kind === "sleep"
-      ? { kind: "succeeded", output: null }
-      : { kind: "failed", error: { code: "execution", message: "Wait timed out." } };
+    return { kind: "failed", error: { code: "execution", message: "Wait timed out." } };
   }
 
   if (!previous) {
-    const base = runBase(execution, at);
+    write(transition, { ...runBase(execution, at), status: "waiting", wakeAt });
+    transition.effects.push({
+      kind: "register_wait",
+      executionKey: key,
+      name: node.label ?? node.id,
+      payload: node.payload,
+      at,
+    });
+  }
 
-    if (node.kind === "wait") {
-      write(transition, { ...base, status: "waiting", wakeAt });
-      transition.effects.push({
-        kind: "register_wait",
-        executionKey: key,
-        name: node.label ?? node.id,
-        payload: node.payload,
-        at,
-      });
-    } else if (wakeAt !== null) {
-      write(transition, { ...base, status: "sleeping", wakeAt });
-    }
+  return { kind: "pending" };
+}
+
+function sleepNode(
+  traversal: Traversal,
+  execution: Execution<Extract<Node, { kind: "sleep" }>>,
+): TraversalResult {
+  const { node, previous } = execution;
+  const { transition, at } = traversal;
+
+  const wakeAt =
+    previous?.status === "sleeping" ? previous.wakeAt : addMs(at, durationMs(node.duration));
+
+  if (wakeAt <= at) {
+    return { kind: "succeeded", output: null };
+  }
+
+  if (!previous) {
+    write(transition, { ...runBase(execution, at), status: "sleeping", wakeAt });
   }
 
   return { kind: "pending" };
@@ -155,8 +161,9 @@ export function invoke(
     case "command":
       return dispatch(traversal, { ...execution, node });
     case "wait":
+      return waitNode(traversal, { ...execution, node });
     case "sleep":
-      return pause(traversal, { ...execution, node });
+      return sleepNode(traversal, { ...execution, node });
     case "now":
       return { kind: "succeeded", output: at };
     case "uuid":

@@ -9,8 +9,15 @@ const defaults = {
 };
 
 // BOUNDARY: Request JSON objects keep fields unknown until schema validation.
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isSafeRelativePath(path: string): boolean {
+  return (
+    /^[a-zA-Z0-9_./@-]+$/.test(path) &&
+    path.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+  );
 }
 
 function isSafeText(value: unknown): value is string {
@@ -126,8 +133,7 @@ function validatePaths(input: {
   }
 
   if (
-    !/^[a-zA-Z0-9_./@-]+$/.test(indexPath) ||
-    indexPath.split("/").some((part) => !part || part === "." || part === "..") ||
+    !isSafeRelativePath(indexPath) ||
     !indexPath.startsWith(`configs/platform-features/${feature}/`) ||
     !indexPath.endsWith(".json")
   ) {

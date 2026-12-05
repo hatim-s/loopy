@@ -6,8 +6,26 @@ import { GenerationError, makeService, WorkspaceError } from "../service";
 import { Registry } from "./registry";
 import { generateCommand } from "./typegen/generate";
 
-export function makeLocalService(options: { home: string; store: Store & DashboardReader }) {
-  const registry = Registry.make(options.home);
+export function makeLocalService(options: {
+  home: string;
+  store: Store & DashboardReader;
+  registry?: Registry;
+}) {
+  let cached = options.registry;
+
+  const registry = Effect.suspend(() => {
+    if (cached !== undefined) {
+      return Effect.succeed(cached);
+    }
+
+    return Registry.make(options.home).pipe(
+      Effect.tap((opened) =>
+        Effect.sync(() => {
+          cached = opened;
+        }),
+      ),
+    );
+  });
 
   return makeService({
     store: options.store,

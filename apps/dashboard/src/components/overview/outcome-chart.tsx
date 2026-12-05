@@ -1,12 +1,11 @@
-import type { OverviewView } from "@loopy/contract";
+import type { OverviewView, StatusCounts } from "@loopy/contract";
 import { useId, useState } from "react";
 import { PERIOD, type Period } from "../../lib/period";
-import { statusWord } from "../../lib/status";
-import type { StatusCounts } from "../../lib/view-models";
+import { inFlightCount, statusWord } from "../../lib/status";
 
 type Bucket = OverviewView["buckets"][number];
 
-export const SERIES = [
+const SERIES = [
   { key: "succeeded", label: statusWord("succeeded"), fill: "var(--chart-ok)" },
   { key: "failed", label: statusWord("failed"), fill: "var(--chart-bad)" },
   { key: "cancelled", label: statusWord("cancelled"), fill: "var(--chart-cancel)" },
@@ -24,7 +23,7 @@ function values(counts: StatusCounts): Record<SeriesKey, number> {
     failed: counts.failed,
     cancelled: counts.cancelled,
     paused: counts.paused,
-    inFlight: counts.queued + counts.running + counts.suspended + counts.pausing,
+    inFlight: inFlightCount(counts),
   };
 }
 

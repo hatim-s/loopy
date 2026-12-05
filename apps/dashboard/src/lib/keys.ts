@@ -16,7 +16,7 @@ export type Refresh =
 export const keys = {
   overview: (query: ApiQuery<"overview">) => ["overview", query] as const,
   loopies: ["loopies"],
-  workspaceLoopies: (workspace: string) => ["loopies", workspace] as const,
+  workspaceLoopies: (workspace: string | null) => ["loopies", workspace] as const,
   source: (slug: string, workspace: string) => ["source", "loopy", workspace, slug] as const,
   runPayload: (id: string | null) => ["run-payload", id] as const,
   runSource: (id: string) => ["source", "run", id] as const,

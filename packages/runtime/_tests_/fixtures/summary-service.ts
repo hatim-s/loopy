@@ -10,7 +10,7 @@ import { compiledBody } from "./compiled";
 import { qualityTestRoot } from "./quality-test-root";
 import { MemorySqlStore } from "./stores";
 
-export class SummaryCountsStore extends MemorySqlStore {
+class SummaryCountsStore extends MemorySqlStore {
   groupedReads = 0;
 
   override runCountsByDefinition() {

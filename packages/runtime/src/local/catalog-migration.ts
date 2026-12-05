@@ -10,6 +10,7 @@ import {
   readCatalogText,
   registrationNames,
   registrationPath,
+  serializeRegistration,
   storeGraphPin,
   withCatalogLock,
 } from "./catalog-files";
@@ -138,7 +139,7 @@ const migrateOne = Effect.fn(function* (
         slug,
         target,
         previous,
-        contents: `${JSON.stringify(entry, null, 2)}\n`,
+        contents: serializeRegistration(entry),
       });
 
       return { ...result, status: "migrated" } as const;

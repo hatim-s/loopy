@@ -2,11 +2,10 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RecordSpec } from "@loopy/core";
-import { localDaemon, readDaemonFile } from "@loopy/runtime/local";
-import { openRunStore } from "@loopy/runtime/store";
+import { readDaemonFile } from "@loopy/runtime/local";
 import { fixture } from "../../compiler/_tests_/fixtures/project";
 import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
-import { runScoped } from "../../runtime/_tests_/fixtures/test-scope";
+import { startTestDaemon } from "../../runtime/_tests_/fixtures/server";
 import { run as runCommand } from "../src/commands/run";
 import { analyzeCompletion } from "../src/completion/analyze";
 import { inputValueCandidates, runFlagCandidates } from "../src/completion/candidates";
@@ -199,13 +198,7 @@ writeFileSync(${JSON.stringify(trapMarker)}, "executed");
 export default {};`,
   );
 
-  const store = await runScoped(openRunStore(f.home));
-
-  const daemon = await runScoped(
-    localDaemon({ ...f, store, concurrency: 4, port: 0, assets: join(f.cwd, "assets") }),
-  );
-
-  await runScoped(daemon.start);
+  await startTestDaemon(f);
   expect((await cli(f, "save", f.file)).code).toBe(0);
   expect((await cli(f, "save", globalFile)).code).toBe(0);
 

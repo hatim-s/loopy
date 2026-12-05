@@ -1,22 +1,21 @@
-import { reducedMotion } from "./motion";
+import { onDebouncedResize, reducedMotion } from "./motion";
 
-// Fit the wordmark to the page width, then cut the bottom of its ink off with the page edge.
-export function mountWordmark(wm: HTMLElement, clip: HTMLElement, visible = 0.78) {
+const VISIBLE_HEIGHT_RATIO = 0.78;
+
+export function mountWordmark(wm: HTMLElement, clip: HTMLElement) {
   if (reducedMotion()) {
     wm.querySelector(".bead")?.remove();
   }
 
-  const canvas = document.createElement("canvas").getContext("2d");
+  const maybeCtx = document.createElement("canvas").getContext("2d");
 
-  if (!canvas) {
+  if (!maybeCtx) {
     return () => {};
   }
 
-  function fit() {
-    if (!canvas) {
-      return;
-    }
+  const ctx = maybeCtx;
 
+  function fit() {
     wm.style.fontSize = "";
     wm.style.marginTop = "";
     clip.style.height = "";
@@ -25,31 +24,23 @@ export function mountWordmark(wm: HTMLElement, clip: HTMLElement, visible = 0.78
     const base = parseFloat(getComputedStyle(wm).fontSize);
     const fs = (base * avail) / wm.scrollWidth;
     wm.style.fontSize = `${fs.toFixed(2)}px`;
-    canvas.font = `600 ${fs}px ${getComputedStyle(wm).fontFamily}`;
-    const m = canvas.measureText("lp'd");
+    ctx.font = `600 ${fs}px ${getComputedStyle(wm).fontFamily}`;
+    const m = ctx.measureText("lp'd");
     const fbA = m.fontBoundingBoxAscent;
     const baseline = (wm.offsetHeight - (fbA + m.fontBoundingBoxDescent)) / 2 + fbA;
     const inkTop = baseline - m.actualBoundingBoxAscent;
     const inkBottom = baseline + m.actualBoundingBoxDescent;
     wm.style.marginTop = `${(-inkTop).toFixed(2)}px`;
-    clip.style.height = `${((inkBottom - inkTop) * visible).toFixed(2)}px`;
+    clip.style.height = `${((inkBottom - inkTop) * VISIBLE_HEIGHT_RATIO).toFixed(2)}px`;
   }
 
-  let timer = 0;
-
-  const onResize = () => {
-    clearTimeout(timer);
-    timer = window.setTimeout(fit, 120);
-  };
-
-  addEventListener("resize", onResize);
+  const offResize = onDebouncedResize(fit);
   fit();
   let alive = true;
   document.fonts.ready.then(() => alive && fit());
 
   return () => {
     alive = false;
-    clearTimeout(timer);
-    removeEventListener("resize", onResize);
+    offResize();
   };
 }

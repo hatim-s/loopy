@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 // Source runs from packages/cli/src; the package build emits this file to dist/cli/src.
 const built = import.meta.path.endsWith(".js");
 
-export const CLI_ENTRY = resolve(import.meta.dir, built ? "index.js" : "index.ts");
+const CLI_ENTRY = resolve(import.meta.dir, built ? "index.js" : "index.ts");
 
 /** scripts/build.ts copies the dashboard build to dist/dashboard. */
 export const DASHBOARD_ASSETS = resolve(
@@ -11,7 +11,7 @@ export const DASHBOARD_ASSETS = resolve(
   built ? "../../dashboard" : "../../loopy/dist/dashboard",
 );
 
-export type DaemonFlags = {
+type DaemonFlags = {
   readonly home: string;
   readonly cwd?: string;
   readonly port: number;

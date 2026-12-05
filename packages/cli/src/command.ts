@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { Context, Invocation } from "./context";
+import type { Context, CwdPolicy, Invocation } from "./context";
 import { CliError } from "./errors";
 
 export type OptionSpec =
@@ -41,10 +41,11 @@ type OptionValue<O extends OptionSpec> = O extends { type: "boolean" }
 
 export type OptionValues<O extends Options> = { readonly [K in keyof O]: OptionValue<O[K]> };
 
-export type PositionalSpec = {
+type PositionalSpec = {
   readonly name: string;
   readonly label: string;
   readonly arity?: "optional" | "rest";
+  readonly kind?: "slug" | "target" | "shell";
 };
 
 type PositionalValues<P extends readonly PositionalSpec[]> = {
@@ -57,7 +58,6 @@ type PositionalValues<P extends readonly PositionalSpec[]> = {
 
 export const RUN_ID = { name: "run-id", label: "Run ID" } as const satisfies PositionalSpec;
 
-/** What the parser hands a command: the flags present and option text, keyed by declared name. */
 export type Arguments = {
   readonly flags: ReadonlySet<string>;
   readonly values: ReadonlyMap<string, string>;
@@ -72,8 +72,19 @@ export type Command = {
   readonly positionals: readonly PositionalSpec[];
   readonly namedInput: boolean;
   readonly hidden?: boolean;
+  readonly cwdPolicy?: (parsed: Arguments) => CwdPolicy | undefined;
   readonly run: (context: Context, parsed: Arguments) => Effect.Effect<void, Error>;
 };
+
+export function parseSafeInteger(raw: string): number | undefined {
+  if (!/^-?\d+$/.test(raw)) {
+    return undefined;
+  }
+
+  const value = Number(raw);
+
+  return Number.isSafeInteger(value) ? value : undefined;
+}
 
 function integerRange(spec: { min: number; max?: number }) {
   return spec.max === undefined ? `of at least ${spec.min}` : `from ${spec.min} to ${spec.max}`;
@@ -112,14 +123,9 @@ const decodeOption = Effect.fn(function* (
     return raw;
   }
 
-  const value = Number(raw);
+  const value = parseSafeInteger(raw);
 
-  if (
-    !/^-?\d+$/.test(raw) ||
-    !Number.isSafeInteger(value) ||
-    value < spec.min ||
-    (spec.max !== undefined && value > spec.max)
-  ) {
+  if (value === undefined || value < spec.min || (spec.max !== undefined && value > spec.max)) {
     return yield* new CliError({ message: `--${name} must be an integer ${integerRange(spec)}.` });
   }
 
@@ -186,6 +192,7 @@ export function defineCommand<
   readonly positionals: P;
   readonly namedInput?: true;
   readonly hidden?: true;
+  readonly cwdPolicy?: (parsed: Arguments) => CwdPolicy | undefined;
   readonly run: (
     invocation: Invocation<OptionValues<O>, PositionalValues<P>>,
   ) => Effect.Effect<void, E>;
@@ -202,6 +209,7 @@ export function defineCommand<
     positionals: spec.positionals,
     namedInput: spec.namedInput ?? false,
     hidden: spec.hidden ?? false,
+    cwdPolicy: spec.cwdPolicy,
     run: (context, parsed) =>
       Effect.gen(function* () {
         const values = yield* Effect.mapError(decodeOptions(spec.options, parsed), withUsage);

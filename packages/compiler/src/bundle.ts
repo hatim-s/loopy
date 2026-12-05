@@ -61,7 +61,6 @@ const buildNode = Effect.fn(function* (node: BundledNode, entry: string) {
   return { file: parser.file, result: yield* buildModule(parser, "parser") };
 });
 
-/** Returns the graph with each executable node pointing at the hash of its bundle. */
 export const bundle = Effect.fn(function* (graph: Graph, entry: string) {
   const bundles: Bundle[] = [];
   const nodes: Node[] = [];

@@ -5,7 +5,7 @@
  *
  *   bun apps/dashboard/dev/demo.ts [--port <port>]  (default: a free port)
  */
-import { mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -168,10 +168,16 @@ export default loopy("flaky-check", {
   ),
 };
 
+const logPath = join(root, "daemon.log");
+
+const logFd = openSync(logPath, "a");
+
 const daemon = Bun.spawn(
   [process.execPath, ...globals, "daemon", "run", "--port", values.port, "--concurrency", "6"],
-  { cwd: workspace, env, stdin: "ignore", stdout: openSync(join(root, "daemon.log"), "a") },
+  { cwd: workspace, env, stdin: "ignore", stdout: logFd, stderr: logFd },
 );
+
+closeSync(logFd);
 
 async function stop(): Promise<void> {
   daemon.kill();
@@ -185,17 +191,29 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
+const STARTUP_TIMEOUT_MS = 15_000;
+
 try {
+  const deadline = Date.now() + STARTUP_TIMEOUT_MS;
   let address: Schema.Schema.Type<typeof daemonFile> | null = null;
 
-  while (address === null) {
+  while (Date.now() < deadline) {
     if (daemon.exitCode !== null) {
-      throw new Error(`The daemon exited early. Inspect ${join(root, "daemon.log")}.`);
+      throw new Error(`The daemon exited early. Inspect ${logPath}.`);
     }
 
     const status: unknown = JSON.parse(await loopy("daemon", "status"));
-    address = Schema.is(daemonFile)(status) ? status : null;
+
+    if (Schema.is(daemonFile)(status)) {
+      address = status;
+      break;
+    }
+
     await Bun.sleep(100);
+  }
+
+  if (address === null) {
+    throw new Error(`The daemon did not start within ${STARTUP_TIMEOUT_MS}ms. Inspect ${logPath}.`);
   }
 
   for (const file of Object.values(files)) {

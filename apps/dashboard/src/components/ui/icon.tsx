@@ -14,8 +14,11 @@ const PATHS = {
   chevron: "m4.5 6 3.5 3.5L11.5 6",
   code: "m5.5 4.5-3.5 3.5 3.5 3.5M10.5 4.5l3.5 3.5-3.5 3.5",
   graph: "M2.5 8h3M10.5 8h3M5.5 5.5h5v5h-5z",
-  split: "M2.5 3h11v10h-11zM8 3v10",
   menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11",
+  zoomOut: "M3.5 8h9",
+  zoomIn: "M3.5 8h9M8 3.5v9",
+  fit: "M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10",
+  minimap: "M2.5 3.5h11v9h-11zM8.5 7.5h3v3h-3z",
 } as const;
 
 export type IconName = keyof typeof PATHS;

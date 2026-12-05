@@ -1,9 +1,11 @@
 import { type GraphView, nodeIdParts } from "@loopy/contract";
+import { controlArms } from "./control-arms";
+import { formatRecordSpec } from "./format";
 import type { GraphNode } from "./graph";
 import { predicateText, refText, valueText } from "./graph-text";
 import type { SourceRange } from "./view-models";
 
-export type Outline = { content: string; ranges: SourceRange[] };
+type Outline = { content: string; ranges: SourceRange[] };
 
 export const OUTLINE_FILE = "outline";
 
@@ -14,11 +16,7 @@ function name(node: GraphNode): string {
 }
 
 function record(values: Record<string, Parameters<typeof valueText>[0]>): string {
-  const entries = Object.entries(values);
-
-  return entries.length === 0
-    ? ""
-    : `{ ${entries.map(([key, value]) => `${key}: ${valueText(value)}`).join(", ")} }`;
+  return Object.keys(values).length === 0 ? "" : valueText(values);
 }
 
 function line(node: GraphNode): string {
@@ -89,50 +87,6 @@ function line(node: GraphNode): string {
   }
 }
 
-function arms(node: GraphNode): [string, string][] {
-  switch (node.kind) {
-    case "branch": {
-      return [
-        ["yes", node.arms.yes],
-        ["no", node.arms.no],
-      ];
-    }
-
-    case "switch": {
-      return [
-        ...Object.entries(node.cases),
-        ...(node.default === null ? [] : [["default", node.default] satisfies [string, string]]),
-      ];
-    }
-
-    case "map": {
-      return [["", node.body]];
-    }
-
-    case "parallel": {
-      return Object.entries(node.branches);
-    }
-
-    case "finally": {
-      return [
-        ["body", node.body],
-        ["cleanup", node.cleanup],
-      ];
-    }
-
-    case "rescue": {
-      return [
-        ["body", node.body],
-        ["handler", node.handler],
-      ];
-    }
-
-    default: {
-      return [];
-    }
-  }
-}
-
 function merges(graph: GraphView, node: GraphNode): boolean {
   return (
     node.kind === "join" && graph.edges.some((edge) => edge.to === node.id && edge.kind === "join")
@@ -185,11 +139,11 @@ class Printer {
   private node(node: GraphNode, depth: number) {
     const first = this.lines.length + 1;
     const pad = INDENT.repeat(depth);
-    const opened = arms(node);
+    const opened = controlArms(node);
     this.lines.push(`${pad}${line(node)}`);
 
-    for (const [label, target] of opened) {
-      this.arm(label, target, depth);
+    for (const arm of opened) {
+      this.arm(arm.outlineLabel, arm.target, depth);
     }
 
     if (opened.length > 0) {
@@ -221,11 +175,7 @@ class Printer {
 }
 
 function inputText(input: GraphView["input"]): string {
-  return input === "schema"
-    ? "schema"
-    : `{ ${Object.entries(input)
-        .map(([key, type]) => `${key}: ${type}`)
-        .join(", ")} }`;
+  return input === "schema" ? "schema" : formatRecordSpec(input);
 }
 
 /**

@@ -1,5 +1,5 @@
-import type { ParserInput } from "@loopy/core";
-import { jsonValue, lines, nulFields, unexpected } from "./shared";
+import { isRecord, type ParserInput } from "@loopy/core";
+import { jsonValue, lines, nulFields, required, unexpected } from "./shared";
 
 type Stat = {
   path: string;
@@ -28,12 +28,12 @@ export const STAT_DARWIN_FORMAT = "%N\x01%z\x01%m\x01%HT\x01%Lp";
 export const STAT_LINUX_FORMAT = "%n\x01%s\x01%Y\x01%F\x01%a";
 
 export function parseFind({ stdout }: ParserInput): string[] {
-  return nulFields(stdout, "find").map((path) => path || unexpected("find", stdout));
+  return nulFields(stdout, "find").map((path) => required(path, "find", stdout));
 }
 
 export function parseLs(result: ParserInput): string[] {
   return nulFields(result.stdout, "ls").map(
-    (path) => (path || unexpected("ls", result.stdout)).replace(/\/$/, "").split("/").at(-1) ?? "",
+    (path) => required(path, "ls", result.stdout).replace(/\/$/, "").split("/").at(-1) ?? "",
   );
 }
 
@@ -150,9 +150,7 @@ export function parseMktemp({ stdout }: ParserInput): string {
 // BOUNDARY: tree JSON is untrusted command output; validate each recursive node here.
 function treeNode(value: ReturnType<typeof jsonValue>, line: string): TreeNode {
   if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
+    !isRecord(value) ||
     (value.type !== "file" && value.type !== "directory" && value.type !== "link") ||
     typeof value.name !== "string"
   ) {

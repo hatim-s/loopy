@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
-import { basename, dirname, isAbsolute } from "node:path";
+import { dirname } from "node:path";
 import { LOCAL_MAX_REQUEST_BYTES, type SavedLoopy } from "@loopy/contract";
 import { validateCompiled } from "@loopy/contract/server";
 import { canonicalJson, revision } from "@loopy/core";
 import { Effect } from "effect";
 import { readRegularFile } from "../os";
 import { RegistryError, registrySync } from "../service";
-import { decodeRegistration, graphPin } from "./catalog-files";
+import { decodeRegistration, graphPin, validateRegistrationIdentity } from "./catalog-files";
 import { decodeLegacyRegistration, upgradeRegistration } from "./legacy-catalog";
 import type { Registry } from "./registry";
 
@@ -30,17 +30,9 @@ export const prepareImport = Effect.fn(function* (registry: Registry, file: stri
       })
     : { ...decoded.entry, original: decoded.entry.graph };
 
-  yield* registrySync("check registration identity", () => {
-    if (
-      saved.slug !== basename(file, ".json") ||
-      saved.slug !== saved.graph.name ||
-      !isAbsolute(saved.source)
-    ) {
-      throw new Error(
-        "The slug must match the filename and graph name, and the source path must be absolute.",
-      );
-    }
-  });
+  yield* registrySync("check registration identity", () =>
+    validateRegistrationIdentity(file, saved),
+  );
 
   const pins = yield* registrySync("read graph and bundle pins", () => {
     const original = {

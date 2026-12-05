@@ -1,6 +1,13 @@
 import type { ParserInput } from "@loopy/core";
-import { lines, nulFields, unexpected } from "../shared";
-import { ISO_DATE, required, SHA } from "./shared";
+import { lines, nulFields, required, unexpected } from "../shared";
+import { ISO_DATE, SHA } from "./shared";
+
+export const GIT_BRANCH_FORMAT =
+  "%(refname:short)%00%(HEAD)%00%(upstream:short)%00%(objectname)%00%(upstream:track)";
+
+export const GIT_STASH_FORMAT = "%gd%x00%H%x00%gs";
+
+export const GIT_TAG_FORMAT = "%(refname:short)%00%(objectname)%00%(taggerdate:iso-strict)";
 
 type Branch = {
   name: string;

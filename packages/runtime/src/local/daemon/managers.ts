@@ -4,13 +4,12 @@ import { checkedExec, DaemonInstallError, type DaemonOperations } from "./instal
 
 export type ServiceSpec = { home: string; command: readonly [string, ...string[]]; path: string };
 
-/** One user service manager: where the definition lives, how it renders, starts and stops. */
-export type ServiceManager = {
+type ServiceManager = {
   install: (spec: ServiceSpec) => Effect.Effect<void, DaemonInstallError>;
   uninstall: Effect.Effect<void, DaemonInstallError>;
 };
 
-export function daemonLog(home: string): string {
+function daemonLog(home: string): string {
   return join(home, "logs/daemon.log");
 }
 

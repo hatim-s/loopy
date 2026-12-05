@@ -1,11 +1,11 @@
 import { resolve } from "node:path";
-import { compile } from "@loopy/compiler";
 import { type GraphView, graphView, routes } from "@loopy/contract";
 import { arms } from "@loopy/core";
 import { Effect } from "effect";
 import { request } from "../client";
 import { defineCommand } from "../command";
-import { cliIO, diagnosticsError } from "../errors";
+import { compileFile } from "../compile";
+import { cliIO } from "../errors";
 import { printJson, printLine } from "../output";
 
 function text(graph: GraphView) {
@@ -42,20 +42,15 @@ export const graph = defineCommand({
       description: "Output format.",
     },
   },
-  positionals: [{ name: "name|file", label: "Name or file" }],
+  positionals: [{ name: "name|file", label: "Name or file", kind: "target" }],
   run: (cli) =>
     Effect.gen(function* () {
       const [target] = cli.args;
       let view: GraphView;
 
       if (yield* cliIO(() => Bun.file(resolve(cli.cwd, target)).exists())) {
-        const result = yield* compile(resolve(cli.cwd, target));
-
-        if (!result.ok) {
-          return yield* diagnosticsError(result.diagnostics);
-        }
-
-        view = graphView(result.graph);
+        const compiled = yield* compileFile(cli.cwd, target);
+        view = graphView(compiled.graph);
       } else {
         ({ graph: view } = yield* request(cli, routes.graph, {
           params: { slug: target },

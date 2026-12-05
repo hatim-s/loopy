@@ -11,7 +11,7 @@ import { keys } from "../keys";
 import { historyOf, remember, type SeenRun, type StreamHistory, seenRun } from "./history";
 import { type HookEvent, newer, waitingAfter } from "./snapshot";
 
-export type RunEvent = Extract<ServerEvent, { entity: "run" }>;
+type RunEvent = Extract<ServerEvent, { entity: "run" }>;
 
 type ListWrite = { history: StreamHistory; event: RunEvent };
 
@@ -59,12 +59,7 @@ function acceptListRun(previous: RunView | undefined, query: Query, write: ListW
   return true;
 }
 
-/** Patches every cached list holding the run and returns the lists that must refetch. */
-export function updateMembership(
-  client: QueryClient,
-  run: RunView,
-  write?: ListWrite,
-): Set<string> {
+function updateMembership(client: QueryClient, run: RunView, write?: ListWrite): Set<string> {
   const missing = new Set<string>();
   const seen = seenRun(client, run.id);
 
@@ -140,7 +135,6 @@ export function refetchLists(client: QueryClient, hashes: Set<string>): void {
   });
 }
 
-/** Records a run event in the session history and reports whether its status changed. */
 export function applyRunEvent(client: QueryClient, event: RunEvent) {
   const history = historyOf(client);
   const missing = updateMembership(client, event.record, { history, event });

@@ -102,7 +102,6 @@ function variants(
   );
 }
 
-/** Validates author operands and flags with the rules the executor applies to resolved values. */
 export function commandArgv(
   key: string,
   descriptor: CommandDeclaration,

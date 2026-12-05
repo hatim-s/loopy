@@ -1,3 +1,4 @@
+import { boundaryOptions } from "@loopy/contract";
 import {
   EXECUTION_MODES,
   EXECUTOR_OPERATIONS,
@@ -9,7 +10,7 @@ import {
 } from "@loopy/core";
 import { Schema } from "effect";
 
-export const workerOptionsSchema = Schema.Struct({
+const workerOptionsSchema = Schema.Struct({
   home: Schema.String,
   workspace: Schema.String,
   mode: Schema.Literals(EXECUTION_MODES),
@@ -42,11 +43,10 @@ const workerFailureSchema = Schema.Struct({
 
 type WorkerFailure = typeof workerFailureSchema.Type;
 
+const decodeWorkerFailure = Schema.decodeUnknownExit(Schema.fromJsonString(workerFailureSchema));
+
 export function workerFailure(stdout: string): WorkerFailure | undefined {
-  const decoded = Schema.decodeUnknownExit(Schema.fromJsonString(workerFailureSchema))(
-    stdout.trim(),
-    { onExcessProperty: "error" },
-  );
+  const decoded = decodeWorkerFailure(stdout.trim(), boundaryOptions);
 
   return decoded._tag === "Success" ? decoded.value : undefined;
 }

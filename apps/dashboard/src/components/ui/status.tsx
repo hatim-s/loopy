@@ -81,19 +81,11 @@ export function StatusGlyph({ status, size = 12 }: { status: Status; size?: numb
   );
 }
 
-export function StatusPill({
-  status,
-  word,
-  small = false,
-}: {
-  status: Status;
-  word?: string;
-  small?: boolean;
-}) {
+export function StatusPill({ status, small = false }: { status: Status; small?: boolean }) {
   return (
     <span className={`pill tone-${STATUS[status].tone} ${small ? "pill-sm" : ""}`}>
       <StatusGlyph status={status} />
-      {word ?? STATUS[status].word}
+      {STATUS[status].word}
     </span>
   );
 }

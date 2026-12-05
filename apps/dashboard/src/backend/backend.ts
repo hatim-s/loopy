@@ -46,7 +46,7 @@ const CLIENT_ERROR_MESSAGES = {
   malformed_response: "The server sent a response this dashboard does not understand.",
 } as const;
 
-export type BackendErrorCode = ErrorCode | keyof typeof CLIENT_ERROR_MESSAGES;
+type BackendErrorCode = ErrorCode | keyof typeof CLIENT_ERROR_MESSAGES;
 
 const MESSAGES = {
   ...DEFAULT_ERROR_MESSAGES,

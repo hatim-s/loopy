@@ -17,6 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Schema } from "effect";
 import { useBackend } from "../router-context";
 import { useClock } from "./clock";
+import { scopeKey } from "./format";
 import { loaded, mapLoaded } from "./loaded";
 import { PERIOD, type Period, periodStart } from "./period";
 import {
@@ -41,13 +42,12 @@ import type { ExecutionView, Lazy, Loaded, ScopeTuple } from "./view-models";
 // The overview window moves a minute at a time so its query key stays put between ticks.
 const OVERVIEW_TICK_MS = 60_000;
 
-export function useOverview(period: Period, slug?: string): Loaded<OverviewView> {
+export function useOverview(period: Period): Loaded<OverviewView> {
   const now = useClock(OVERVIEW_TICK_MS);
 
   return loaded(
     useQuery(
       overviewQuery(useBackend(), {
-        slug,
         from: periodStart(period, now),
         to: new Date(now).toISOString(),
         bucketSeconds: PERIOD[period].bucketSeconds,
@@ -56,7 +56,7 @@ export function useOverview(period: Period, slug?: string): Loaded<OverviewView>
   );
 }
 
-export function useLoopyRows(workspace?: string): Loaded<LoopyView[]> {
+export function useLoopyRows(workspace?: string | null): Loaded<LoopyView[]> {
   return loaded(useQuery(loopiesQuery(useBackend(), workspace)));
 }
 
@@ -89,7 +89,7 @@ export function useLoopySource(slug: string, workspace: string): Loaded<SourceAr
 }
 
 export function useScopes(runId: string, parentScope: ScopeTuple): Loaded<ScopeCountsView[]> {
-  return loaded(useQuery(scopesQuery(useBackend(), runId, JSON.stringify(parentScope))));
+  return loaded(useQuery(scopesQuery(useBackend(), runId, scopeKey(parentScope))));
 }
 
 function attemptsIncomplete(detail: ExecutionDetail): boolean {

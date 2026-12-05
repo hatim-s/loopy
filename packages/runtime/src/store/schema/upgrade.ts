@@ -11,10 +11,6 @@ export const SCHEMA_15_TO_16 = `
     PRIMARY KEY(workspace,slug),
     FOREIGN KEY(workspace,slug) REFERENCES schedules(workspace,slug) ON DELETE CASCADE
   );
-  CREATE TABLE run_turns (
-    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
-    next_at TEXT NOT NULL, cursor TEXT, error TEXT
-  );
   ALTER TABLE runs DROP COLUMN next_retry_at;
   UPDATE events SET record=json_remove(record,'$.nextRetryAt') WHERE entity='run';
   UPDATE events SET record=json_remove(record,'$.wakeAt')

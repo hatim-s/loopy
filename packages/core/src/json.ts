@@ -19,9 +19,18 @@ export const MAX_OUTPUT_BYTES = 1024 * 1024;
 
 export const MAX_LOG_BYTES = 64 * 1024;
 
-// Views inline payloads up to this size and report only the byte count beyond it.
 export const MAX_PREVIEW_BYTES = 16 * 1024;
 
+const UTF8 = new TextEncoder();
+
+export function utf8Bytes(text: string): Uint8Array<ArrayBuffer> {
+  return UTF8.encode(text);
+}
+
+export function utf8ByteLength(text: string): number {
+  return UTF8.encode(text).byteLength;
+}
+
 export function outputBytes(output: Json): number {
-  return new TextEncoder().encode(JSON.stringify(output)).byteLength;
+  return utf8ByteLength(JSON.stringify(output));
 }

@@ -4,7 +4,7 @@ import type { Expression, Node } from "oxc-parser";
 import { diagnostic } from "./diagnostic";
 import type { CompilerDiagnostic, CompilerDiagnosticCode, SourceCall } from "./types";
 
-type Binding = "sdk" | "subgraph" | "command" | "value" | "ref" | "function" | "graph";
+export type Binding = "sdk" | "subgraph" | "command" | "value" | "ref" | "function" | "graph";
 
 export type Property = Extract<
   Extract<Expression, { type: "ObjectExpression" }>["properties"][number],
@@ -113,12 +113,13 @@ export function declarationKind(expression: Expression | null, scope: Scope): Bi
   return callSyntax(call, scope).syntax?.binding ?? "ref";
 }
 
-export function unwrap(node: Expression): Expression {
+export function unwrap(node: Expression): Expression;
+export function unwrap(node: Node): Node;
+export function unwrap(node: Node): Node {
   switch (node.type) {
     case "TSAsExpression":
     case "TSSatisfiesExpression":
     case "TSNonNullExpression":
-    case "ParenthesizedExpression":
       return unwrap(node.expression);
     default:
       return node;

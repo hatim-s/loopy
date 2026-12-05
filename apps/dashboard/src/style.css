@@ -23,7 +23,6 @@
   --active: #3653dc;
   --lamp: #4360e6;
   --lamp-strong: #2f4bd1;
-  --on-lamp: #ffffff;
   --success: #16774a;
   --danger: #c43a2f;
   --attention: #8a5d00;
@@ -63,7 +62,6 @@
     --active: #8fa8ff;
     --lamp: #8fa8ff;
     --lamp-strong: #b7c6ff;
-    --on-lamp: #0b1330;
     --success: #5cd39b;
     --danger: #f2877e;
     --attention: #f0c46c;
@@ -100,7 +98,6 @@
   --color-active: var(--active);
   --color-lamp: var(--lamp);
   --color-lamp-strong: var(--lamp-strong);
-  --color-on-lamp: var(--on-lamp);
   --color-success: var(--success);
   --color-danger: var(--danger);
   --color-attention: var(--attention);
@@ -172,7 +169,6 @@
 }
 
 @layer components {
-  /* ---------- Page ---------- */
   .content {
     @apply mx-auto w-full max-w-[1400px] px-8 pt-6 pb-12 max-md:px-4;
   }
@@ -205,7 +201,6 @@
     @apply px-4 py-6 text-muted;
   }
 
-  /* ---------- Controls ---------- */
   .btn {
     @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-control border border-line-strong bg-panel px-3 font-medium whitespace-nowrap text-ink transition-colors duration-100 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-45;
   }
@@ -250,13 +245,11 @@
     @apply h-auto w-full resize-y py-2 font-mono text-xs leading-[18px];
   }
 
-  /* One choice from a few. Buttons carry aria-pressed. */
   .seg {
     @apply inline-flex max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-control border border-line-strong bg-panel p-0.5;
   }
 
-  .seg > button,
-  .seg > a {
+  .seg > button {
     @apply inline-flex h-[26px] cursor-pointer items-center gap-1.5 rounded px-2.5 text-xs font-medium whitespace-nowrap text-muted hover:text-ink aria-pressed:bg-raised aria-pressed:text-ink aria-pressed:shadow-[inset_0_0_0_1px_var(--line-strong)];
   }
 
@@ -264,13 +257,11 @@
     @apply font-normal text-faint tabular-nums;
   }
 
-  /* Tabs: a row of buttons with a rule under the chosen one. */
   .tabs {
     @apply flex items-end gap-5 border-b border-line;
   }
 
-  .tabs > [role="tab"],
-  .tabs > a {
+  .tabs > [role="tab"] {
     @apply -mb-px inline-flex h-9 cursor-pointer items-center gap-1.5 border-b-2 border-transparent font-medium text-muted hover:text-ink aria-selected:border-ink aria-selected:text-ink;
   }
 
@@ -286,7 +277,6 @@
     @apply translate-x-3 bg-panel;
   }
 
-  /* ---------- Status pills ---------- */
   .pill {
     @apply inline-flex h-[22px] shrink-0 items-center gap-[5px] rounded-full bg-neutral-soft pr-2 pl-1.5 text-xs leading-none font-medium whitespace-nowrap text-neutral;
   }
@@ -323,7 +313,6 @@
     @apply bg-neutral-soft text-neutral;
   }
 
-  /* ---------- Tables: one shell for every list ---------- */
   .table-card {
     @apply relative rounded-panel border border-line bg-panel;
   }
@@ -386,11 +375,6 @@
     @apply text-ink after:absolute after:inset-0 hover:text-ink focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-lamp;
   }
 
-  /* Controls inside a linked row sit above the stretched link. */
-  .above-link {
-    @apply relative z-[1];
-  }
-
   .cell-main {
     @apply block truncate font-medium;
   }
@@ -399,7 +383,6 @@
     @apply block truncate text-xs text-muted;
   }
 
-  /* ---------- Popovers ---------- */
   .popover {
     @apply absolute z-50 rounded-[10px] border border-line-strong bg-panel;
     box-shadow: var(--shadow-pop);
@@ -408,14 +391,5 @@
   .float {
     @apply rounded-panel border border-line bg-panel;
     box-shadow: var(--shadow);
-  }
-
-  /* Graph chrome reuses the icon button shape under its older name. */
-  .icon-button {
-    @apply inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-control text-muted hover:bg-raised hover:text-ink disabled:opacity-40 aria-pressed:bg-raised aria-pressed:text-ink;
-  }
-
-  .section-title {
-    @apply text-[13px] font-semibold;
   }
 }

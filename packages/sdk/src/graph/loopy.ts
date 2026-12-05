@@ -1,8 +1,8 @@
-import type { GraphMeta, InputValidation, RecordSpec } from "@loopy/core";
+import { type GraphMeta, INPUT_REF, type InputValidation, type RecordSpec } from "@loopy/core";
 import { GraphBuilder } from "./builder";
 import { parseDefinition } from "./definition";
-import { inputRef } from "./input";
-import type { AuthorValue } from "./ref";
+import type { AuthorValue, Ref } from "./ref";
+import type { InferRecord } from "./types";
 
 export type LoopyDefinition<S extends RecordSpec> = {
   [K in Exclude<keyof GraphMeta, "schedule">]?: NonNullable<GraphMeta[K]>;
@@ -10,7 +10,7 @@ export type LoopyDefinition<S extends RecordSpec> = {
   schedule?: { cron: string; tz?: string };
   input: S;
   inputValidation?: InputValidation;
-  run(context: { input: ReturnType<typeof inputRef<S>> }): AuthorValue;
+  run(context: { input: Ref<InferRecord<S>, InferRecord<S>> }): AuthorValue;
 };
 
 export function loopy<const S extends RecordSpec>(name: string, definition: LoopyDefinition<S>) {
@@ -18,6 +18,13 @@ export function loopy<const S extends RecordSpec>(name: string, definition: Loop
   const builder = new GraphBuilder(name, input, meta, inputValidation);
 
   return builder.run(() =>
-    builder.finish(definition.run({ input: inputRef(builder, definition.input) })),
+    builder.finish(
+      definition.run({
+        input: builder.ref<InferRecord<S>, InferRecord<S>>(INPUT_REF, {
+          kind: "record",
+          fields: input,
+        }),
+      }),
+    ),
   );
 }

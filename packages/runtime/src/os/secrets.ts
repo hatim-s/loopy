@@ -11,6 +11,7 @@ import {
 import { join, resolve } from "node:path";
 import {
   errnoCode,
+  errorMessage,
   isRecord,
   MAX_SECRET_VALUE_BYTES,
   SecretError,
@@ -23,6 +24,8 @@ import { acquireFileLock } from "./file-lock";
 import { writeFileAtomically } from "./fs";
 
 const validSecretValue = Schema.is(secretValueSchema);
+
+export const SECRETS_LOCK_FILE = ".secrets.lock.sqlite";
 
 function invalidSecretValue(name: string): Error {
   return new Error(
@@ -110,11 +113,19 @@ export class SecretStore {
     try {
       return openSync(this.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     } catch (error) {
-      if (errnoCode(error) === "ENOENT") {
+      const code = errnoCode(error);
+
+      if (code === "ENOENT") {
         return undefined;
       }
 
-      throw new Error("Cannot open the secret store. It must be a regular file, not a symlink.");
+      if (code === "ELOOP") {
+        throw new Error("Cannot open the secret store. It must be a regular file, not a symlink.", {
+          cause: error,
+        });
+      }
+
+      throw new Error(`Cannot open the secret store: ${errorMessage(error)}`, { cause: error });
     }
   }
 
@@ -203,7 +214,7 @@ export class SecretStore {
   }
   private update(change: (values: Record<string, string>) => void): void {
     this.directoryExists(true);
-    const release = acquireFileLock(join(this.directory, ".secrets.lock.sqlite"), "secret update");
+    const release = acquireFileLock(join(this.directory, SECRETS_LOCK_FILE), "secret update");
 
     try {
       const values = this.readSnapshot();

@@ -1,6 +1,6 @@
-import { isTerminalRun, type NodeRun, type RunView } from "@loopy/contract";
+import { executionKeyString, isTerminalRun, type NodeRun, type RunView } from "@loopy/contract";
 import { useId, useState } from "react";
-import { elapsed } from "../../lib/format";
+import { clockTime, elapsed, nodeElapsed } from "../../lib/format";
 import type { GraphNodeModel } from "../../lib/graph";
 import { statusTone } from "../../lib/status";
 import { KindGlyph } from "../graph/kind-glyph";
@@ -15,7 +15,7 @@ const BAR = {
 } as const;
 
 function end(execution: NodeRun, now: number): number {
-  return "endedAt" in execution ? Date.parse(execution.endedAt) : now;
+  return Date.parse(execution.startedAt) + nodeElapsed(execution, now);
 }
 
 const TICKS = 4;
@@ -76,9 +76,7 @@ export function RunTimeline(props: {
             </p>
           )}
           <div className="grid grid-cols-[200px_minmax(0,1fr)_80px] text-[11px] text-faint max-md:grid-cols-[120px_minmax(0,1fr)_64px]">
-            <span className="px-3">
-              Started {new Date(start).toLocaleTimeString(undefined, { hour12: false })}
-            </span>
+            <span className="px-3">Started {clockTime(run.createdAt)}</span>
             <span className="relative h-5">
               {[...Array(TICKS + 1).keys()].map((index) => (
                 <span
@@ -119,8 +117,8 @@ export function RunTimeline(props: {
                 <span className="relative h-3">
                   {node.executions.map((execution) => (
                     <i
-                      key={JSON.stringify(execution.key.scope)}
-                      title={`${execution.status}, ${elapsed(end(execution, now) - Date.parse(execution.startedAt))}`}
+                      key={executionKeyString(execution.key)}
+                      title={`${execution.status}, ${elapsed(nodeElapsed(execution, now))}`}
                       className={`absolute top-0 h-3 min-w-[2px] rounded-[2px] ${BAR[statusTone(execution.status)]}`}
                       style={{
                         left: at(Date.parse(execution.startedAt)),

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Schema } from "effect";
 import * as core from "../src";
-import { ERROR_FIELDS, FIELD_TYPES, type Graph, graphTypeResolver, validateGraph } from "../src";
+import { FIELD_TYPES, type Graph, graphTypeResolver, validateGraph } from "../src";
 import { decode } from "./fixtures/decode";
 import { approveDemoGraph, mapGraph, numericBranchGraph } from "./fixtures/graphs";
 
@@ -548,9 +548,9 @@ test("rescue error binding resolves the shared record fields", () => {
   expect(validateGraph(graph)).toEqual([]);
   const resolve = graphTypeResolver(graph);
 
-  for (const [field, type] of Object.entries(ERROR_FIELDS)) {
-    expect(resolve({ ref: "rescue:error", path: [field] })).toBe(type);
-  }
+  expect(resolve({ ref: "rescue:error", path: ["message"] })).toBe("string");
+  expect(resolve({ ref: "rescue:error", path: ["code"] })).toBe("string");
+  expect(resolve({ ref: "rescue:error", path: ["data"] })).toBe("json");
 
   expect(resolve({ ref: "rescue:error", path: ["missing"] })).toBeNull();
 });

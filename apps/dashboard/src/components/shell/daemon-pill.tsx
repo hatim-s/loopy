@@ -27,7 +27,6 @@ function isUnreachable(error: Error): boolean {
   return error instanceof BackendError && error.code === "unreachable";
 }
 
-// Wide pools show only the numbers.
 function SlotBars({ running, concurrency }: { running: number; concurrency: number }) {
   if (concurrency > 8) {
     return null;
@@ -90,7 +89,6 @@ function DaemonFacts({ daemon, now }: { daemon: DaemonView; now: number }) {
   );
 }
 
-/** Escape or a click outside closes the dialog, and focus returns to the pill. */
 export function DaemonPill() {
   const daemon = useDaemon();
   const stream = STREAM[useConnectionState()];
@@ -107,6 +105,7 @@ export function DaemonPill() {
 
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         setOpen(false);
         button.current?.focus();
       }

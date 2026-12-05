@@ -216,10 +216,13 @@ function declaredRefType(context: Context, ref: RefLookup): GraphType | null {
   return node === undefined ? null : nodeType(context, node, ref.path);
 }
 
-export function graphTypeResolver(graph: Pick<Graph, "input" | "nodes" | "edges">) {
+export function graphTypeResolver(
+  graph: Pick<Graph, "input" | "nodes" | "edges">,
+  nodes = new Map(graph.nodes.map((node) => [node.id, node])),
+) {
   const context: Context = {
     graph,
-    nodes: new Map(graph.nodes.map((node) => [node.id, node])),
+    nodes,
     refTypes: new Map(),
     resolving: new Set(),
   };

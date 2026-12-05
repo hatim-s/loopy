@@ -2,7 +2,7 @@ import { routes } from "@loopy/contract";
 import { Effect } from "effect";
 import { request } from "../client";
 import { defineCommand, RUN_ID } from "../command";
-import { parseJsonText } from "../json";
+import { parseJsonText } from "../input";
 import { printLine } from "../output";
 
 export const hook = defineCommand({

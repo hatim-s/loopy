@@ -7,13 +7,14 @@ import {
   nodeRunSchema,
   positiveInt,
   recordSpecSchema,
-  runStatusSchema,
-  runtimeEventSchema,
+  runOutcomeSchema,
+  runtimeEventMembers,
   scheduleFailureSchema,
   scheduleSchema,
   struct,
 } from "@loopy/core";
 import { Schema, Struct, Tuple } from "effect";
+import { statusCountsSchema } from "./dashboard";
 
 const runBaseSchema = struct({
   id: Schema.String,
@@ -49,14 +50,12 @@ export const runViewSchema = Schema.Union([
   struct({ ...runBaseSchema.fields, status: Schema.Literal("running") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("pausing") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("paused") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("cancelled") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("succeeded"), output: jsonSchema }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("failed"), error: Schema.String }),
   struct({
     ...runBaseSchema.fields,
     status: Schema.Literal("suspended"),
     wakeAt: Schema.NullOr(Schema.String),
   }),
+  ...runOutcomeSchema.mapMembers(Tuple.map(Schema.fieldsAssign(runBaseSchema.fields))).members,
 ]);
 
 export type RunView = Schema.Schema.Type<typeof runViewSchema>;
@@ -91,7 +90,7 @@ export const loopyViewSchema = struct({
     ]),
   ),
   lastRun: Schema.NullOr(runViewSchema),
-  counts: Schema.Record(runStatusSchema, Schema.mutableKey(counter)),
+  counts: statusCountsSchema,
   latestRuns: Schema.Array(runViewSchema).pipe(Schema.mutable).check(Schema.isMaxLength(10)),
 });
 
@@ -101,7 +100,7 @@ export const runSnapshotViewSchema = struct({
   run: runViewSchema,
   nodeRuns: Schema.Array(nodeRunSchema).pipe(Schema.mutable),
   nodeRunsNext: Schema.NullOr(Schema.String),
-  truncatedOutputs: Schema.Record(Schema.String, Schema.mutableKey(Schema.Finite)),
+  truncatedOutputs: Schema.Record(Schema.String, Schema.mutableKey(counter)),
   hooksTruncated: Schema.Boolean,
   hooks: Schema.Array(hookRecordSchema).pipe(Schema.mutable),
   cursor: counter,
@@ -120,21 +119,18 @@ export const daemonViewSchema = struct({
 
 export type DaemonView = Schema.Schema.Type<typeof daemonViewSchema>;
 
-// The wire swaps the stored run and schedule records for their views. A node event whose output
-// exceeds the preview cap drops it and reports its size instead.
-export const serverEventSchema = runtimeEventSchema.mapMembers(
-  Tuple.evolve([
-    (run) => run.mapFields(Struct.assign({ record: Schema.mutableKey(runViewSchema) })),
-    (node) =>
-      node.mapFields(
-        Struct.assign({ truncatedOutputBytes: Schema.optional(Schema.mutableKey(counter)) }),
-      ),
-    (log) => log,
-    (hook) => hook,
-    (schedule) =>
-      schedule.mapFields(Struct.assign({ record: Schema.mutableKey(scheduleViewSchema) })),
-  ]),
-);
+export const serverEventSchema = Schema.Union([
+  runtimeEventMembers.run.mapFields(Struct.assign({ record: Schema.mutableKey(runViewSchema) })),
+  runtimeEventMembers.node.mapFields(
+    Struct.assign({ truncatedOutputBytes: Schema.optional(Schema.mutableKey(counter)) }),
+  ),
+  runtimeEventMembers.log,
+  runtimeEventMembers.hook,
+  runtimeEventMembers.schedule.mapFields(
+    Struct.assign({ record: Schema.mutableKey(scheduleViewSchema) }),
+  ),
+  runtimeEventMembers.scheduleDeleted,
+]);
 
 export type ServerEvent = Schema.Schema.Type<typeof serverEventSchema>;
 

@@ -1,15 +1,24 @@
-import type { Diagnostic } from ".";
+import type { Diagnostic, DiagnosticCode, Graph } from ".";
 import {
   ancestors,
   continuationTargets,
+  type Context as GraphContext,
   isBodyTail,
   reaches,
   sameBody,
   successors,
   targets,
 } from "./context";
-import { type ValidationContext as Context, diagnostic } from "./validation";
+import type { ResolveType } from "./predicate";
 import { INPUT_REF, type NodeId } from "./values";
+
+export type ValidationContext = GraphContext & { graph: Graph; resolveType: ResolveType };
+
+type Context = ValidationContext;
+
+export function diagnostic(code: DiagnosticCode, node: NodeId | null, message: string): Diagnostic {
+  return { code, node, message };
+}
 
 function identity({ graph, nodes }: Context): Diagnostic[] {
   const seen = new Set<string>([INPUT_REF]);

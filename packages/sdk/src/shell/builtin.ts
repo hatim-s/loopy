@@ -10,7 +10,6 @@ import type { Infer } from "../graph/types";
 
 export type Parser<R> = (result: ParserInput) => R;
 
-/** Most built-ins take any number of file operands. */
 export const PATHS = [{ name: "paths", optional: true, variadic: true }] as const;
 
 /** A symbol key keeps host metadata off the author call surface the compiler enumerates. */
@@ -19,7 +18,7 @@ export const BUILTIN = Symbol("loopy.command.builtin");
 export type Hosted = { readonly [BUILTIN]: { key: string; parse: Parser<unknown> | null } };
 
 /** A built-in waits for its namespace to name it, so its node key always equals its call path. */
-export class Builtin<C> {
+class Builtin<C> {
   constructor(readonly create: (key: string) => C) {}
 }
 

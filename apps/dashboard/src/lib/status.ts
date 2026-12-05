@@ -1,4 +1,6 @@
-import type { NodeRun, RunStatus, RunView } from "@loopy/contract";
+import type { NodeRun, RunStatus, RunView, StatusCounts } from "@loopy/contract";
+
+export const STALE_OWNER_LABEL = "Owner stopped heartbeating";
 
 export type NodeRunStatus = NodeRun["status"];
 
@@ -107,7 +109,6 @@ function isNodeRunStatus(value: string): value is NodeRunStatus {
   return Object.hasOwn(NODE_STATUS, value);
 }
 
-/** Unsettled work is running, retrying, or held for a person or a clock. */
 export function isSettled(status: NodeRunStatus): boolean {
   return NODE_STATUS[status].settled;
 }
@@ -116,7 +117,6 @@ export function byUrgency(a: NodeRunStatus, b: NodeRunStatus): number {
   return NODE_STATUS[a].rank - NODE_STATUS[b].rank;
 }
 
-/** Statuses with a count, most urgent first. */
 export function countedStatuses(
   counts: Partial<Record<NodeRunStatus, number>>,
 ): { status: NodeRunStatus; count: number }[] {
@@ -125,4 +125,18 @@ export function countedStatuses(
       count !== undefined && count > 0 && isNodeRunStatus(status) ? [{ status, count }] : [],
     )
     .sort((a, b) => byUrgency(a.status, b.status));
+}
+
+export function finishedCount(counts: StatusCounts): number {
+  return counts.succeeded + counts.failed + counts.cancelled;
+}
+
+export function inFlightCount(counts: StatusCounts): number {
+  return counts.queued + counts.running + counts.suspended + counts.pausing;
+}
+
+export function successRate(counts: StatusCounts): number | null {
+  const finished = finishedCount(counts);
+
+  return finished === 0 ? null : counts.succeeded / finished;
 }

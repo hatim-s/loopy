@@ -3,9 +3,8 @@ import { Effect } from "effect";
 import { request } from "../client";
 import { defineCommand } from "../command";
 import { CliError } from "../errors";
-import { jsonInput } from "../input";
+import { INPUT_JSON, jsonInput } from "../input";
 import { printJson } from "../output";
-import { INPUT_JSON } from "./run";
 
 export const schedule = defineCommand({
   path: ["schedule"],
@@ -18,7 +17,9 @@ export const schedule = defineCommand({
     disable: { type: "boolean", description: "Disable the saved schedule." },
     off: { type: "boolean", description: "Remove the schedule." },
   },
-  positionals: [{ name: "slug", label: "Slug" }],
+  positionals: [{ name: "slug", label: "Slug", kind: "slug" }],
+  cwdPolicy: (parsed) =>
+    parsed.flags.has("off") || parsed.flags.has("disable") ? "allow-missing" : undefined,
   run: (cli) =>
     Effect.gen(function* () {
       const [slug] = cli.args;

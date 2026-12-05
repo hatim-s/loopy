@@ -1,4 +1,11 @@
-import type { HookRecord, RunRecord, RunStatus, RuntimeEvent, StorageError } from "@loopy/core";
+import {
+  type HookRecord,
+  RUN_STATUSES,
+  type RunRecord,
+  type RunStatus,
+  type RuntimeEvent,
+  type StorageError,
+} from "@loopy/core";
 import type { Effect, Schema } from "effect";
 import type { runsQuerySchema } from "./api";
 import type {
@@ -21,16 +28,8 @@ import type {
 import type { RunSnapshotView, RunView } from "./views";
 
 export function emptyRunCounts(): Record<RunStatus, number> {
-  return {
-    queued: 0,
-    running: 0,
-    suspended: 0,
-    pausing: 0,
-    paused: 0,
-    succeeded: 0,
-    failed: 0,
-    cancelled: 0,
-  };
+  // SAFETY: RUN_STATUSES enumerates every RunStatus literal.
+  return Object.fromEntries(RUN_STATUSES.map((status) => [status, 0])) as Record<RunStatus, number>;
 }
 
 export type PendingHook = HookRecord & { expiresAt: string | null };
@@ -59,7 +58,7 @@ export type RunDefinitionCount = {
   count: number;
 };
 
-export type DashboardSnapshot = Omit<RunSnapshotView, "run"> & { run: RunPreview };
+type DashboardSnapshot = Omit<RunSnapshotView, "run"> & { run: RunPreview };
 
 export interface DashboardReader {
   scheduleOverview(): Effect.Effect<ScheduleOverviewView, StorageError>;
@@ -73,7 +72,6 @@ export interface DashboardReader {
   runningCount(): Effect.Effect<number, StorageError>;
   queryRuns(query: RunPageQuery): Effect.Effect<RunPreview[], StorageError>;
   runCountsByDefinition(): Effect.Effect<RunDefinitionCount[], StorageError>;
-  runWorkspaces(): Effect.Effect<string[], StorageError>;
   pendingHooks(ids: string[], now: string): Effect.Effect<Map<string, PendingHook>, StorageError>;
   overview(query: OverviewQuery): Effect.Effect<OverviewView, StorageError>;
   nodePage(runId: string, query: NodePageQuery): Effect.Effect<ExecutionPage, StorageError>;

@@ -4,6 +4,16 @@ import { type ParserOptions, parseSync, Visitor } from "oxc-parser";
 
 type Lang = NonNullable<ParserOptions["lang"]>;
 
+export const JS_TS_EXTENSION = /\.[cm]?[jt]sx?$/;
+
+export type TextEdit = { start: number; end: number; text: string };
+
+export function applyTextEdits(source: string, edits: readonly TextEdit[]): string {
+  return [...edits]
+    .sort((a, b) => b.start - a.start)
+    .reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source);
+}
+
 // Bun's js loader accepts JSX, so js parses as jsx.
 const DIALECTS = new Map<Bun.Loader, Lang>([
   ["js", "jsx"],
@@ -11,6 +21,22 @@ const DIALECTS = new Map<Bun.Loader, Lang>([
   ["ts", "ts"],
   ["tsx", "tsx"],
 ]);
+
+export function sourceLoader(path: string): "js" | "jsx" | "ts" | "tsx" {
+  if (path.endsWith(".tsx")) {
+    return "tsx";
+  }
+
+  if (path.endsWith(".jsx")) {
+    return "jsx";
+  }
+
+  if (/\.[cm]?js$/.test(path)) {
+    return "js";
+  }
+
+  return "ts";
+}
 
 function metaValues(path: string) {
   return new Map([
@@ -38,7 +64,7 @@ function inlineImportMeta(path: string, lang: Lang, source: string) {
     return source;
   }
 
-  const edits: { start: number; end: number; text: string }[] = [];
+  const edits: TextEdit[] = [];
 
   new Visitor({
     MemberExpression(node) {
@@ -59,9 +85,7 @@ function inlineImportMeta(path: string, lang: Lang, source: string) {
     },
   }).visit(program);
 
-  return edits
-    .sort((a, b) => b.start - a.start)
-    .reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source);
+  return applyTextEdits(source, edits);
 }
 
 // A saved bundle runs from <home>/bundles, so each module's import.meta must keep
@@ -75,7 +99,7 @@ function inlineImportMeta(path: string, lang: Lang, source: string) {
 export const sourcePaths: Bun.BunPlugin = {
   name: "loopy-source-paths",
   setup(build) {
-    build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async ({ path, loader }) => {
+    build.onLoad({ filter: JS_TS_EXTENSION }, async ({ path, loader }) => {
       const lang = DIALECTS.get(loader);
 
       if (lang === undefined) {

@@ -2,39 +2,20 @@ import { expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { makeLocalService } from "@loopy/runtime/local";
 import { openRunStore } from "@loopy/runtime/store";
+import { serveHttp } from "../../../packages/runtime/_tests_/fixtures/http-server";
 import { qualityTestRoot } from "../../../packages/runtime/_tests_/fixtures/quality-test-root";
-import { onCleanup, runScoped } from "../../../packages/runtime/_tests_/fixtures/test-scope";
-import { startServer } from "../../../packages/runtime/src/local/server/start-server";
+import { runScoped } from "../../../packages/runtime/_tests_/fixtures/test-scope";
 import { localHttpBackend } from "../src/backend/local-http";
 import { checkAccess } from "../src/session/access";
 
-async function fixture() {
+async function launch() {
   const root = qualityTestRoot("connection");
   const home = join(root, "home");
   const store = await runScoped(openRunStore(home));
+  const service = makeLocalService({ store, home });
+  const { origin, token } = serveHttp({ service, store, cwd: root, concurrency: 1 });
 
-  const service = makeLocalService({
-    store,
-    home,
-  });
-
-  return {
-    store,
-    service,
-    cwd: root,
-    assets: join(root, "assets"),
-    port: 0,
-    token: "isolated-test-token",
-    daemon: { pid: process.pid, startedAt: new Date(0).toISOString(), concurrency: 1 },
-  };
-}
-
-async function launch() {
-  const options = await fixture();
-  const server = startServer(options);
-  onCleanup(() => server.stop());
-
-  return { ...options, baseUrl: new URL(server.url).origin };
+  return { baseUrl: origin, token };
 }
 
 test("remote adapter sends no credentials and maps server auth and missing-run errors", async () => {

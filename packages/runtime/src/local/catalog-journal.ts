@@ -1,12 +1,12 @@
-import { createHash } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { decodeJson, LOCAL_MAX_REQUEST_BYTES } from "@loopy/contract";
 import { hashSchema } from "@loopy/core";
 import { Schema } from "effect";
-import { readRegularFile, syncDirectory, writeFileAtomically } from "../os";
+import { canonicalPath, readRegularFile, syncDirectory, writeFileAtomically } from "../os";
 import { registrySync } from "../service";
 import { readCatalogText, registrationPath, withCatalogLock } from "./catalog-files";
+import { sha256Hex } from "./hash";
 
 const decodeJournal = decodeJson(
   Schema.Struct({
@@ -26,10 +26,6 @@ function readJournal(file: string) {
   return bytes === null ? null : decodeJournal(bytes.toString("utf8"));
 }
 
-function digest(text: string) {
-  return createHash("sha256").update(text).digest("hex");
-}
-
 /** The caller holds the same slug lock as save. The backup precedes the catalog write. */
 export function publishImport(options: {
   home: string;
@@ -40,7 +36,7 @@ export function publishImport(options: {
 }) {
   const { home, slug, target, previous, contents } = options;
   const file = journalPath(home, slug);
-  const migratedDigest = digest(contents);
+  const migratedDigest = sha256Hex(contents);
   const pending = readJournal(file);
 
   if (
@@ -62,8 +58,9 @@ export type CatalogMode = "preview" | "apply";
 
 export function rollbackCatalog(home: string, slug: string, mode: CatalogMode) {
   return registrySync("roll back catalog migration", () => {
-    const target = registrationPath(join(home, "loopies"), slug);
-    const file = journalPath(home, slug);
+    const canonicalHome = canonicalPath(home);
+    const target = registrationPath(canonicalPath(join(canonicalHome, "loopies")), slug);
+    const file = journalPath(canonicalHome, slug);
     const missing = { slug, status: "no_migration" } as const;
 
     const rollback = () => {
@@ -76,7 +73,7 @@ export function rollbackCatalog(home: string, slug: string, mode: CatalogMode) {
       const current = readCatalogText(target);
       const restored = current === journal.previous;
 
-      if (!restored && (current === null || digest(current) !== journal.migratedDigest)) {
+      if (!restored && (current === null || sha256Hex(current) !== journal.migratedDigest)) {
         throw new Error(
           `'${slug}' changed after migration. Keep the current entry and inspect '${file}'.`,
         );

@@ -110,7 +110,6 @@ test("retry backoff persists the deadline, does not dispatch early, increments t
     executionKey: f.dispatch.executionKey,
     attempt: 1,
     error: { code: "execution", message: "Temporary failure." },
-    exitCode: null,
     logs: [],
     at,
   });
@@ -240,7 +239,6 @@ for (const retryOnExit of [false, true]) {
       attempt: 1,
       at,
       error: { code: "exit", message: "Command exited with code 2" },
-      exitCode: 2,
       logs: [],
     });
 
@@ -269,7 +267,6 @@ test("graph retry delay caps at sixty seconds across repeated failures", () => {
       attempt,
       at: new Date(time).toISOString(),
       error: { code: "execution", message: "retry" },
-      exitCode: null,
       logs: [],
     });
 

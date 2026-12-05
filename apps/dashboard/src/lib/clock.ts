@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 
-/** The current time, ticking every `intervalMs` while the tab is visible. */
 export function useClock(intervalMs = 1000): number {
   const [now, setNow] = useState(Date.now);
 

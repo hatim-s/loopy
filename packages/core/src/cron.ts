@@ -1,18 +1,24 @@
+import { Result } from "effect";
+
 type CronField = { values: ReadonlySet<number>; restricted: boolean };
 
-type CronSchedule = {
-  minute: CronField;
-  hour: CronField;
-  dayOfMonth: CronField;
-  month: CronField;
-  dayOfWeek: CronField;
+type CronFields = {
+  minute: string;
+  hour: string;
+  dayOfMonth: string;
+  month: string;
+  dayOfWeek: string;
 };
+
+type CronSchedule = Record<keyof CronFields, CronField>;
+
+const DIGITS = /^\d+$/u;
 
 const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 
-export const CRON_WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const CRON_WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
-export const CRON_ALIASES = {
+const CRON_ALIASES = {
   "@hourly": "0 * * * *",
   "@daily": "0 0 * * *",
   "@weekly": "0 0 * * 0",
@@ -21,6 +27,28 @@ export const CRON_ALIASES = {
 } as const;
 
 export type CronAlias = keyof typeof CRON_ALIASES;
+
+export function parseUnsignedInt(text: string): number | undefined {
+  if (!DIGITS.test(text)) {
+    return undefined;
+  }
+
+  const value = Number(text);
+
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+export function parseWeekday(text: string): number | undefined {
+  const named = CRON_WEEKDAYS.indexOf(text.toLowerCase());
+
+  if (named >= 0) {
+    return named;
+  }
+
+  const value = parseUnsignedInt(text);
+
+  return value !== undefined && value <= 7 ? value : undefined;
+}
 
 export function cronAlias(expression: string): CronAlias | undefined {
   const name = expression.trim().toLowerCase();
@@ -34,55 +62,37 @@ const DAY_MS = 86_400_000;
 
 type FieldSpec = { name: string; min: number; max: number; names: string[] };
 
-function invalid(spec: FieldSpec, token: string): never {
-  throw new Error(
-    `Invalid ${spec.name} token '${token}'. Use a value, list, ascending range, or positive step within ${spec.min}-${spec.max}.`,
-  );
+function invalidMessage(spec: FieldSpec, token: string): string {
+  return `Invalid ${spec.name} token '${token}'. Use a value, list, ascending range, or positive step within ${spec.min}-${spec.max}.`;
 }
 
-function fieldValue(text: string, spec: FieldSpec, token: string): number {
+function fieldValue(text: string, spec: FieldSpec): number | undefined {
   const named = spec.names.indexOf(text.toLowerCase());
-  const value = named >= 0 ? named + spec.min : Number(text);
+  const value = named >= 0 ? named + spec.min : parseUnsignedInt(text);
 
-  if (
-    (named < 0 && !/^\d+$/u.test(text)) ||
-    !Number.isInteger(value) ||
-    value < spec.min ||
-    value > spec.max
-  ) {
-    invalid(spec, token);
-  }
-
-  return value;
+  return value !== undefined && value >= spec.min && value <= spec.max ? value : undefined;
 }
 
-function tokenValues(token: string, spec: FieldSpec): number[] {
+function parseToken(token: string, spec: FieldSpec): Result.Result<number[], string> {
   const [base = "", stepText, extra] = token.split("/");
-  const step = stepText === undefined ? 1 : Number(stepText);
+  const step = stepText === undefined ? 1 : parseUnsignedInt(stepText);
 
-  if (
-    extra !== undefined ||
-    (stepText !== undefined && !/^\d+$/u.test(stepText)) ||
-    !Number.isSafeInteger(step) ||
-    step < 1
-  ) {
-    invalid(spec, token);
+  if (extra !== undefined || step === undefined || step < 1) {
+    return Result.fail(invalidMessage(spec, token));
   }
 
   const bounds = base.split("-");
-  const start = base === "*" ? spec.min : fieldValue(bounds[0] ?? "", spec, token);
+  const start = base === "*" ? spec.min : fieldValue(bounds[0] ?? "", spec);
   let end = start;
 
   if (base === "*" || (bounds.length === 1 && stepText !== undefined)) {
     end = spec.max;
+  } else if (bounds.length === 2) {
+    end = fieldValue(bounds[1] ?? "", spec);
   }
 
-  if (bounds.length === 2) {
-    end = fieldValue(bounds[1] ?? "", spec, token);
-  }
-
-  if (bounds.length > 2 || start > end) {
-    invalid(spec, token);
+  if (bounds.length > 2 || start === undefined || end === undefined || start > end) {
+    return Result.fail(invalidMessage(spec, token));
   }
 
   const values: number[] = [];
@@ -91,47 +101,77 @@ function tokenValues(token: string, spec: FieldSpec): number[] {
     values.push(spec.name === "day-of-week" ? value % 7 : value);
   }
 
-  return values;
+  return Result.succeed(values);
 }
 
-function parseField(text: string, spec: FieldSpec): CronField {
-  return {
-    values: new Set(text.split(",").flatMap((token) => tokenValues(token, spec))),
-    restricted: !text.startsWith("*"),
-  };
+function parseField(text: string, spec: FieldSpec): Result.Result<CronField, string> {
+  const values = new Set<number>();
+
+  for (const token of text.split(",")) {
+    const parsed = parseToken(token, spec);
+
+    if (Result.isFailure(parsed)) {
+      return Result.fail(parsed.failure);
+    }
+
+    for (const value of parsed.success) {
+      values.add(value);
+    }
+  }
+
+  return Result.succeed({ values, restricted: !text.startsWith("*") });
 }
 
-/** The five raw fields of an expression, with an alias expanded. */
-export function cronFields(expression: string) {
+function splitCronFields(expression: string): Result.Result<CronFields, string> {
   const alias = cronAlias(expression);
   const expanded = alias === undefined ? expression : CRON_ALIASES[alias];
   const fields = expanded.trim().split(/\s+/u);
   const [minute, hour, dayOfMonth, month, dayOfWeek] = fields;
 
   if (fields.length !== 5 || !minute || !hour || !dayOfMonth || !month || !dayOfWeek) {
-    throw new Error(
+    return Result.fail(
       `Invalid cron expression '${expression}'. Provide five fields: minute hour day-of-month month day-of-week, or a supported alias.`,
     );
   }
 
-  return { minute, hour, dayOfMonth, month, dayOfWeek };
+  return Result.succeed({ minute, hour, dayOfMonth, month, dayOfWeek });
+}
+
+export function tryParseCron(expression: string) {
+  return Result.gen(function* () {
+    const fields = yield* splitCronFields(expression);
+
+    return {
+      fields,
+      schedule: {
+        minute: yield* parseField(fields.minute, { name: "minute", min: 0, max: 59, names: [] }),
+        hour: yield* parseField(fields.hour, { name: "hour", min: 0, max: 23, names: [] }),
+        dayOfMonth: yield* parseField(fields.dayOfMonth, {
+          name: "day-of-month",
+          min: 1,
+          max: 31,
+          names: [],
+        }),
+        month: yield* parseField(fields.month, { name: "month", min: 1, max: 12, names: MONTHS }),
+        dayOfWeek: yield* parseField(fields.dayOfWeek, {
+          name: "day-of-week",
+          min: 0,
+          max: 7,
+          names: CRON_WEEKDAYS,
+        }),
+      },
+    };
+  });
 }
 
 export function parseCron(expression: string): CronSchedule {
-  const { minute, hour, dayOfMonth, month, dayOfWeek } = cronFields(expression);
+  const parsed = tryParseCron(expression);
 
-  return {
-    minute: parseField(minute, { name: "minute", min: 0, max: 59, names: [] }),
-    hour: parseField(hour, { name: "hour", min: 0, max: 23, names: [] }),
-    dayOfMonth: parseField(dayOfMonth, { name: "day-of-month", min: 1, max: 31, names: [] }),
-    month: parseField(month, { name: "month", min: 1, max: 12, names: MONTHS }),
-    dayOfWeek: parseField(dayOfWeek, {
-      name: "day-of-week",
-      min: 0,
-      max: 7,
-      names: CRON_WEEKDAYS,
-    }),
-  };
+  if (Result.isFailure(parsed)) {
+    throw new Error(parsed.failure);
+  }
+
+  return parsed.success.schedule;
 }
 
 function wallTime(formatter: Intl.DateTimeFormat, timestamp: number): Date {
@@ -198,7 +238,7 @@ function* calendarCandidates(schedule: CronSchedule, start: Date, end: Date) {
   }
 }
 
-export function zoneFormatter(
+function zoneFormatter(
   timeZone: string,
   options: Intl.DateTimeFormatOptions = {},
 ): Intl.DateTimeFormat {
@@ -209,6 +249,15 @@ export function zoneFormatter(
       `Invalid time zone '${timeZone}'. Provide an IANA time zone such as 'Asia/Kolkata'.`,
     );
   }
+}
+
+export function validateTimeZone(timeZone: string): void {
+  zoneFormatter(timeZone);
+}
+
+export function validateSchedule(schedule: { cron: string; tz: string }): void {
+  parseCron(schedule.cron);
+  validateTimeZone(schedule.tz);
 }
 
 export function nextFire(expression: string, after: Date, timeZone: string): Date {

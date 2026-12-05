@@ -1,21 +1,19 @@
 import type { GraphRevisionView, LoopyView } from "@loopy/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Schema } from "effect";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { SourcePane } from "../components/code/source-pane";
 import { GraphPane } from "../components/graph/pane";
-import { loopyTarget } from "../components/loopy-select";
+import { LoopyHead } from "../components/loopies/loopy-head";
 import { NodeDetails } from "../components/run/node-panel";
 import { RunTable } from "../components/runs/run-table";
-import { CronReading, FireTime } from "../components/schedules/text";
-import { StartRunForm } from "../components/start-run-form";
-import { Icon } from "../components/ui/icon";
+import { Icon, type IconName } from "../components/ui/icon";
 import { Load, Note } from "../components/ui/load";
 import { PagerFoot } from "../components/ui/pager";
 import { useClock } from "../lib/clock";
 import { graphModel } from "../lib/graph";
 import { layoutGraph } from "../lib/graph-layout";
-import { loopyInWorkspace } from "../lib/loopy-table";
+import { loopyInWorkspace, loopyTarget } from "../lib/loopy-table";
 import { useNodeSelection } from "../lib/node-selection";
 import { useRunPages } from "../lib/pages";
 import { definitionMarks } from "../lib/run-marks";
@@ -35,12 +33,17 @@ export const Route = createFileRoute("/loopies/$slug")({
   component: LoopyPage,
 });
 
-function PaneToggle(props: { label: string; shown: boolean; onToggle: () => void }) {
-  const { label, shown, onToggle } = props;
+function PaneToggle(props: {
+  icon: IconName;
+  label: string;
+  shown: boolean;
+  onToggle: () => void;
+}) {
+  const { icon, label, shown, onToggle } = props;
 
   return (
     <button type="button" className="text-btn text-xs" aria-pressed={shown} onClick={onToggle}>
-      <Icon name={label === "Code" ? "code" : "graph"} size={14} />
+      <Icon name={icon} size={14} />
       {shown ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
     </button>
   );
@@ -71,11 +74,13 @@ function Definition({ loopy, graph }: { loopy: LoopyView; graph: GraphRevisionVi
   const toggles = (
     <span className="flex shrink-0 items-center">
       <PaneToggle
+        icon="code"
         label="Code"
         shown={showCode}
         onToggle={() => setPanes(showCode ? "graph" : "both")}
       />
       <PaneToggle
+        icon="graph"
         label="Graph"
         shown={showGraph}
         onToggle={() => setPanes(showGraph ? "code" : "both")}
@@ -159,96 +164,6 @@ function LoopyRuns({ loopy }: { loopy: LoopyView }) {
         )}
       </Load>
     </section>
-  );
-}
-
-function LoopyHead({ loopy, graph }: { loopy: LoopyView; graph: GraphRevisionView | null }) {
-  const [starting, setStarting] = useState(false);
-  const now = useClock();
-
-  const input =
-    loopy.input === "schema"
-      ? "JSON schema"
-      : Object.entries(loopy.input)
-          .map(([key, type]) => `${key}: ${type}`)
-          .join(", ") || "None";
-
-  return (
-    <header className="space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <div className="min-w-0">
-          <h1 className="flex flex-wrap items-center gap-2">
-            {loopy.slug}
-            <span className="pill pill-sm pill-outline">{loopy.scope}</span>
-            <span className="pill pill-sm pill-outline">{loopy.mode}</span>
-          </h1>
-          {loopy.description && <p className="lede">{loopy.description}</p>}
-          <p className="facts">
-            <span>
-              <span>Input</span>
-              <code>{input}</code>
-            </span>
-            <span>
-              <span>Schedule</span>
-              {loopy.schedule ? (
-                <span className="inline-flex items-baseline gap-2">
-                  <CronReading cron={loopy.schedule.cron} tz={loopy.schedule.tz} />
-                  {loopy.schedule.state === "declared" ? (
-                    <span className="text-muted">declared, not scheduled</span>
-                  ) : loopy.schedule.enabled ? (
-                    <FireTime at={loopy.schedule.nextFireAt} now={now} />
-                  ) : (
-                    <span className="text-muted">paused</span>
-                  )}
-                </span>
-              ) : (
-                "Manual"
-              )}
-            </span>
-            {graph && (
-              <>
-                <span>
-                  <span>Revision</span>
-                  <code>{graph.revision.slice(0, 8)}</code>
-                </span>
-                <span>
-                  <span>Nodes</span>
-                  {graph.graph.nodes.length}
-                </span>
-                {graph.graph.meta.secrets.length > 0 && (
-                  <span>
-                    <span>Secrets</span>
-                    <code>{graph.graph.meta.secrets.join(", ")}</code>
-                  </span>
-                )}
-              </>
-            )}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Link
-            to="/schedules"
-            search={{ workspace: loopy.workspace, slug: loopy.slug }}
-            className="btn"
-          >
-            {loopy.schedule?.state === "saved" ? "Edit schedule" : "Add schedule"}
-          </Link>
-          <button
-            type="button"
-            className="btn btn-primary"
-            aria-expanded={starting}
-            onClick={() => setStarting(!starting)}
-          >
-            Start run
-          </button>
-        </div>
-      </div>
-      {starting && (
-        <div className="panel max-w-xl p-4">
-          <StartRunForm key={loopy.slug} loopy={loopy} />
-        </div>
-      )}
-    </header>
   );
 }
 

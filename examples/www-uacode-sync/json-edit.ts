@@ -11,7 +11,7 @@ type Replacement = { start: number; end: number; text: string };
 
 // BOUNDARY: Asset JSON objects are validated before selecting fields.
 export function object(value: Json | undefined, location: string): JsonObject {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isObject(value)) {
     throw new Error(`Expected JSON object at ${location}. Correct the asset JSON before retrying.`);
   }
 

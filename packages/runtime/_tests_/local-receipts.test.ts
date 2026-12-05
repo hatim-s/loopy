@@ -155,13 +155,21 @@ test("competing local parents cannot give two trusted children the same effect",
   const f = await fixture();
   await writeFile(
     f.bundle,
-    'const {appendFile} = await import("node:fs/promises"); await appendFile("effect", "once\\n"); await Bun.sleep(100); console.log(42);',
+    'const {appendFile} = await import("node:fs/promises"); await appendFile("effect", "once\\n"); await Bun.write("started", "1"); while (!(await Bun.file("release").exists())) { await Bun.sleep(10); } console.log(42);',
   );
 
-  const outcomes = await Promise.allSettled([
+  const pending = Promise.allSettled([
     Effect.runPromise(f.executor.execute(f.key, 1, f.spec, new AbortController().signal)),
     Effect.runPromise(f.executor.execute(f.key, 1, f.spec, new AbortController().signal)),
   ]);
+
+  try {
+    await waitForFile(join(f.workspace, "started"));
+  } finally {
+    await writeFile(join(f.workspace, "release"), "release");
+  }
+
+  const outcomes = await pending;
 
   expect(
     outcomes.some(

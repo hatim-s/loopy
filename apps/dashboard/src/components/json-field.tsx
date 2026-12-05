@@ -7,7 +7,6 @@ export function useJsonText(initial: string) {
   return { text, setText, parsed: parseJsonInput(text) };
 }
 
-/** A JSON textarea that marks itself invalid and says so under the field. */
 export function JsonField(props: {
   label: string;
   noun: string;

@@ -1,18 +1,12 @@
-import type { LoopyView } from "@loopy/contract";
+import { loopyTarget } from "../lib/loopy-table";
 import { useLoopyRows } from "../lib/ui-data";
 
-/** A loopy is one slug in one workspace; a global definition is the same slug everywhere. */
-export type LoopyTarget = { slug?: string; workspace?: string };
-
-export function loopyTarget(loopy: LoopyView): LoopyTarget {
-  return { slug: loopy.slug, workspace: loopy.scope === "global" ? undefined : loopy.workspace };
-}
+type LoopyTarget = { slug?: string; workspace?: string };
 
 function targetKey(target: LoopyTarget): string {
   return target.slug === undefined ? "" : JSON.stringify([target.workspace ?? null, target.slug]);
 }
 
-/** A filter over every saved loopy; the empty option clears it. */
 export function LoopySelect(props: {
   value: LoopyTarget;
   onChange: (target: LoopyTarget) => void;

@@ -1,5 +1,6 @@
 import type { LoopyView, RunStatus } from "@loopy/contract";
 import { countTotal } from "./format";
+import { inFlightCount, successRate } from "./status";
 
 export const LOOPY_FILTERS = ["all", "scheduled", "failing", "active"] as const;
 
@@ -9,17 +10,11 @@ export const LOOPY_SORTS = ["attention", "name", "success", "runs", "next"] as c
 
 export type LoopySort = (typeof LOOPY_SORTS)[number];
 
-export function successRate(counts: LoopyView["counts"]): number | null {
-  const finished = counts.succeeded + counts.failed + counts.cancelled;
-
-  return finished === 0 ? null : counts.succeeded / finished;
-}
-
 const MATCH = {
   all: () => true,
   scheduled: (loopy) => nextFire(loopy) !== null,
   failing: (loopy) => loopy.lastRun?.status === "failed",
-  active: ({ counts }) => counts.running + counts.queued + counts.suspended + counts.pausing > 0,
+  active: ({ counts }) => inFlightCount(counts) > 0,
 } satisfies Record<LoopyFilter, (loopy: LoopyView) => boolean>;
 
 // Lower ranks need a person sooner: a failure, then work held or in flight, then the rest.
@@ -60,7 +55,7 @@ const COMPARE = {
   },
 } satisfies Record<LoopySort, (a: LoopyView, b: LoopyView) => number>;
 
-export type LoopyTableQuery = { q: string; show: LoopyFilter; sort: LoopySort; desc: boolean };
+type LoopyTableQuery = { q: string; show: LoopyFilter; sort: LoopySort; desc: boolean };
 
 /** Filters, counts per filter for the tabs, and sorted rows. The slug breaks every tie. */
 export function loopyTable(loopies: LoopyView[], query: LoopyTableQuery) {
@@ -104,4 +99,9 @@ export function loopyInWorkspace(
     rows.find((row) => row.slug === slug && row.workspace === workspace) ??
     rows.find((row) => row.slug === slug && row.scope === "global")
   );
+}
+
+/** A loopy is one slug in one workspace; a global definition is the same slug everywhere. */
+export function loopyTarget(loopy: LoopyView) {
+  return { slug: loopy.slug, workspace: loopy.scope === "global" ? undefined : loopy.workspace };
 }

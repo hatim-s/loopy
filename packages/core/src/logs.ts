@@ -13,9 +13,11 @@ export function limitLogs(logs: AttemptLog[]): AttemptLog[] {
       break;
     }
 
-    if (outputBytes(log) <= remaining) {
+    const size = outputBytes(log);
+
+    if (size <= remaining) {
       bounded.push(log);
-      bytes += outputBytes(log);
+      bytes += size;
       continue;
     }
 

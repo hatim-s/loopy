@@ -6,10 +6,8 @@ import { jsonSchema } from "./json";
 
 const dictionary = Schema.Record(Schema.String, Schema.mutableKey(jsonSchema));
 
-/** Commands without a declared timeout and every parser get this budget. */
 export const DEFAULT_TIMEOUT_MS = 300_000;
 
-/** Commands without a declared output cap and every code bundle may capture this much. */
 export const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 
 // Covers worker startup, bundle staging and receipt publication around the attempt's own budget.
@@ -44,14 +42,13 @@ export type ExecutionSpec = Schema.Schema.Type<typeof executionSpecSchema>;
 
 export type CommandSpec = Extract<ExecutionSpec, { kind: "command" }>;
 
-/** The outer deadline a host gives one attempt, shared by the local worker and sandbox admission. */
 export function attemptBudgetMs(spec: ExecutionSpec): number {
   const parse = spec.kind === "command" && spec.parse !== null ? spec.parse.timeoutMs : 0;
 
   return spec.timeoutMs + parse + ATTEMPT_GRACE_MS;
 }
 
-export const EXECUTION_ERROR_CODES = [
+const EXECUTION_ERROR_CODES = [
   "execution",
   "exit",
   "protocol",

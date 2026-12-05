@@ -13,7 +13,7 @@ export const eo = (a: number, b: number, v: number) => {
 };
 
 /** css cubic-bezier(x1,y1,x2,y2) as a function of progress, so svg motion can share the page ease. */
-export function bezier(x1: number, y1: number, x2: number, y2: number) {
+function bezier(x1: number, y1: number, x2: number, y2: number) {
   const A = (a: number, b: number) => 1 - 3 * b + 3 * a;
   const B = (a: number, b: number) => 3 * b - 6 * a;
   const C = (a: number) => 3 * a;
@@ -49,3 +49,19 @@ export function bezier(x1: number, y1: number, x2: number, y2: number) {
 export const EASE = bezier(0.2, 0.8, 0.2, 1);
 
 export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+export function onDebouncedResize(cb: () => void, delayMs = 120) {
+  let timer = 0;
+
+  const onResize = () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(cb, delayMs);
+  };
+
+  addEventListener("resize", onResize, { passive: true });
+
+  return () => {
+    clearTimeout(timer);
+    removeEventListener("resize", onResize);
+  };
+}

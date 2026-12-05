@@ -21,7 +21,15 @@ import {
 } from "../os";
 import { type ExecutionOptions, type PreparedExecution, prepareExecution } from "./prepare";
 import { bundleResult, commandResult, stoppedCode, stoppedResult } from "./protocol";
-import { alreadyStarted, FilesystemReceipts } from "./receipts";
+import { FilesystemReceipts } from "./receipts";
+
+const alreadyStarted = () =>
+  Effect.fail(
+    new ExecutorError({
+      operation: "execute",
+      cause: new Error("Execution already started. Reconcile its receipt."),
+    }),
+  );
 
 type Redact = PreparedExecution["redact"];
 

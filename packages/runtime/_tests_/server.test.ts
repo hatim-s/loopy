@@ -7,7 +7,6 @@ import {
   decodeBoundary,
   decodeEventBatch,
   ERROR_CODES,
-  ERROR_STATUS,
   type ErrorCode,
   errorBodySchema,
   type Json,
@@ -17,31 +16,13 @@ import {
   splitSseFrames,
 } from "@loopy/contract";
 import { log, loopy } from "@loopy/sdk";
-import { Effect, Scope } from "effect";
+import { Effect } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
-import { localDaemon, readDaemonFile, ServiceError } from "../src/local";
+import { readDaemonFile, ServiceError } from "../src/local";
 import { serveHttp } from "./fixtures/http-server";
 import { fixture, object, runFixture, save } from "./fixtures/project";
-import { daemonToken, serviceFixture } from "./fixtures/server";
+import { serviceFixture, startTestDaemon } from "./fixtures/server";
 import { fixtureStore } from "./fixtures/service-runtime";
-import { fixtureScope, onCleanup } from "./fixtures/test-scope";
-
-async function startDaemon(options: { home: string; cwd: string; port: number; assets?: string }) {
-  const store = await fixtureStore(options.home);
-
-  const daemon = await Effect.runPromise(
-    localDaemon({ concurrency: 4, assets: join(options.cwd, "assets"), ...options, store }).pipe(
-      Effect.provideService(Scope.Scope, fixtureScope()),
-    ),
-  );
-
-  onCleanup(async () => {
-    await Effect.runPromise(daemon.stop);
-    await Effect.runPromise(store.close());
-  });
-
-  return { url: await Effect.runPromise(daemon.start) };
-}
 
 test("API returns run records, step traces and cursor logs", async () => {
   const f = fixture(
@@ -58,9 +39,7 @@ test("API returns run records, step traces and cursor logs", async () => {
 
   await save(f);
   const run = await runFixture(f);
-  const server = await startDaemon({ home: f.home, cwd: f.cwd, port: 0 });
-  const url = new URL(server.url);
-  const token = daemonToken(url);
+  const { url, token } = await startTestDaemon(f);
   const headers = { Authorization: `Bearer ${token}` };
   const request = (path: string) => fetch(`${url.origin}/api${path}`, { headers });
   expect(await (await request(`/runs/${run.id}`)).json()).toMatchObject({
@@ -87,9 +66,7 @@ test("the daemon server requires its token and origin, serves pinned assets and 
   const assets = join(f.cwd, "assets");
   mkdirSync(assets);
   writeFileSync(join(assets, "index.html"), "original dashboard");
-  const server = await startDaemon({ home: f.home, cwd: f.cwd, assets, port: 0 });
-  const url = new URL(server.url);
-  const token = daemonToken(url);
+  const { url, token } = await startTestDaemon({ ...f, assets });
   const headers = { Authorization: `Bearer ${token}` };
 
   const rejections: [HeadersInit, number, ErrorCode][] = [
@@ -126,9 +103,7 @@ test("API distinguishes invalid cursors from registry failures", async () => {
   const f = fixture(loopy("server-errors", { input: {}, run: () => 1 }));
   await save(f);
   const run = await runFixture(f);
-  const server = await startDaemon({ home: f.home, cwd: f.cwd, port: 0 });
-  const url = new URL(server.url);
-  const token = daemonToken(url);
+  const { url, token } = await startTestDaemon(f);
   const headers = { Authorization: `Bearer ${token}` };
 
   for (const path of [`/api/runs/${run.id}/logs?after=bad`, "/api/runs?limit=300"]) {
@@ -158,9 +133,7 @@ test("API returns the contract snapshot, rejects unknown query keys and keeps cu
 
   await save(f);
   const run = await runFixture(f);
-  const server = await startDaemon({ home: f.home, cwd: f.cwd, port: 0 });
-  const url = new URL(server.url);
-  const token = daemonToken(url);
+  const { url, token } = await startTestDaemon(f);
   const headers = { Authorization: `Bearer ${token}` };
   const path = `${url.origin}/api/runs/${run.id}`;
   const full = object(await (await fetch(path, { headers })).text());
@@ -181,11 +154,10 @@ test("contract routes start, snapshot, resume and cancel without exposing owner 
   );
   await Effect.runPromise(initialStore.close());
   const initial = { id: "initial" };
-  const server = await startDaemon({ ...f, port: 0 });
-  const url = new URL(server.url);
+  const { url, token } = await startTestDaemon(f);
 
   const headers = {
-    Authorization: `Bearer ${daemonToken(url)}`,
+    Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
   };
 
@@ -238,8 +210,8 @@ test("SPA routes fall back to pinned index but missing files stay 404", async ()
   const assets = join(f.cwd, "assets");
   mkdirSync(assets);
   writeFileSync(join(assets, "index.html"), "SPA");
-  const server = await startDaemon({ ...f, port: 0, assets });
-  const origin = new URL(server.url).origin;
+  const { url } = await startTestDaemon({ ...f, assets });
+  const origin = url.origin;
   expect(await (await fetch(`${origin}/runs/some-run`)).text()).toBe("SPA");
   expect((await fetch(`${origin}/missing.js`)).status).toBe(404);
   expect((await fetch(`${origin}/api/missing`)).status).toBe(401);
@@ -254,8 +226,8 @@ test("native definition routes return 404 for absence and 500 for corrupt saved 
   const f = fixture(loopy("corrupt-definition", { input: {}, run: () => 1 }));
   await save(f);
   writeFileSync(join(f.home, "loopies", "corrupt-definition.json"), "{invalid");
-  const server = await startDaemon({ ...f, port: 0 });
-  const origin = new URL(server.url).origin;
+  const { url } = await startTestDaemon(f);
+  const origin = url.origin;
   const headers = { Authorization: `Bearer ${readDaemonFile(f.home)!.token}` };
 
   for (const slug of ["absent", "corrupt-definition"]) {
@@ -311,11 +283,29 @@ test("service error codes serialize with their HTTP status", async () => {
   const { request } = serveHttp({ service, store, cwd: f.cwd });
   const snapshot = spyOn(service, "runSnapshot");
 
+  const expectedStatus: Record<ErrorCode, number> = {
+    not_yet: 501,
+    not_found: 404,
+    unknown_hook: 404,
+    not_claimable: 409,
+    conflict: 409,
+    owned_elsewhere: 409,
+    bad_request: 400,
+    invalid_schedule: 400,
+    stale_cursor: 410,
+    unauthorized: 401,
+    forbidden: 403,
+    internal: 500,
+    invalid_cron: 400,
+    invalid_timezone: 400,
+    invalid_schedule_input: 400,
+  };
+
   try {
     for (const code of ERROR_CODES) {
       snapshot.mockReturnValue(Effect.fail(new ServiceError(code)));
       const response = await request("/runs/run");
-      expect(response.status).toBe(ERROR_STATUS[code]);
+      expect(response.status).toBe(expectedStatus[code]);
       expect(decodeBoundary(errorBodySchema)(await response.json()).error.code).toBe(code);
     }
   } finally {
@@ -398,9 +388,7 @@ test("schedule PUT publishes a saved SSE frame", async () => {
 
 test("cursor endpoint bootstraps an empty dashboard and follows new events", async () => {
   const f = fixture(loopy("cursor", { input: {}, run: () => 1 }));
-  const server = await startDaemon({ home: f.home, cwd: f.cwd, port: 0 });
-  const url = new URL(server.url);
-  const token = daemonToken(url);
+  const { url, token } = await startTestDaemon(f);
   const headers = { Authorization: `Bearer ${token}` };
   const request = () => fetch(`${url.origin}/api/cursor`, { headers });
   const response = await request();

@@ -18,7 +18,7 @@ import { eventStream } from "./events";
 import type { Service } from "./service";
 
 // BOUNDARY: Route endpoints encode responses through their schema before calling this.
-export function json(data: unknown, status = 200): Response {
+function json(data: unknown, status = 200): Response {
   return Response.json(data, {
     status,
     headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
@@ -35,7 +35,6 @@ export type RouteDependencies = {
   store: Pick<Store, "nextWakeAt"> & Pick<DashboardReader, "runningCount"> & EventReader;
   /** The workspace a request means when it names none. */
   cwd: string;
-  /** The largest request body a route reads. */
   maxBodyBytes: number;
   daemon: Pick<DaemonView, "pid" | "startedAt" | "concurrency">;
 };
@@ -183,11 +182,9 @@ export function apiRoutes({
       service.resolveNamedHook(params.id, params.name, body.payload),
     ),
     endpoint(routes.putLoopy, ({ params: { slug }, body }) => service.putLoopy(slug, body)),
-    endpoint(routes.graph, ({ params: { slug }, workspace }) => service.graph(slug, workspace)),
+    endpoint(routes.graph, ({ params: { slug } }) => service.graph(slug)),
     endpoint(routes.runGraph, ({ params: { id } }) => service.runGraph(id)),
-    endpoint(routes.source, ({ params: { slug }, workspace }) =>
-      service.loopySource(slug, workspace),
-    ),
+    endpoint(routes.source, ({ params: { slug } }) => service.loopySource(slug)),
     endpoint(routes.runSource, ({ params: { id } }) => service.runSource(id)),
     endpoint(routes.overview, ({ query }) => service.overview(query)),
     endpoint(routes.executions, ({ params: { id }, query }) => service.executions(id, query)),
@@ -270,8 +267,23 @@ function match(pattern: string, path: string): Record<string, string> | undefine
   return Object.fromEntries(pairs);
 }
 
-export async function dispatch(table: ReturnType<typeof apiRoutes>, request: Request, url: URL) {
-  const path = decodeURIComponent(url.pathname);
+export async function dispatch(
+  table: ReturnType<typeof apiRoutes>,
+  request: Request,
+  url: URL,
+  decodedPath?: string,
+) {
+  let path: string;
+
+  try {
+    path = decodedPath ?? decodeURIComponent(url.pathname);
+  } catch (error) {
+    if (error instanceof URIError) {
+      return errorResponse("bad_request", "The request path has invalid percent-encoding.");
+    }
+
+    throw error;
+  }
 
   for (const route of table) {
     const params = match(route.path, path);

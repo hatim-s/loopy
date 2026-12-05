@@ -81,7 +81,7 @@ function SchedulesPage() {
   ];
 
   const schedules = useSchedules(workspace);
-  const scoped = useLoopyRows(workspace ?? undefined);
+  const scoped = useLoopyRows(workspace);
   const now = useClock();
   const [show, setShow] = useState<Show>("all");
   const slug = search.slug;

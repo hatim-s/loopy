@@ -56,7 +56,7 @@ export function syncDirectory(directory: string): void {
 }
 
 /** Creates a new file with complete, synced bytes. Fails with EEXIST when the path exists. */
-export function writeExclusive(path: string, contents: string | Uint8Array, mode: number): void {
+function writeExclusive(path: string, contents: string | Uint8Array, mode: number): void {
   const fd = openSync(
     path,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,

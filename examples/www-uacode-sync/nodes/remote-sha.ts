@@ -1,4 +1,5 @@
 import type { ParserInput } from "loopy";
+import { isGitSha } from "../sha";
 
 export default function parseRemoteSha({ exitCode, stdout, stderr }: ParserInput) {
   if (exitCode !== 0) {
@@ -11,7 +12,7 @@ export default function parseRemoteSha({ exitCode, stdout, stderr }: ParserInput
 
   const sha = stdout.trim();
 
-  if (!/^[0-9a-f]{40}$/.test(sha)) {
+  if (!isGitSha(sha)) {
     throw new Error(
       "GitHub returned an invalid commit SHA. Verify the requested repository and ref.",
     );

@@ -14,6 +14,30 @@ import { DASHBOARD_ASSETS, daemonCommand } from "../entry";
 import { cliIO, cliSync } from "../errors";
 import { printJson, printLine, report } from "../output";
 
+export function portOption(description: string): {
+  readonly type: "integer";
+  readonly value: "port";
+  readonly min: 0;
+  readonly max: 65535;
+  readonly description: string;
+};
+export function portOption(
+  description: string,
+  defaultValue: number,
+): {
+  readonly type: "integer";
+  readonly value: "port";
+  readonly min: 0;
+  readonly max: 65535;
+  readonly default: number;
+  readonly description: string;
+};
+export function portOption(description: string, defaultValue?: number) {
+  const base = { type: "integer", value: "port", min: 0, max: 65535, description } as const;
+
+  return defaultValue === undefined ? base : { ...base, default: defaultValue };
+}
+
 export const DAEMON_OPTIONS = {
   concurrency: {
     type: "integer",
@@ -22,14 +46,7 @@ export const DAEMON_OPTIONS = {
     default: 4,
     description: "Runs executed at the same time.",
   },
-  port: {
-    type: "integer",
-    value: "port",
-    min: 0,
-    max: 65535,
-    default: DEFAULT_PORT,
-    description: "Dashboard and API port; 0 picks a free port.",
-  },
+  port: portOption("Dashboard and API port; 0 picks a free port.", DEFAULT_PORT),
   "lease-ms": {
     type: "integer",
     value: "ms",
@@ -38,7 +55,7 @@ export const DAEMON_OPTIONS = {
   },
 } as const satisfies Options;
 
-type ForegroundOptions = Pick<Context, "home" | "cwd"> & {
+type ForegroundOptions = Context & {
   port: number;
   concurrency: number;
   leaseMs: number | undefined;

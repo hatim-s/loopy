@@ -6,6 +6,14 @@ export function unexpected(command: string, line: string): never {
   );
 }
 
+export function required(value: string | undefined, cmd: string, line: string): string {
+  if (!value) {
+    unexpected(cmd, line);
+  }
+
+  return value;
+}
+
 export function lines(stdout: string): string[] {
   return stdout === "" ? [] : stdout.replace(/\n$/, "").split("\n");
 }

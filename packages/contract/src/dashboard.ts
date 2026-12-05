@@ -14,8 +14,6 @@ import { Effect, Schema, SchemaGetter, SchemaIssue } from "effect";
 import { decodeBoundary, isoDateTime, pageLimit, queryCounter, queryNumber } from "./codec";
 import { DEFAULT_PAGE_SIZE } from "./limits";
 
-const iso = isoDateTime;
-
 const limit = pageLimit(DEFAULT_PAGE_SIZE);
 
 const numericCursor = Schema.optional(queryCounter);
@@ -24,13 +22,13 @@ export const runFilterFields = {
   slug: Schema.optional(Schema.String),
   workspace: Schema.optional(Schema.String),
   status: Schema.optional(runStatusSchema),
-  from: Schema.optional(iso),
-  to: Schema.optional(iso),
+  from: Schema.optional(isoDateTime),
+  to: Schema.optional(isoDateTime),
 };
 
 export const statusCountsSchema = Schema.Record(runStatusSchema, Schema.mutableKey(counter));
 
-export const nodeCountsSchema = Schema.Record(
+const nodeCountsSchema = Schema.Record(
   Schema.Literals(NODE_RUN_STATUSES),
   Schema.mutableKey(Schema.optionalKey(counter)),
 );
@@ -99,7 +97,7 @@ export const scopeItemsPageSchema = struct({
   next: Schema.NullOr(counter),
 });
 
-export const MAX_OVERVIEW_BUCKETS = 744;
+const MAX_OVERVIEW_BUCKETS = 744;
 
 export function overviewBucketCount(window: { from: string; to: string; bucketSeconds: number }) {
   return Math.ceil(
@@ -109,8 +107,8 @@ export function overviewBucketCount(window: { from: string; to: string; bucketSe
 
 export const overviewQuerySchema = struct({
   ...runFilterFields,
-  from: iso,
-  to: iso,
+  from: isoDateTime,
+  to: isoDateTime,
   bucketSeconds: queryNumber
     .check(Schema.isInt())
     .check(Schema.isGreaterThanOrEqualTo(60))
@@ -127,11 +125,13 @@ export const overviewQuerySchema = struct({
 );
 
 export const overviewSchema = struct({
-  from: iso,
-  to: iso,
+  from: isoDateTime,
+  to: isoDateTime,
   bucketSeconds: Schema.Finite,
   counts: statusCountsSchema,
-  buckets: Schema.Array(struct({ at: iso, counts: statusCountsSchema })).pipe(Schema.mutable),
+  buckets: Schema.Array(struct({ at: isoDateTime, counts: statusCountsSchema })).pipe(
+    Schema.mutable,
+  ),
 });
 
 const feedFilterFields = {
@@ -143,29 +143,27 @@ const feedFilterFields = {
   nodeId: Schema.optional(Schema.String),
 };
 
+const exclusiveCursorFilter = Schema.makeFilter(
+  (query: { readonly before?: number; readonly after?: number }) =>
+    query.before === undefined || query.after === undefined,
+  { message: "Use before or after, not both." },
+);
+
 export const globalLogsQuerySchema = struct({
   ...feedFilterFields,
   level: Schema.optional(Schema.Literals(LOG_LEVELS)),
   text: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
   executionKey: Schema.optional(Schema.String),
-}).check(
-  Schema.makeFilter((query) => query.before === undefined || query.after === undefined, {
-    message: "Use before or after, not both.",
-  }),
-);
+}).check(exclusiveCursorFilter);
 
 export const eventHistoryQuerySchema = struct({
   ...feedFilterFields,
   entity: Schema.optional(Schema.Literals(RUNTIME_EVENT_ENTITIES)),
   kind: Schema.optional(Schema.String),
   txn: Schema.optional(Schema.String),
-}).check(
-  Schema.makeFilter((query) => query.before === undefined || query.after === undefined, {
-    message: "Use before or after, not both.",
-  }),
-);
+}).check(exclusiveCursorFilter);
 
-export const logSummarySchema = struct({
+const logSummarySchema = struct({
   id: positiveInt,
   runId: Schema.String,
   slug: Schema.String,
@@ -179,7 +177,7 @@ export const logSummarySchema = struct({
   dataBytes: counter,
 });
 
-export const eventSummarySchema = struct({
+const eventSummarySchema = struct({
   sequence: positiveInt,
   at: Schema.String,
   txn: Schema.String,
@@ -234,12 +232,12 @@ export type LogSummaryView = Schema.Schema.Type<typeof logSummarySchema>;
 
 export type EventSummaryView = Schema.Schema.Type<typeof eventSummarySchema>;
 
-export const scheduleSummarySchema = struct({
+const scheduleSummarySchema = struct({
   workspace: Schema.String,
   slug: Schema.String,
   cron: Schema.String,
   tz: Schema.String,
-  nextFireAt: iso,
+  nextFireAt: isoDateTime,
 });
 
 export const scheduleOverviewSchema = struct({

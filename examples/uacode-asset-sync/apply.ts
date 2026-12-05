@@ -16,7 +16,7 @@ import {
 } from "loopy";
 import { codexExec } from "../codex";
 import { readRetry, readTimeout, writeRetry, writeTimeout } from "../options";
-
+import { createUacodePr } from "../uacode-pr";
 import { pushUacode } from "../uacode-push";
 import { createWorktree, removeWorktree, reserveWorktree } from "../worktree";
 
@@ -52,30 +52,7 @@ const publish = subgraph(
       format("--force-with-lease=refs/heads/{branchName}:", { branchName }),
     );
 
-    const result = sh(
-      [
-        "gh",
-        "pr",
-        "create",
-        "--repo",
-        "unify-apps/uacode",
-        "--base",
-        baseRef,
-        "--head",
-        branchName,
-        "--title",
-        title,
-        "--body",
-        body,
-      ],
-      { cwd, label: "create-pr", retry: writeRetry, timeout: writeTimeout },
-    );
-
-    return code("check-pr-url", {
-      in: { stdout: result.get("stdout") },
-      out: { kind: "value", type: "string" },
-      module: "../check-uacode-pr-url.ts",
-    });
+    return createUacodePr({ cwd, base: baseRef, head: branchName, title, body });
   },
 );
 

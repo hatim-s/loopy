@@ -1,3 +1,4 @@
+import { DEFAULT_PORT } from "@loopy/contract";
 import { errorResponse } from "../../service";
 
 /**
@@ -8,7 +9,7 @@ export function rejectForeign(request: Request, origin: string): Response | unde
   const url = new URL(request.url);
 
   const namedDashboard =
-    origin === "http://127.0.0.1:4310" && url.origin === "http://loopy.localhost";
+    origin === `http://127.0.0.1:${DEFAULT_PORT}` && url.origin === "http://loopy.localhost";
 
   if ((!namedDashboard && url.origin !== origin) || request.headers.get("host") !== url.host) {
     return errorResponse("forbidden", "Invalid host.");

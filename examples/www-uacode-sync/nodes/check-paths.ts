@@ -1,7 +1,8 @@
+import { type DiffEntry, diffPaths } from "../../diff-paths";
 import { targetFiles } from "../sync";
 
-export default function checkPaths({ diff }: { diff: { path: string; from?: string }[] }) {
-  const paths = diff.flatMap((file) => (file.from ? [file.from, file.path] : [file.path]));
+export default function checkPaths({ diff }: { diff: DiffEntry[] }) {
+  const paths = diffPaths(diff);
 
   if (paths.some((path) => !targetFiles.includes(path))) {
     throw new Error(

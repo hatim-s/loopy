@@ -1,6 +1,9 @@
-import type { SourceArtifact } from "@loopy/contract";
-import type { DiagnosticCode, Graph, NodeId } from "@loopy/core";
+import type { PutLoopyBody, SourceArtifact } from "@loopy/contract";
+import type { DiagnosticCode, Graph } from "@loopy/core";
 import type { CallSyntax } from "@loopy/sdk/graph-host";
+
+/** The only module specifier that binds trusted builder calls in author source. */
+export const SDK_SPECIFIER = "loopy";
 
 export type CompilerDiagnosticCode =
   | DiagnosticCode
@@ -38,7 +41,7 @@ export type CompilerDiagnostic = {
   column: number;
 };
 
-export type Bundle = { nodeId: NodeId; bundleHash: string; bytes: Uint8Array<ArrayBuffer> };
+export type Bundle = PutLoopyBody["bundles"][number];
 
 export type CompileResult =
   | {

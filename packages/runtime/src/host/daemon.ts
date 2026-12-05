@@ -1,6 +1,7 @@
 import type { RunRecord, Store } from "@loopy/core";
 import { Cause, Clock, Deferred, Effect, Queue, Scope, Semaphore } from "effect";
 import { activateRun, type Prepare } from "./daemon-activation";
+import { clockIso } from "./helpers";
 import { ActivationPool } from "./pool";
 import { fireDueSchedules, type ScheduleFiringOptions } from "./schedules";
 import { subscribeStore } from "./subscription";
@@ -78,8 +79,8 @@ export const makeDaemon = (options: DaemonOptions) =>
         return 0;
       }
 
-      const time = yield* Clock.currentTimeMillis;
-      const now = new Date(time).toISOString();
+      const now = yield* clockIso;
+      const time = Date.parse(now);
 
       if (time >= nextPruneAt) {
         yield* store.pruneEvents(now);

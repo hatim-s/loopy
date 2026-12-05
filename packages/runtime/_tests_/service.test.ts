@@ -545,9 +545,7 @@ test("run graphs stay pinned to the revision each run started on", async () => {
     revision: first.revision,
     graph: graphView(first.graph),
   });
-  expect(
-    decodeBoundary(routes.graph.response)(await onClock(service.graph("service", root))),
-  ).toEqual({
+  expect(decodeBoundary(routes.graph.response)(await onClock(service.graph("service")))).toEqual({
     revision: second.revision,
     graph: graphView(second.graph),
   });
@@ -609,7 +607,7 @@ test("a global slug has one owner and runs in the requested directory", async ()
   mkdirSync(join(child, ".loopy", "loopies"), { recursive: true });
   const nested = join(child, "nested");
   mkdirSync(nested);
-  const { revision } = await onClock(service.graph("service", nested));
+  const { revision } = await onClock(service.graph("service"));
   const otherSource = await compiledBody("service", join(child, "another.ts"));
 
   await expect(onClock(service.putLoopy("service", otherSource))).rejects.toMatchObject({

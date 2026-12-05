@@ -53,7 +53,7 @@ function claimDaemonHome(home: string) {
   return lock.release;
 }
 
-const composeDaemon = (options: DaemonOptions, scopeOwnsLock: boolean) =>
+const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
   Effect.gen(function* () {
     const registry = yield* Registry.make(options.home).pipe(
       Effect.mapError(
@@ -101,7 +101,7 @@ const composeDaemon = (options: DaemonOptions, scopeOwnsLock: boolean) =>
         }).pipe(Effect.mapError((cause) => new PreparationError({ cause }))),
     });
 
-    const service = makeLocalService({ home: options.home, store: options.store });
+    const service = makeLocalService({ home: options.home, store: options.store, registry });
 
     const startedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
     const token = crypto.randomUUID();
@@ -122,9 +122,7 @@ const composeDaemon = (options: DaemonOptions, scopeOwnsLock: boolean) =>
             throw new Error("This daemon has stopped. Create a new daemon scope.");
           }
 
-          if (!scopeOwnsLock) {
-            releaseLock = claimDaemonHome(options.home);
-          }
+          releaseLock = claimLock?.();
 
           // Discovery is published after the listener binds, so it always names a live port.
           server = startServer({
@@ -147,10 +145,10 @@ const composeDaemon = (options: DaemonOptions, scopeOwnsLock: boolean) =>
 
           stopped = true;
 
-          return Effect.acquireUseRelease(
-            Effect.void,
-            () => Effect.fail(error),
-            () => Effect.andThen(closeListener, unlock).pipe(Effect.orDie),
+          return Effect.fail(error).pipe(
+            Effect.ensuring(
+              closeListener.pipe(Effect.ensuring(unlock.pipe(Effect.orDie)), Effect.orDie),
+            ),
           );
         }),
       );
@@ -194,11 +192,7 @@ const composeDaemon = (options: DaemonOptions, scopeOwnsLock: boolean) =>
         Effect.gen(function* () {
           stopped = true;
           // Stop accepting requests before joining workers and releasing the database.
-          yield* Effect.acquireUseRelease(
-            Effect.void,
-            () => closeListener,
-            () => daemon.stop,
-          );
+          yield* closeListener.pipe(Effect.ensuring(daemon.stop));
           yield* removeDiscovery;
           yield* unlock;
         }),
@@ -218,7 +212,8 @@ const composeDaemon = (options: DaemonOptions, scopeOwnsLock: boolean) =>
   });
 
 /** Compose a daemon with a caller-owned store. The daemon scope closes before the store scope. */
-export const localDaemon = (options: DaemonOptions) => composeDaemon(options, false);
+export const localDaemon = (options: DaemonOptions) =>
+  composeDaemon(options, () => claimDaemonHome(options.home));
 
 /** The foreground owner holds the home lock from before SQLite migration until the store closes. */
 export const runLocalDaemon = (
@@ -239,7 +234,7 @@ export const runLocalDaemon = (
         (release) => Effect.sync(release),
       );
       const store = yield* openRunStore(options.home, { leaseMs: options.leaseMs });
-      const daemon = yield* composeDaemon({ ...options, store }, true);
+      const daemon = yield* composeDaemon({ ...options, store });
       onStarted(yield* daemon.start);
       yield* daemon.run;
     }),

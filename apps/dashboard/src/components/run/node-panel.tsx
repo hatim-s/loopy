@@ -1,5 +1,6 @@
-import type { NodeRun, ScopeCountsView } from "@loopy/contract";
+import { executionKeyString, type NodeRun, type ScopeCountsView } from "@loopy/contract";
 import type { ReactNode } from "react";
+import { scopeKey } from "../../lib/format";
 import type { GraphNodeModel } from "../../lib/graph";
 import { nodeFacts } from "../../lib/node-facts";
 import { useExecutions } from "../../lib/pages";
@@ -12,20 +13,11 @@ import { StatusPill } from "../ui/status";
 import { ExecutionCard } from "./execution-card";
 import { type ItemPicker, ItemStrip, MapItems } from "./map-items";
 
-function Section({
-  title,
-  aside,
-  children,
-}: {
-  title: string;
-  aside?: ReactNode;
-  children: ReactNode;
-}) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2 border-t border-line px-4 py-3 first:border-t-0">
       <div className="flex items-baseline gap-2">
         <h3 className="text-xs font-semibold text-muted">{title}</h3>
-        <span className="ml-auto">{aside}</span>
       </div>
       {children}
     </section>
@@ -51,7 +43,7 @@ function Executions(props: {
           <div className="grid gap-2">
             {page.rows.map((row) => (
               <ExecutionCard
-                key={JSON.stringify(row.execution.key.scope)}
+                key={executionKeyString(row.execution.key)}
                 runId={runId}
                 row={row}
                 now={now}
@@ -147,7 +139,6 @@ function Header({
   );
 }
 
-/** A saved definition's node: its settings only. */
 export function NodeDetails({ node, onClose }: { node: GraphNodeModel; onClose: () => void }) {
   return (
     <aside aria-label={`Node ${node.title}`} className="flex min-h-0 flex-1 flex-col">
@@ -222,7 +213,7 @@ export function RunNodePanel(props: {
             title={scope.length > 0 ? `Execution in item #${scope.at(-1)?.index}` : "Execution"}
           >
             <Executions
-              key={JSON.stringify(scope)}
+              key={scopeKey(scope)}
               runId={runId}
               nodeId={node.id}
               scope={scope}

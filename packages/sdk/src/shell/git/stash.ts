@@ -1,5 +1,5 @@
 import { builtin, PATHS } from "../builtin";
-import { parseStashList } from "../parse/git";
+import { GIT_STASH_FORMAT, parseStashList } from "../parse/git";
 
 export const stash = {
   push: builtin({
@@ -23,7 +23,7 @@ export const stash = {
   }),
   list: builtin(
     {
-      preset: { flags: { format: "%gd%x00%H%x00%gs" } },
+      preset: { flags: { format: GIT_STASH_FORMAT } },
       program: "git",
       path: ["stash", "list"],
       flags: {

@@ -5,7 +5,7 @@ import { errorMessage } from "@loopy/core";
 import { Effect } from "effect";
 import { CommandExecutionError } from "./command-error";
 
-const KILL_GRACE_MS = 5000;
+export const KILL_GRACE_MS = 5000;
 
 const PIPE_DRAIN_MS = 250;
 
@@ -24,7 +24,7 @@ export type SpawnOptions = {
   signal?: AbortSignal;
 };
 
-export function emptyOutput(): ParserInput {
+function emptyOutput(): ParserInput {
   return { stdout: "", stderr: "", exitCode: -1 };
 }
 

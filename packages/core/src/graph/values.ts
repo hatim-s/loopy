@@ -12,7 +12,6 @@ export type NodeId = Brand<string, "NodeId">;
 
 export type RefId = Brand<string, "RefId">;
 
-// The compiler reserves 'input' as the graph's external-input binding.
 export const INPUT_REF = "input";
 
 // BOUNDARY: Graph ids are branded only after the wire has supplied nonempty strings.
@@ -108,26 +107,24 @@ export const outputSchema = Schema.Union([
 
 export type OutSchema = Schema.Schema.Type<typeof outputSchema>;
 
+export type Value = Ref | Json;
+
 // 'ref' is reserved in object values so malformed references cannot pass as JSON literals.
-const literalSchema: Schema.Codec<Json> = Schema.suspend(() =>
+export const valueSchema: Schema.Codec<Value> = Schema.suspend(() =>
   Schema.Union([
     Schema.Null,
     Schema.Boolean,
     Schema.Finite,
     Schema.String,
     refSchema,
-    Schema.Array(literalSchema).pipe(Schema.mutable),
-    graphRecord(Schema.mutableKey(literalSchema)).check(
+    Schema.Array(valueSchema).pipe(Schema.mutable),
+    graphRecord(Schema.mutableKey(valueSchema)).check(
       Schema.makeFilter((value) => !Object.hasOwn(value, "ref"), {
         message: "Supply a reference with a nonempty ref and a string path array.",
       }),
     ),
   ]),
 );
-
-export const valueSchema = Schema.Union([refSchema, literalSchema]);
-
-export type Value = Schema.Schema.Type<typeof valueSchema>;
 
 export const formatOperandSchema = Schema.Union([
   Schema.String,

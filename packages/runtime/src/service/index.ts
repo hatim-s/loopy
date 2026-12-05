@@ -14,6 +14,6 @@ export {
   WorkspaceError,
 } from "./registry";
 
-export { apiRoutes, dispatch, errorResponse, json, type RouteDependencies } from "./routes";
+export { apiRoutes, dispatch, errorResponse, type RouteDependencies } from "./routes";
 
 export { makeService, type Service } from "./service";

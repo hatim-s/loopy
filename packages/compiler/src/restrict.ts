@@ -6,17 +6,14 @@ import { diagnostic, syntaxErrors } from "./diagnostic";
 import { AuthorDiagnostics, authorFailure, authorSource, type CompilationError } from "./errors";
 import { checkCodeModule } from "./module";
 import { modulePath } from "./module-imports";
-import { graphModulePath } from "./source-paths";
+import { applyTextEdits, graphModulePath } from "./source-paths";
 import { DEFAULT_LOOPY, declarations, inspectStatements } from "./statements";
-import type { AuthorModule, CompilerDiagnostic } from "./types";
-
-/** The only module specifier that binds trusted builder calls in author source. */
-export const SDK_SPECIFIER = "loopy";
+import { type AuthorModule, type CompilerDiagnostic, SDK_SPECIFIER } from "./types";
 
 type Inspection = {
   modules: Map<string, AuthorModule>;
-  /** Modules whose imports are still being inspected, which an import back to them would cycle. */
   visiting: Set<string>;
+  seenCodeModules: Set<string>;
   diagnostics: CompilerDiagnostic[];
   scopes: Map<string, Scope>;
   entry: string;
@@ -151,18 +148,17 @@ function inspectModule(
     }
 
     for (const module of context.modules) {
-      yield* checkCodeModule(module.path, diagnostics);
+      yield* checkCodeModule(module.path, diagnostics, state.seenCodeModules);
     }
 
-    const evaluated = context.modules
-      .sort((a, b) => b.start - a.start)
-      .reduce(
-        (text, module) =>
-          text.slice(0, module.start) +
-          JSON.stringify(graphModulePath(state.entry, module.path)) +
-          text.slice(module.end),
-        source,
-      );
+    const evaluated = applyTextEdits(
+      source,
+      context.modules.map((module) => ({
+        start: module.start,
+        end: module.end,
+        text: JSON.stringify(graphModulePath(state.entry, module.path)),
+      })),
+    );
 
     modules.set(file, { file, source, evaluated, sourceCalls: context.sourceCalls });
     scopes.set(file, scope);
@@ -177,6 +173,7 @@ export const restrict = Effect.fn(function* (file: string) {
   yield* inspectModule(file, {
     modules,
     visiting: new Set(),
+    seenCodeModules: new Set(),
     diagnostics,
     scopes: new Map(),
     entry: file,

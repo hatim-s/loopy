@@ -5,11 +5,13 @@ import {
   type CommandSpec,
   type ExecutionResult,
   isString,
-  limitLogs,
   type ParserInput,
 } from "@loopy/core";
-import type { CommandExecutionError } from "../os";
-import { redactValue } from "./redact";
+import { type CommandExecutionError, redactValue } from "../os";
+
+const decodeAttemptLog = decodeJson(attemptLogSchema);
+
+const decodeOutputJson = decodeJson(jsonSchema);
 
 type Redact = (text: string, truncated?: boolean) => string;
 
@@ -52,7 +54,6 @@ export function runnerSource(module: string, exportName: string, kind: "code" | 
   `;
 }
 
-/** The next step after a command exits: a final result, or its parser bundle with the raw result. */
 export type CommandStep =
   | { kind: "finished"; result: ExecutionResult }
   | {
@@ -69,7 +70,6 @@ function exitMessage(exitCode: number, stderr: string) {
     : `Command exited with code ${exitCode}. Correct the command.`;
 }
 
-/** Interprets a command exit into a finished result or a parser bundle step. */
 export function commandResult(spec: CommandSpec, raw: ParserInput, redact: Redact): CommandStep {
   const stdout = redact(raw.stdout);
   const stderr = redact(raw.stderr);
@@ -130,7 +130,7 @@ export function stoppedResult(
 
 function parseRecord(line: string): AttemptLog | undefined {
   try {
-    return decodeJson(attemptLogSchema)(line);
+    return decodeAttemptLog(line);
   } catch {
     return undefined;
   }
@@ -172,7 +172,7 @@ function stderrLogs(stderr: string, redact: Redact, cut: boolean): AttemptLog[] 
 
 function parseOutput(line: string) {
   try {
-    return decodeJson(jsonSchema)(line);
+    return decodeOutputJson(line);
   } catch {
     return undefined;
   }
@@ -195,8 +195,6 @@ export function bundleResult(
     logs.push({ message: "stdout", data: redact(stdout, cut) });
   }
 
-  const bounded = limitLogs(logs);
-
   if (failed) {
     const diagnostic = logs
       .map((log) => `${log.message}: ${isString(log.data) ? log.data : JSON.stringify(log.data)}`)
@@ -210,7 +208,7 @@ export function bundleResult(
         message: `${failure ? redact(failure.message) : `Bundle exited with code ${raw.exitCode}.`} ${diagnostic}`,
       },
       exitCode: failure ? null : raw.exitCode,
-      logs: bounded,
+      logs,
     };
   }
 
@@ -219,7 +217,7 @@ export function bundleResult(
         kind: "failed",
         error: { code: "protocol", message: "Bundle stdout must end with one JSON result line." },
         exitCode: null,
-        logs: bounded,
+        logs,
       }
-    : { kind: "succeeded", output: redactValue(output, redact), logs: bounded };
+    : { kind: "succeeded", output: redactValue(output, redact), logs };
 }

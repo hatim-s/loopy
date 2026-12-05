@@ -1,15 +1,10 @@
 import { existsSync } from "node:fs";
 import {
-  type CursorView,
-  decodeEventBatch,
   decodeRouteResponse,
   type ErrorCode,
   type Route,
   type RouteInput,
   routeRequest,
-  routes,
-  type ServerEvent,
-  splitSseFrames,
 } from "@loopy/contract";
 import { readDaemonFile } from "@loopy/runtime/local";
 import { Data, Effect, Exit } from "effect";
@@ -17,13 +12,13 @@ import type { Context } from "./context";
 import { daemonCommand } from "./entry";
 import { CliError, cliSync } from "./errors";
 
-type ClientContext = Pick<Context, "home" | "cwd">;
-
 type Method = Route["method"];
 
 const DISCOVERY_TIMEOUT_MS = 5000;
 
 const DISCOVERY_POLL_MS = 50;
+
+const COMPLETION_TIMEOUT_MS = 1500;
 
 export class HttpError extends Data.TaggedError("HttpError")<{
   status: number;
@@ -46,7 +41,18 @@ export class TransportError extends Data.TaggedError("TransportError")<{
   }
 }
 
-const daemon = Effect.fn(function* (context: ClientContext) {
+export function daemonEndpoint(
+  record: { readonly port: number; readonly token: string },
+  url: string,
+  headers?: Readonly<Record<string, string>>,
+) {
+  return {
+    url: `http://127.0.0.1:${record.port}${url}`,
+    headers: { ...headers, Authorization: `Bearer ${record.token}` },
+  };
+}
+
+export const ensureDaemon = Effect.fn(function* (context: Context) {
   const current = yield* cliSync(() => readDaemonFile(context.home));
 
   if (current) {
@@ -92,8 +98,6 @@ const daemon = Effect.fn(function* (context: ClientContext) {
   );
 });
 
-const COMPLETION_TIMEOUT_MS = 1500;
-
 const fetchRoute = <R extends Route>(
   record: { readonly port: number; readonly token: string },
   route: R,
@@ -102,6 +106,7 @@ const fetchRoute = <R extends Route>(
 ) =>
   Effect.gen(function* () {
     const { method, url, headers, body } = yield* cliSync(() => routeRequest(route, input));
+    const endpoint = daemonEndpoint(record, url, headers);
 
     // Consume the body while fetch still owns its cancellation signal. Never retry mutations.
     const { status, text } = yield* Effect.tryPromise({
@@ -111,9 +116,9 @@ const fetchRoute = <R extends Route>(
             ? signal
             : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
 
-        const response = await fetch(`http://127.0.0.1:${record.port}${url}`, {
+        const response = await fetch(endpoint.url, {
           method,
-          headers: { ...headers, Authorization: `Bearer ${record.token}` },
+          headers: endpoint.headers,
           body,
           signal: requestSignal,
         });
@@ -140,10 +145,9 @@ const fetchRoute = <R extends Route>(
     }
   });
 
-/** Calls one contract route on the daemon, starting it first when no daemon is published. */
-export const request = <R extends Route>(context: ClientContext, route: R, input: RouteInput<R>) =>
+export const request = <R extends Route>(context: Context, route: R, input: RouteInput<R>) =>
   Effect.gen(function* () {
-    const record = yield* daemon(context);
+    const record = yield* ensureDaemon(context);
 
     return yield* fetchRoute(record, route, input);
   });
@@ -153,10 +157,9 @@ export const request = <R extends Route>(context: ClientContext, route: R, input
  * Tab completion uses this so pressing Tab never spawns a daemon or activates workflows.
  */
 export const requestIfRunning = <R extends Route>(
-  context: Pick<ClientContext, "home">,
+  context: Pick<Context, "home">,
   route: R,
   input: RouteInput<R>,
-  timeoutMs = COMPLETION_TIMEOUT_MS,
 ) =>
   Effect.gen(function* () {
     const record = yield* cliSync(() => readDaemonFile(context.home));
@@ -165,107 +168,5 @@ export const requestIfRunning = <R extends Route>(
       return null;
     }
 
-    return yield* fetchRoute(record, route, input, timeoutMs);
-  });
-
-type StreamOutcome =
-  | { kind: "stopped" }
-  | { kind: "ended" }
-  | { kind: "malformed" }
-  | { kind: "rejected"; status: number; text: string };
-
-async function readEvents(
-  response: Response,
-  onBatch: (events: ServerEvent[]) => boolean,
-): Promise<StreamOutcome> {
-  const reader = response.body?.getReader();
-
-  if (!reader) {
-    return { kind: "ended" };
-  }
-
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  try {
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-      const split = splitSseFrames(buffer + decoder.decode(chunk.value, { stream: true }));
-      buffer = split.rest;
-
-      for (const frame of split.frames) {
-        let events: ServerEvent[];
-
-        try {
-          events = decodeEventBatch(frame.data);
-        } catch {
-          return { kind: "malformed" };
-        }
-
-        if (onBatch(events)) {
-          return { kind: "stopped" };
-        }
-      }
-    }
-
-    return { kind: "ended" };
-  } finally {
-    try {
-      await reader.cancel();
-    } finally {
-      reader.releaseLock();
-    }
-  }
-}
-
-/**
- * Streams event batches committed after `from` until `onBatch` returns true. The stream ending
- * first means the daemon stopped, which the caller sees as a transport failure.
- */
-export const followEvents = (
-  context: ClientContext,
-  from: CursorView,
-  onBatch: (events: ServerEvent[]) => boolean,
-) =>
-  Effect.gen(function* () {
-    const record = yield* daemon(context);
-
-    const { url } = yield* cliSync(() =>
-      routeRequest(routes.events, { query: { after: from.cursor, epoch: from.epoch } }),
-    );
-
-    const outcome = yield* Effect.tryPromise({
-      try: async (signal): Promise<StreamOutcome> => {
-        const response = await fetch(`http://127.0.0.1:${record.port}${url}`, {
-          headers: { Authorization: `Bearer ${record.token}` },
-          signal,
-        });
-
-        return response.ok
-          ? readEvents(response, onBatch)
-          : { kind: "rejected", status: response.status, text: await response.text() };
-      },
-      catch: (cause) => new TransportError({ operation: "fetch", method: "GET", cause }),
-    });
-
-    switch (outcome.kind) {
-      case "stopped": {
-        return;
-      }
-
-      case "ended": {
-        return yield* new TransportError({ operation: "fetch", method: "GET", cause: undefined });
-      }
-
-      case "malformed": {
-        return yield* new TransportError({ operation: "decode", method: "GET", cause: undefined });
-      }
-
-      case "rejected": {
-        const decoded = decodeRouteResponse(routes.events, outcome.status, outcome.text);
-
-        return yield* decoded.kind === "error"
-          ? new HttpError({ status: outcome.status, ...decoded.error })
-          : new TransportError({ operation: "decode", method: "GET", cause: undefined });
-      }
-    }
+    return yield* fetchRoute(record, route, input, COMPLETION_TIMEOUT_MS);
   });

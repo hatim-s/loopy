@@ -1,5 +1,13 @@
-import { isRecord, isRef, nodeIdParts, type Ref, type Value } from "@loopy/contract";
-import type { GraphNode } from "./graph";
+import {
+  type GraphView,
+  isRecord,
+  isRef,
+  nodeIdParts,
+  type Ref,
+  type Value,
+} from "@loopy/contract";
+
+type GraphNode = GraphView["nodes"][number];
 
 export function refText(ref: Ref): string {
   return [nodeIdParts(ref.ref).local, ...ref.path].join(".");

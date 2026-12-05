@@ -142,7 +142,7 @@ test("native adapter distinguishes absence from corrupt existing files", async (
   await expect(
     Effect.runPromise(service.putSchedule("native", { cron: "* * * * *" }, f.a)),
   ).rejects.toHaveProperty("_tag", "RegistryError");
-  await expect(Effect.runPromise(service.graph("native", f.a))).rejects.toHaveProperty(
+  await expect(Effect.runPromise(service.graph("native"))).rejects.toHaveProperty(
     "_tag",
     "RegistryError",
   );

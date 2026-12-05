@@ -41,7 +41,11 @@ test("stored run and node events parse over SSE", async () => {
     }),
   );
 
-  for (const event of await Effect.runPromise(store.events(0, 100))) {
+  const events = await Effect.runPromise(store.events(0, 100));
+  expect(events).toHaveLength(4);
+  expect(new Set(events.map((event) => event.entity))).toEqual(new Set(["run", "node"]));
+
+  for (const event of events) {
     const wire = serverEvent(event, (run) =>
       runView({
         run,

@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { unstarted } from "../spawn";
 import { executable } from "./paths";
 
-export type SandboxTool = { kind: "darwin"; exec: string } | { kind: "linux"; bwrap: string };
+type SandboxTool = { kind: "darwin"; exec: string } | { kind: "linux"; bwrap: string };
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 

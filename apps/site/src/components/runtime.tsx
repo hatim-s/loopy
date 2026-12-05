@@ -35,7 +35,7 @@ const CONTROLS: Control[] = [
       <>
         <path className="s" d="M4 14h36" />
         <path className="a" d="M14 14c0-10 16-10 16 0" />
-        <circle cx="14" cy="14" r="3" fill="#F2877E" />
+        <circle className="f" cx="14" cy="14" r="3" />
         <circle className="g" cx="30" cy="14" r="3" />
       </>
     ),

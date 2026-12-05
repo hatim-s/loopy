@@ -10,12 +10,10 @@ function isPublicNode(
   return member !== codeNodeSchema && member !== commandNodeSchema;
 }
 
-// Views drop module paths and parser bundle hashes.
-export const nodeViewSchema = Schema.Union([
+const nodeViewSchema = Schema.Union([
   struct({ ...codeNodeSchema.fields, module: struct({ name: Schema.String }) }),
   struct({
     ...commandNodeSchema.fields,
-    // Whether a parser shapes the output in place of the raw command result.
     parse: Schema.Boolean,
   }),
   ...nodeSchema.members.filter(isPublicNode),

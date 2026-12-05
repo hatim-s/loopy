@@ -5,9 +5,11 @@ import type { ExecutionMode } from "@loopy/core";
 import { errnoCode } from "@loopy/core";
 import { Effect, Exit } from "effect";
 import type { ResolvedCommand } from "./command-error";
-import { filesystem, removeScratch } from "./sandbox/io";
-import { sandboxLauncher } from "./sandbox/launcher";
-import { envArgs, resolveProgram, within } from "./sandbox/paths";
+import { macSandbox } from "./sandbox/darwin";
+import { absentPath, filesystem, removeScratch } from "./sandbox/io";
+import { linuxSandbox } from "./sandbox/linux";
+import { resolveProgram, validateEnv, within } from "./sandbox/paths";
+import { sandboxTool } from "./sandbox/tool";
 import type { Launch } from "./spawn";
 import { aborted, rejected, spawnCaptured } from "./spawn";
 
@@ -22,7 +24,7 @@ export type LocalExecutionOptions = {
 type SandboxPaths = { program: string; workspace: string; cwd: string };
 
 // Runs inside the sandbox. Credentials arrive through stdin, never launcher argv.
-export const PRIVATE_ENV_LAUNCHER = `
+const PRIVATE_ENV_LAUNCHER = `
 const config = JSON.parse(await Bun.stdin.text());
 const child = Bun.spawn([config.program, ...config.args], {
   env: { ...process.env, ...config.env },
@@ -64,12 +66,19 @@ function sandboxLaunch(
       ? yield* filesystem(() => realpath(process.execPath))
       : undefined;
 
-    const [launcher, prefix] = yield* sandboxLauncher({
+    const tool = yield* sandboxTool();
+
+    const sandboxOptions = {
       ...context,
       env: privateEnvironment ? { PATH: env.PATH, LANG: env.LANG } : env,
       helper,
       mode: options.mode,
-    });
+    };
+
+    const [launcher, prefix] =
+      tool.kind === "darwin"
+        ? yield* macSandbox(tool.exec, sandboxOptions)
+        : yield* linuxSandbox(tool.bwrap, sandboxOptions);
 
     const launch: Launch = {
       cwd,
@@ -101,7 +110,7 @@ export function prepareLaunch(command: ResolvedCommand, options: LocalExecutionO
 
     const cwd = yield* filesystem(() => realpath(resolve(workspace, command.cwd ?? "."))).pipe(
       Effect.catchIf(
-        (error) => ["ENOENT", "ENOTDIR", "EACCES", "ELOOP"].includes(errnoCode(error.cause) ?? ""),
+        (error) => absentPath(error) || errnoCode(error.cause) === "ELOOP",
         (error) => Effect.fail(rejected(error.cause)),
       ),
     );
@@ -127,7 +136,7 @@ export function prepareLaunch(command: ResolvedCommand, options: LocalExecutionO
     const env = launchEnvironment(command, options.mode);
     const effectiveEnv = { ...env, ...options.sensitiveEnv };
     // Validate without putting sensitive values into launcher arguments.
-    yield* Effect.try({ try: () => envArgs(effectiveEnv), catch: rejected });
+    yield* validateEnv(effectiveEnv);
     const program = yield* resolveProgram(command.program, cwd, effectiveEnv.PATH ?? "");
 
     return yield* prepareSandbox(command, options, { program, workspace, cwd }, env);
@@ -176,13 +185,11 @@ export function executeLocalCommand(command: ResolvedCommand, options: LocalExec
       prepareLaunch(command, options),
       (launch) =>
         Effect.exit(
-          options.signal?.aborted
-            ? Effect.fail(aborted(options.signal))
-            : spawnCaptured(launch, {
-                timeoutMs: command.timeoutMs,
-                maxOutputBytes: command.maxOutputBytes,
-                signal: options.signal,
-              }),
+          spawnCaptured(launch, {
+            timeoutMs: command.timeoutMs,
+            maxOutputBytes: command.maxOutputBytes,
+            signal: options.signal,
+          }),
         ),
       (launch, primary) => removeScratch(launch.scratch, primary),
     ).pipe(Effect.flatMap((primary) => primary));

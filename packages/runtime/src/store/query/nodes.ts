@@ -16,12 +16,11 @@ import { decodeNodeRun } from "../rows";
 import { readHooks } from "../waits";
 import { type PreviewRunRow, previewRun, RUN_PREVIEW_COLUMNS } from "./runs";
 
-const decodeScope = storedDecoder(executionKeySchema.fields.scope, "query-nodes");
+const decodeScope = storedDecoder(executionKeySchema.fields.scope, "node_scopes");
 
-// Exported with the other store projections so read-only diagnostics run the exact query shape.
-export const NODE_PAGE_PROJECTION = `execution_key,CASE WHEN status='succeeded' AND length(CAST(output AS BLOB))>${MAX_PREVIEW_BYTES} THEN json_remove(json_set(record,'$.output',NULL),'$.inputView') ELSE json_remove(record,'$.inputView') END AS record,CASE WHEN status='succeeded' THEN length(CAST(output AS BLOB)) ELSE 0 END AS bytes`;
+const NODE_PAGE_PROJECTION = `execution_key,CASE WHEN status='succeeded' AND length(CAST(output AS BLOB))>${MAX_PREVIEW_BYTES} THEN json_remove(json_set(record,'$.output',NULL),'$.inputView') ELSE json_remove(record,'$.inputView') END AS record,CASE WHEN status='succeeded' THEN length(CAST(output AS BLOB)) ELSE 0 END AS bytes`;
 
-export const ATTEMPT_PROJECTION = `attempt,length(CAST(record->'$.output' AS BLOB)) AS bytes,CASE WHEN json_type(record,'$.output') IS NOT NULL AND length(CAST(record->'$.output' AS BLOB))>${MAX_PREVIEW_BYTES} THEN json_set(record,'$.output',NULL) ELSE record END AS record`;
+const ATTEMPT_PROJECTION = `attempt,length(CAST(record->'$.output' AS BLOB)) AS bytes,CASE WHEN json_type(record,'$.output') IS NOT NULL AND length(CAST(record->'$.output' AS BLOB))>${MAX_PREVIEW_BYTES} THEN json_set(record,'$.output',NULL) ELSE record END AS record`;
 
 export function readNodePage(ctx: SqlContext, runId: string, query: NodePageQuery) {
   const clauses = ["run_id=?", "scope=?"];

@@ -180,7 +180,7 @@ test("v2 import upgrades a project with missing source and preserves old pins, s
     revision: oldHash,
     graph: graphView(graph),
   });
-  expect(await run(service.graph("saved", f.project))).toMatchObject({ revision: body.revision });
+  expect(await run(service.graph("saved"))).toMatchObject({ revision: body.revision });
   expect(await run(service.startRun("saved", {}, f.caller))).toMatchObject({ workspace: f.caller });
   expect(await run(store.listSchedules())).toEqual([before]);
   expect(statSync(secretsFile).mode & 0o777).toBe(0o640);

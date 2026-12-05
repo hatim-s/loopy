@@ -1,5 +1,6 @@
 import type { EngineEvent } from "@loopy/core/engine";
 import { Cause, Clock, Data, Effect, Exit, Queue } from "effect";
+import { clockIso } from "../helpers";
 import { subscribeStore } from "../subscription";
 import {
   admitDispatch,
@@ -11,19 +12,17 @@ import {
 } from "../turn";
 import type { ActivationOptions } from ".";
 
-const timestamp = Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toISOString());
-
 function dispatchResult(options: ActivationOptions, work: Dispatch) {
   return Effect.gen(function* () {
     const receipt = yield* options.executor.lookup(work.executionKey, work.attempt);
 
     if (receipt.kind === "finished") {
-      return completionEvent(work, receipt.result, yield* timestamp);
+      return completionEvent(work, receipt.result, yield* clockIso);
     }
 
     // A started attempt was admitted before. Execute waits for it instead of running it again.
     if (receipt.kind === "none") {
-      const denial = yield* admitDispatch({ ...options, dispatch: work, at: yield* timestamp });
+      const denial = yield* admitDispatch({ ...options, dispatch: work, at: yield* clockIso });
 
       if (denial) {
         return denial;
@@ -36,21 +35,21 @@ function dispatchResult(options: ActivationOptions, work: Dispatch) {
       ),
     );
 
-    return completionEvent(work, result, yield* timestamp);
+    return completionEvent(work, result, yield* clockIso);
   });
 }
 
 function perform(options: ActivationOptions, work: HostWork) {
   return work.kind === "dispatch"
     ? dispatchResult(options, work)
-    : Effect.map(timestamp, (at) => sampleEvent(work, at));
+    : Effect.map(clockIso, (at) => sampleEvent(work, at));
 }
 
 function retryWhenDue(at: string) {
   return Effect.gen(function* () {
     yield* Effect.sleep(Math.max(0, Date.parse(at) - (yield* Clock.currentTimeMillis)));
 
-    return { kind: "retry_due", at: yield* timestamp } satisfies EngineEvent;
+    return { kind: "retry_due", at: yield* clockIso } satisfies EngineEvent;
   });
 }
 
@@ -136,7 +135,7 @@ export const makeActivationWork = (options: ActivationOptions) =>
       if (message.kind === "wake") {
         wakeQueued = false;
 
-        return { kind: "retry_due", at: yield* timestamp } satisfies EngineEvent;
+        return { kind: "retry_due", at: yield* clockIso } satisfies EngineEvent;
       }
 
       pending.delete(message.id);

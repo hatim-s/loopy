@@ -19,17 +19,10 @@ export const main = (args = process.argv.slice(2)) =>
 
     const { command, globals, arguments: parsedArgs } = parsed;
 
-    const retiresSchedule =
-      command.path[0] === "schedule" &&
-      (parsedArgs.flags.has("off") || parsedArgs.flags.has("disable"));
-
-    yield* command.run(
-      yield* resolveContext(globals, retiresSchedule ? "allow-missing" : undefined),
-      parsedArgs,
-    );
+    yield* command.run(yield* resolveContext(globals, command.cwdPolicy?.(parsedArgs)), parsedArgs);
   });
 
-export async function runCli() {
+async function runCli() {
   const exit = await Effect.runPromiseExit(main());
 
   if (Exit.isFailure(exit)) {

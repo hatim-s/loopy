@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
+  decodeJsonText,
+  errorMessage,
   type Json,
   parseFieldText,
   type RecordSpec,
@@ -10,7 +12,28 @@ import {
 import { Effect } from "effect";
 import type { CliContext } from "./context";
 import { CliError, cliIO } from "./errors";
-import { parseJsonText } from "./json";
+
+export const INPUT_JSON = {
+  type: "string",
+  value: "json",
+  description: "Input as a JSON object.",
+} as const;
+
+export const INPUT_FILE = {
+  type: "string",
+  value: "file",
+  description: "Read JSON input from a file.",
+} as const;
+
+export const INPUT_SOURCE_HINT =
+  "Choose one input source: named flags, --input-json, or --input-file.";
+
+export const parseJsonText = (text: string, label: string) =>
+  Effect.try({
+    try: () => decodeJsonText(text),
+    catch: (cause) =>
+      new CliError({ message: `${label} must be valid JSON: ${errorMessage(cause)}`, cause }),
+  });
 
 export const jsonInput = Effect.fn(function* (context: CliContext) {
   const text = context.values["input-json"];

@@ -15,16 +15,10 @@ function Count({ value, warn = false }: { value: string | null; warn?: boolean }
   );
 }
 
-function NavLink(props: {
-  item: NavItem;
-  count: string | null;
-  warn: boolean;
-  onNavigate: () => void;
-}) {
+function NavLink(props: { item: NavItem; count: string | null; onNavigate: () => void }) {
   const {
-    item: { to, icon, label },
+    item: { to, icon, label, warn },
     count,
-    warn,
     onNavigate,
   } = props;
 
@@ -43,7 +37,6 @@ function NavLink(props: {
   );
 }
 
-/** Below 1280px it narrows to an icon rail; below 768px it opens as a drawer. */
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const loopies = useLoopyRows();
   const schedules = useScheduleOverview();
@@ -85,7 +78,6 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
               key={item.to}
               item={item}
               count={counts[item.to] ?? null}
-              warn={item.to === "/runs"}
               onNavigate={onClose}
             />
           ))}

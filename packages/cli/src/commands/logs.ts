@@ -1,9 +1,10 @@
 import { isTerminalRun, PAGE_LIMIT, routes } from "@loopy/contract";
 import { Effect } from "effect";
-import { followEvents, request } from "../client";
+import { request } from "../client";
 import { defineCommand, RUN_ID } from "../command";
 import type { Context } from "../context";
-import { printJson, printLine } from "../output";
+import { followEvents } from "../events";
+import { printJson, printNdjson } from "../output";
 
 function drainLogs(context: Context, id: string, follow: boolean) {
   return Effect.gen(function* () {
@@ -17,7 +18,7 @@ function drainLogs(context: Context, id: string, follow: boolean) {
 
       for (const log of logs) {
         if (follow) {
-          printLine(JSON.stringify(log));
+          printNdjson(log);
         } else {
           printJson(log);
         }
@@ -64,7 +65,7 @@ export const logs = defineCommand({
       yield* followEvents(cli, from, (events) => {
         for (const event of events.filter((candidate) => candidate.runId === id)) {
           if (event.entity === "log" && event.record.seq > printed) {
-            printLine(JSON.stringify(event.record));
+            printNdjson(event.record);
             printed = event.record.seq;
           }
 

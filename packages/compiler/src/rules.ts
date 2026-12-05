@@ -1,18 +1,29 @@
-import { dirname, resolve } from "node:path";
-import { isBoolean, isNumber, isReservedGraphName, isString } from "@loopy/core";
-import type { CallSyntax } from "@loopy/sdk/graph-host";
+import { isBoolean, isNumber, isString } from "@loopy/core";
 import type { Expression, Statement } from "oxc-parser";
-import {
-  type Context,
-  callable,
-  callSyntax,
-  literal,
-  name,
-  type Property,
-  refuse,
-  type Scope,
-  unwrap,
-} from "./ast";
+import { type Binding, type Context, name, refuse, type Scope, unwrap } from "./ast";
+import { callRule, propertyRule, type RuleVisitors } from "./call-rules";
+
+export function inspectConstants(
+  context: Context,
+  declarations: Extract<Statement, { type: "VariableDeclaration" }>["declarations"],
+  scope: Scope,
+  bindingFor: (init: Expression) => Binding,
+  message: string,
+) {
+  for (const declaration of declarations) {
+    if (
+      declaration.id.type !== "Identifier" ||
+      !declaration.init ||
+      scope.has(declaration.id.name)
+    ) {
+      refuse(context, declaration, "invalid_binding", message);
+      continue;
+    }
+
+    expressionRule(context, declaration.init, scope);
+    scope.set(declaration.id.name, bindingFor(declaration.init));
+  }
+}
 
 function callback(context: Context, node: Expression, scope: Scope) {
   if (node.type !== "ArrowFunctionExpression" || node.async) {
@@ -58,190 +69,11 @@ function callback(context: Context, node: Expression, scope: Scope) {
   }
 }
 
-function moduleProperty(context: Context, property: Property) {
-  const path = literal(context, property.value, "module_path");
+const visitors: RuleVisitors = { expression: expressionRule, callback };
 
-  if (path === null) {
-    return;
-  }
+export function expressionRule(context: Context, raw: Expression, scope: Scope): void {
+  const node = unwrap(raw);
 
-  if (!path.startsWith("./") && !path.startsWith("../")) {
-    refuse(context, property, "module_path", "Code and parser modules must use a relative path.");
-
-    return;
-  }
-
-  context.modules.push({
-    start: property.value.start,
-    end: property.value.end,
-    path: resolve(dirname(context.file), path),
-  });
-}
-
-function optionRole(syntax: CallSyntax | undefined, key: string) {
-  return syntax?.keys && Object.hasOwn(syntax.keys, key) ? syntax.keys[key] : undefined;
-}
-
-function propertyValue(
-  context: Context,
-  property: Property,
-  scope: Scope,
-  syntax: CallSyntax | undefined,
-) {
-  const key = name(property.key);
-
-  if (key !== null && isReservedGraphName(key)) {
-    refuse(context, property, "reserved_name", "This property name is reserved by the graph.");
-
-    return;
-  }
-
-  if (key === null) {
-    refuse(context, property, "literal_key", "Object keys must be strings.");
-
-    return;
-  }
-
-  const role = optionRole(syntax, key);
-
-  if (role === "literal") {
-    literal(context, property.value);
-  }
-
-  if (role === "module") {
-    moduleProperty(context, property);
-
-    return;
-  }
-
-  if (role === "callback" || syntax?.callbacks === "options") {
-    callback(context, property.value, scope);
-
-    return;
-  }
-
-  if (property.value.type === "ArrowFunctionExpression") {
-    refuse(context, property, "invalid_callback", "Callbacks belong to control nodes and run.");
-
-    return;
-  }
-
-  if (property.value.type === "ObjectExpression") {
-    propertyRule(context, property.value, scope, undefined);
-  } else {
-    expressionRule(context, property.value, scope);
-  }
-}
-
-function propertyRule(
-  context: Context,
-  expression: Extract<Expression, { type: "ObjectExpression" }>,
-  scope: Scope,
-  syntax: CallSyntax | undefined,
-) {
-  for (const property of expression.properties) {
-    if (property.type !== "Property" || property.computed || property.method) {
-      refuse(context, property, "literal_key", "Object keys must be literal property names.");
-      continue;
-    }
-
-    propertyValue(context, property, scope, syntax);
-  }
-}
-
-function callRule(
-  context: Context,
-  node: Extract<Expression, { type: "CallExpression" }>,
-  scope: Scope,
-) {
-  const call = callable(node.callee, scope);
-
-  const get =
-    node.callee.type === "MemberExpression" &&
-    !node.callee.computed &&
-    name(node.callee.property) === "get";
-
-  if (get && node.callee.type === "MemberExpression") {
-    expressionRule(context, node.callee.object, scope);
-    literal(context, node.arguments[0]);
-
-    if (node.arguments.length !== 1) {
-      refuse(context, node, "literal_required", "ref.get takes one literal key.");
-    }
-
-    return;
-  }
-
-  if (call === null || node.optional) {
-    refuse(context, node, "forbidden_call", "Call an SDK export or a declared subgraph only.");
-
-    return;
-  }
-
-  const { known, syntax } = callSyntax(call, scope);
-
-  if (!known) {
-    refuse(context, node, "unknown_sdk_call", "Call an exported SDK function or namespace member.");
-
-    return;
-  }
-
-  const label = node.arguments[0];
-
-  if (syntax?.source && label?.type === "Literal" && isString(label.value)) {
-    context.sourceCalls.push({
-      kind: syntax.source,
-      label: label.value,
-      start: node.start,
-      end: node.end,
-    });
-  }
-
-  if (syntax?.label) {
-    literal(context, label);
-  }
-
-  callArguments(context, node, scope, syntax);
-}
-
-function callArguments(
-  context: Context,
-  node: Extract<Expression, { type: "CallExpression" }>,
-  scope: Scope,
-  syntax: CallSyntax | undefined,
-) {
-  for (const [index, original] of node.arguments.entries()) {
-    const argument = original.type === "SpreadElement" ? original : unwrap(original);
-    const options = syntax?.options === "all" || syntax?.options === index;
-
-    if (options && argument.type !== "ObjectExpression") {
-      refuse(
-        context,
-        argument,
-        "options_not_literal",
-        "Use an inline object literal for SDK options.",
-      );
-      continue;
-    }
-
-    if (argument.type === "SpreadElement") {
-      refuse(
-        context,
-        argument,
-        "forbidden_expression",
-        "Spread arguments are unavailable in graph builders.",
-      );
-    } else if (argument.type === "ArrowFunctionExpression" && syntax?.callbacks === "arguments") {
-      callback(context, argument, scope);
-    } else if (argument.type === "ObjectExpression") {
-      propertyRule(context, argument, scope, options ? syntax : undefined);
-    } else {
-      expressionRule(context, argument, scope);
-    }
-  }
-}
-
-export function expressionRule(context: Context, node: Expression, scope: Scope): void {
   switch (node.type) {
     case "Literal":
       if (
@@ -269,11 +101,11 @@ export function expressionRule(context: Context, node: Expression, scope: Scope)
 
       return;
     case "CallExpression":
-      callRule(context, node, scope);
+      callRule(context, node, scope, visitors);
 
       return;
     case "ObjectExpression":
-      propertyRule(context, node, scope, undefined);
+      propertyRule(context, node, scope, undefined, visitors);
 
       return;
     case "ArrayExpression":
@@ -284,12 +116,6 @@ export function expressionRule(context: Context, node: Expression, scope: Scope)
           expressionRule(context, item, scope);
         }
       }
-
-      return;
-    case "TSAsExpression":
-    case "TSSatisfiesExpression":
-    case "TSNonNullExpression":
-      expressionRule(context, node.expression, scope);
 
       return;
     case "UnaryExpression":
@@ -326,24 +152,13 @@ export function expressionRule(context: Context, node: Expression, scope: Scope)
 
 function statementRule(context: Context, statement: Statement, scope: Scope) {
   if (statement.type === "VariableDeclaration" && statement.kind === "const") {
-    for (const declaration of statement.declarations) {
-      if (
-        declaration.id.type !== "Identifier" ||
-        !declaration.init ||
-        scope.has(declaration.id.name)
-      ) {
-        refuse(
-          context,
-          declaration,
-          "invalid_binding",
-          "Use unique const bindings for graph values.",
-        );
-        continue;
-      }
-
-      expressionRule(context, declaration.init, scope);
-      scope.set(declaration.id.name, "ref");
-    }
+    inspectConstants(
+      context,
+      statement.declarations,
+      scope,
+      () => "ref",
+      "Use unique const bindings for graph values.",
+    );
   } else if (statement.type === "ReturnStatement") {
     if (statement.argument) {
       expressionRule(context, statement.argument, scope);

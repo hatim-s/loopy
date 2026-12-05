@@ -1,9 +1,11 @@
-import { stat } from "node:fs/promises";
 import { Effect } from "effect";
 import type { CommandExecutionError } from "../command-error";
-import type { BundleSandboxOptions } from "./bundle";
-import type { ProcessFilesystemError } from "./io";
-import { absentPath, filesystem } from "./io";
+import {
+  type BundleSandboxOptions,
+  bundleCommand,
+  isDirectory,
+  type ProcessFilesystemError,
+} from "./io";
 
 export function linuxBundle(
   bwrap: string,
@@ -20,12 +22,7 @@ export function linuxBundle(
     }
 
     for (const directory of ["/usr/lib", "/lib", "/lib64"]) {
-      if (
-        yield* filesystem(() => stat(directory)).pipe(
-          Effect.as(true),
-          Effect.catchIf(absentPath, () => Effect.succeed(false)),
-        )
-      ) {
+      if (yield* isDirectory(directory)) {
         args.push("--ro-bind", directory, directory);
       }
     }
@@ -51,9 +48,7 @@ export function linuxBundle(
       "--chdir",
       workspace,
       "--",
-      bun,
-      "--smol",
-      bundle,
+      ...bundleCommand(bun, bundle),
     );
 
     return [bwrap, args];

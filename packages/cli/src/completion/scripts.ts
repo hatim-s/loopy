@@ -8,7 +8,7 @@ export type CompletionCandidate = {
 };
 
 export function isCompletionShell(value: string): value is CompletionShell {
-  return value === "zsh" || value === "bash";
+  return COMPLETION_SHELLS.some((shell) => shell === value);
 }
 
 function sanitizeLine(value: string): string {

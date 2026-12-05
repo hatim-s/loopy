@@ -13,9 +13,8 @@ import {
   compilerIO,
   graphDiagnostics,
 } from "./errors";
-import { SDK_SPECIFIER } from "./restrict";
-import { typescriptPaths } from "./source-paths";
-import type { AuthorModule } from "./types";
+import { JS_TS_EXTENSION, sourceLoader, typescriptPaths } from "./source-paths";
+import { type AuthorModule, SDK_SPECIFIER } from "./types";
 
 const reportedDiagnostic = Schema.decodeUnknownResult(
   Schema.fromJsonString(diagnosticSchema),
@@ -58,7 +57,7 @@ export const evaluate = Effect.fn(function* (
                   build.onResolve({ filter: /^loopy/ }, ({ path }) =>
                     path === SDK_SPECIFIER ? { path: graphEntry() } : undefined,
                   );
-                  build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, ({ path }) => {
+                  build.onLoad({ filter: JS_TS_EXTENSION }, ({ path }) => {
                     const source = sources.get(path);
 
                     return source === undefined
@@ -66,7 +65,7 @@ export const evaluate = Effect.fn(function* (
                       : {
                           contents: source,
                           resolveDir: dirname(path),
-                          loader: path.endsWith("tsx") ? "tsx" : "ts",
+                          loader: sourceLoader(path),
                         };
                   });
                 },

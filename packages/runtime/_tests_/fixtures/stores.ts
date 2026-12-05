@@ -5,7 +5,7 @@ import { type SqlOwnerPolicy, SqlRunStore } from "../../src/store/portable";
 import { fixtureScope } from "./test-scope";
 
 // No owner is alive, so a lease expires on time alone.
-export const NEVER_ALIVE: SqlOwnerPolicy = {
+const NEVER_ALIVE: SqlOwnerPolicy = {
   identity: { pid: 0, host: "test" },
   isAlive: () => false,
 };

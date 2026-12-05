@@ -1,10 +1,9 @@
 import { errorMessage } from "../errors";
 import type { Graph } from "../graph";
-import { sameExecution } from "../graph/key";
 import { isExecutable } from "../graph/nodes";
 import { checkOutSchema } from "../record-spec";
 import { outputError } from "./failure";
-import { addMs, finish, type Transition, write } from "./node-run";
+import { addMs, findNodeRun, finish, type Transition, write } from "./node-run";
 import { resolve } from "./resolve";
 import { retryDelayMs, shouldRetry } from "./retry";
 import { type EngineEvent, type EngineState, nextDeadline, type Sample } from "./state";
@@ -15,9 +14,7 @@ function completion(
   transition: Transition,
   event: Extract<EngineEvent, { kind: "execution_completed" | "execution_failed" }>,
 ) {
-  const previous = transition.state.nodeRuns.find((run) =>
-    sameExecution(run.key, event.executionKey),
-  );
+  const previous = findNodeRun(transition.state.nodeRuns, event.executionKey);
 
   if (previous?.status !== "running" || previous.attempt !== event.attempt) {
     return false;
@@ -82,9 +79,7 @@ function sampled(
   transition: Transition,
   event: Extract<EngineEvent, { kind: "value_sampled" }>,
 ) {
-  const previous = transition.state.nodeRuns.find((run) =>
-    sameExecution(run.key, event.executionKey),
-  );
+  const previous = findNodeRun(transition.state.nodeRuns, event.executionKey);
 
   const node = graph.nodes.find((node) => node.id === previous?.key.nodeId);
 
@@ -147,9 +142,7 @@ function suspend(transition: Transition) {
 function settle(graph: Graph, transition: Transition, event: EngineEvent): boolean {
   switch (event.kind) {
     case "rate_limited": {
-      const previous = transition.state.nodeRuns.find((run) =>
-        sameExecution(run.key, event.executionKey),
-      );
+      const previous = findNodeRun(transition.state.nodeRuns, event.executionKey);
 
       if (previous?.status === "running" && previous.attempt === event.attempt) {
         write(transition, { ...previous, status: "rate_limited", nextRetryAt: event.retryAt });
@@ -168,7 +161,6 @@ function settle(graph: Graph, transition: Transition, event: EngineEvent): boole
   }
 }
 
-/** The settlement prefix records the incoming result before traversal admits new work. */
 export function step(graph: Graph, state: EngineState, event: EngineEvent) {
   if (state.phase.kind === "finished") {
     return { state, effects: [], settledEffectCount: 0 };

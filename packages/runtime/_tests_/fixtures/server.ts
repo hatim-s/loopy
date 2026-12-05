@@ -1,7 +1,59 @@
+import { join } from "node:path";
 import { loopy } from "@loopy/sdk";
-import { makeLocalService } from "../../src/local";
+import { Effect, type Scope } from "effect";
+import { localDaemon, makeLocalService } from "../../src/local";
+import { openRunStore, type SqlRunStore } from "../../src/store";
 import { fixture, save } from "./project";
 import { fixtureStore } from "./service-runtime";
+import { fixtureScope, runScoped } from "./test-scope";
+
+type TestDaemonOptions = {
+  home: string;
+  cwd: string;
+  store?: SqlRunStore;
+  port?: number;
+  concurrency?: number;
+  assets?: string;
+  scope?: Scope.Scope;
+};
+
+/** Opens a store if needed and composes a local daemon inside the ambient Effect scope. */
+export function openTestDaemon(options: Omit<TestDaemonOptions, "scope">) {
+  return Effect.gen(function* () {
+    const store = options.store ?? (yield* openRunStore(options.home));
+
+    const daemon = yield* localDaemon({
+      home: options.home,
+      cwd: options.cwd,
+      store,
+      port: options.port ?? 0,
+      concurrency: options.concurrency ?? 4,
+      assets: options.assets ?? join(options.cwd, "assets"),
+    });
+
+    return { store, daemon };
+  });
+}
+
+/** Opens a local daemon on port 0, starts its HTTP server, and binds cleanup to the test scope. */
+export async function startTestDaemon(options: TestDaemonOptions) {
+  const scope = options.scope ?? fixtureScope();
+
+  return runScoped(
+    Effect.gen(function* () {
+      const { store, daemon } = yield* openTestDaemon(options);
+      const url = new URL(yield* daemon.start);
+      const token = daemonToken(url);
+
+      if (token === null) {
+        throw new Error("Expected daemon URL to carry a bearer token.");
+      }
+
+      return { store, daemon, url, token };
+    }),
+    scope,
+  );
+}
 
 /** A saved one-node loopy with its store and a local service over them. */
 export async function serviceFixture(name: string) {

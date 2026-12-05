@@ -2,14 +2,14 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
-import { localDaemon, Registry, readDaemonFile } from "@loopy/runtime/local";
-import { openRunStore } from "@loopy/runtime/store";
+import { Registry, readDaemonFile } from "@loopy/runtime/local";
 import { Effect, Schema } from "effect";
 import { fixture } from "../../compiler/_tests_/fixtures/project";
 import { newRun } from "../../core/_tests_/fixtures/run";
 import { compiledBody } from "../../runtime/_tests_/fixtures/compiled";
 import { object } from "../../runtime/_tests_/fixtures/project";
-import { onCleanup, runScoped } from "../../runtime/_tests_/fixtures/test-scope";
+import { startTestDaemon } from "../../runtime/_tests_/fixtures/server";
+import { onCleanup } from "../../runtime/_tests_/fixtures/test-scope";
 import { waitForExit } from "../../runtime/_tests_/fixtures/wait";
 import { cli, spawnCli } from "./fixtures/cli";
 
@@ -19,13 +19,7 @@ async function graphFixture(name = "compiled") {
     f.file,
     `import { loopy, log } from "loopy"; export default loopy(${JSON.stringify(name)}, { input: {count: "number"}, run: ({input}) => {log("ready"); return input.get("count");}});`,
   );
-  const store = await runScoped(openRunStore(f.home));
-
-  const daemon = await runScoped(
-    localDaemon({ ...f, store, concurrency: 4, port: 0, assets: join(f.cwd, "assets") }),
-  );
-
-  await runScoped(daemon.start);
+  const { store } = await startTestDaemon(f);
 
   return { ...f, store };
 }

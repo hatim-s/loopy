@@ -32,7 +32,7 @@ export function makeScheduleOperations(context: ServiceContext) {
     callerWorkspace: string,
   ) {
     const workspace = yield* context.canonicalWorkspace(callerWorkspace);
-    const saved = yield* requireDefinition(yield* context.registry(workspace), slug);
+    const saved = yield* requireDefinition(yield* context.registry(), slug);
     const declared = saved.graph.meta.schedule;
     const cron = body.cron ?? declared?.cron;
 
@@ -103,7 +103,7 @@ export function makeScheduleOperations(context: ServiceContext) {
     );
 
     if (!schedule) {
-      yield* requireDefinition(yield* context.registry(workspace), slug);
+      yield* requireDefinition(yield* context.registry(), slug);
 
       return yield* Effect.fail(new ServiceError("not_found"));
     }
@@ -119,7 +119,7 @@ export function makeScheduleOperations(context: ServiceContext) {
     const current = yield* requireSchedule(slug, callerWorkspace);
 
     if (enabled) {
-      yield* requireDefinition(yield* context.registry(current.workspace), slug);
+      yield* requireDefinition(yield* context.registry(), slug);
     }
 
     // Saving or toggling bumps the version, which retires any failure of the previous version.
@@ -145,5 +145,3 @@ export function makeScheduleOperations(context: ServiceContext) {
 
   return { scheduleOverview, listSchedules, putSchedule, setScheduleEnabled, deleteSchedule };
 }
-
-export type ScheduleOperations = ReturnType<typeof makeScheduleOperations>;

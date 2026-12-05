@@ -1,5 +1,5 @@
 import { scopeHasPrefix } from "../graph/key";
-import type { Node } from "../graph/nodes";
+import type { ControlNode, Node } from "../graph/nodes";
 import { isScalar, type Json } from "../json";
 import { setOwnProperty } from "../validation";
 import { predicate } from "./predicate";
@@ -84,10 +84,6 @@ function mapped(
     return { kind: "cancelled" };
   }
 
-  if (outputs.size < items.length) {
-    return { kind: "pending" };
-  }
-
   return { kind: "succeeded", output: indices.map((index) => outputs.get(index) ?? null) };
 }
 
@@ -119,11 +115,6 @@ function parallel(
 
   return failure ?? { kind: "succeeded", output };
 }
-
-export type ControlNode = Extract<
-  Node,
-  { kind: "branch" | "switch" | "map" | "parallel" | "finally" | "rescue" }
->;
 
 export function control(
   traversal: Traversal,

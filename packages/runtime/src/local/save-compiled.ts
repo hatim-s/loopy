@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname } from "node:path";
 import {
   LOCAL_MAX_REQUEST_BYTES,
   type PutLoopyBody,
@@ -8,7 +8,7 @@ import {
 } from "@loopy/contract";
 import { validateCompiled } from "@loopy/contract/server";
 import { canonicalJson } from "@loopy/core";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { canonicalPath, publishExclusive, readRegularFile, writeFileAtomically } from "../os";
 import {
   ArtifactValidationError,
@@ -21,6 +21,7 @@ import {
   migrationRequired,
   readRegistration,
   registrationPath,
+  serializeRegistration,
   storeGraphPin,
 } from "./catalog-files";
 import type { Registry } from "./registry";
@@ -90,8 +91,11 @@ export const saveCompiled = Effect.fn(function* (registry: Registry, body: PutLo
             );
 
         yield* registrySync("store compiled artifacts", () => {
-          if (bundles.length > 0) {
-            mkdirSync(join(registry.home, "bundles"), { recursive: true, mode: 0o700 });
+          if (bundles[0]) {
+            mkdirSync(dirname(registry.bundlePath(bundles[0].bundleHash)), {
+              recursive: true,
+              mode: 0o700,
+            });
           }
 
           for (const bundle of bundles) {
@@ -113,11 +117,11 @@ export const saveCompiled = Effect.fn(function* (registry: Registry, body: PutLo
           revision,
           bundles: bundles.map(({ nodeId, bundleHash }) => ({ nodeId, bundleHash })),
           source: owner,
-          savedAt: new Date().toISOString(),
+          savedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
         };
 
         yield* registrySync("publish definition", () =>
-          writeFileAtomically(file, `${JSON.stringify(entry, null, 2)}\n`, 0o600),
+          writeFileAtomically(file, serializeRegistration(entry), 0o600),
         );
 
         return entry;

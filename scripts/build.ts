@@ -1,9 +1,8 @@
-import { chmod, cp, mkdir, readdir, rm } from "node:fs/promises";
+import { chmod, cp, readdir, rm } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { Schema } from "effect";
 import * as ts from "typescript";
-
-const root = resolve(import.meta.dir, "..");
+import { root, runBun } from "./bun";
 
 const packages = resolve(root, "packages");
 
@@ -132,32 +131,18 @@ try {
   // typescript-eslint and this script's AST walk need; both packages ship a `tsc` bin.
   const tsc = resolve(root, "node_modules/@typescript/native/bin/tsc");
 
-  const compiled = Bun.spawn([process.execPath, tsc, "-p", config], {
-    cwd: root,
-    stdout: "inherit",
-    stderr: "inherit",
+  await runBun([tsc, "-p", config], {
+    errorMessage: "Package JavaScript and declaration build failed",
   });
-
-  if ((await compiled.exited) !== 0) {
-    throw new Error("Package JavaScript and declaration build failed");
-  }
 } finally {
   await rm(config, { force: true });
 }
 
 await rewriteModules(packageDist, exports);
 
-const dashboard = Bun.spawn([process.execPath, "run", "--cwd", "apps/dashboard", "build"], {
-  cwd: root,
-  stdout: "inherit",
-  stderr: "inherit",
+await runBun(["run", "--cwd", "apps/dashboard", "build"], {
+  errorMessage: "Dashboard build failed",
 });
-
-if ((await dashboard.exited) !== 0) {
-  throw new Error("Dashboard build failed");
-}
-
-await mkdir(packageDist, { recursive: true });
 
 await cp(resolve(root, "apps/dashboard/dist"), resolve(packageDist, "dashboard"), {
   recursive: true,

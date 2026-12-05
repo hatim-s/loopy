@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { errorMessage, type ParserInput } from "@loopy/core";
 import { Data, Effect } from "effect";
 import { spawnCaptured } from "../../os";
+import { sha256Hex } from "../hash";
 import { identifier } from "./names";
 import { parseCliHelp } from "./parse-help";
 import { renderCommandSource } from "./render";
@@ -26,11 +26,13 @@ function outputOf(binary: string, args: string[]) {
     { timeoutMs: 10_000, maxOutputBytes: 1_048_576 },
   ).pipe(
     Effect.map(combined),
-    Effect.catchTag("CommandExecutionError", (cause) =>
-      combined(cause.output)
-        ? Effect.succeed(combined(cause.output))
-        : Effect.fail(new TypeGenerationError({ binary, args, cause })),
-    ),
+    Effect.catchTag("CommandExecutionError", (cause) => {
+      const output = combined(cause.output);
+
+      return output
+        ? Effect.succeed(output)
+        : Effect.fail(new TypeGenerationError({ binary, args, cause }));
+    }),
   );
 }
 
@@ -51,7 +53,7 @@ export const generateCommand = Effect.fn(function* (
 
   const header = [
     `// Generated from \`${[binary, ...path, "--help"].join(" ")}\`.`,
-    `// Help sha256: ${createHash("sha256").update(help).digest("hex")}`,
+    `// Help sha256: ${sha256Hex(help)}`,
     `// Observed version: ${version.split("\n")[0] ?? version}`,
   ].join("\n");
 

@@ -109,9 +109,7 @@ for (const [name, graphName] of [
   ["www-sync", "www-uacode-sync"],
 ] as const) {
   test(`compile the ${name} graph example with its module and parser bundles`, async () => {
-    const result = await compile(
-      resolve(import.meta.dir, `../../sdk/_tests_/fixtures/graph-examples/${name}.ts`),
-    );
+    const result = await compile(resolve(import.meta.dir, `./fixtures/graph-examples/${name}.ts`));
 
     if (!result.ok) {
       throw new Error(JSON.stringify(result.diagnostics));

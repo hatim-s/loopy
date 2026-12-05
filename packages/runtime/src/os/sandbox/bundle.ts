@@ -5,19 +5,13 @@ import { join } from "node:path";
 import type { ParserInput } from "@loopy/core";
 import { Effect } from "effect";
 import type { CommandExecutionError } from "../command-error";
-import { unstarted } from "../spawn";
 import { macBundle } from "./bundle-darwin";
 import { linuxBundle } from "./bundle-linux";
-import { filesystem, removeScratch } from "./io";
+import { type BundleOptions, filesystem, removeScratch } from "./io";
 import { sandboxTool } from "./tool";
 
-/** `home` is a directory to hide even when the workspace contains it, or null for none. */
-type Options = { bundle: string; workspace: string; network: boolean; home: string | null };
-
-export type BundleSandboxOptions = Options & { bun: string };
-
 export function withBundleSandbox(
-  options: Options,
+  options: BundleOptions,
   execute: (launch: {
     program: string;
     args: string[];
@@ -41,16 +35,11 @@ export function withBundleSandbox(
   ).pipe(Effect.flatMap((primary) => primary));
 }
 
-const launcher = Effect.fn(function* (options: Options) {
+const launcher = Effect.fn(function* (options: BundleOptions) {
   const tool = yield* sandboxTool();
   const bun = yield* filesystem(() => realpath(process.execPath));
 
-  if (tool.kind === "linux") {
-    return yield* linuxBundle(tool.bwrap, { ...options, bun });
-  }
-
-  return yield* Effect.try({
-    try: () => macBundle(tool.exec, { ...options, bun }),
-    catch: unstarted,
-  });
+  return tool.kind === "linux"
+    ? yield* linuxBundle(tool.bwrap, { ...options, bun })
+    : yield* macBundle(tool.exec, { ...options, bun });
 });

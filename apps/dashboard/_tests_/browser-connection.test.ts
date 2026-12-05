@@ -1,14 +1,7 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
+import { onCleanup } from "../../../packages/runtime/_tests_/fixtures/test-scope";
 import { localHttpBackend } from "../src/backend/local-http";
 import { bootSession, httpBaseUrl } from "../src/session/boot";
-
-const cleanups: (() => void | Promise<void>)[] = [];
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) {
-    await cleanup();
-  }
-});
 
 test("redirects never forward a bearer token, including same-origin redirects", async () => {
   let redirected = 0;
@@ -37,7 +30,7 @@ test("redirects never forward a bearer token, including same-origin redirects", 
     },
   });
 
-  cleanups.push(async () => {
+  onCleanup(async () => {
     await source.stop(true);
     await destination.stop(true);
   });
@@ -67,7 +60,7 @@ test("base URL prefix is preserved and URL credentials or selectors are rejected
     },
   });
 
-  cleanups.push(async () => {
+  onCleanup(async () => {
     await server.stop(true);
   });
   await localHttpBackend({

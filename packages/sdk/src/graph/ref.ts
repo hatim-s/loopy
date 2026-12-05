@@ -64,12 +64,10 @@ export type AuthorValue =
   | readonly AuthorValue[]
   | { readonly [key: string]: AuthorValue; readonly [REF]?: never };
 
-/** The length of a string or array ref, usable only as a comparison operand. */
 export class Size {
   constructor(readonly ref: RefValue) {}
 }
 
-/** A predicate keeps its author values until the branch that uses it lowers them in its scope. */
 export class Condition {
   readonly #lower: (context: RefContext) => Predicate;
 

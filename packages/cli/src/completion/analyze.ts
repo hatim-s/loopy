@@ -1,17 +1,16 @@
 import type { Command } from "../command";
 import { GLOBAL_OPTIONS } from "../context";
-import { scanCompletion } from "../parse";
 import {
   choiceCandidates,
   hasJsonInput,
-  type InlineStyle,
   optionCandidates,
   runFlagCandidates,
   shellChoiceCandidates,
   subcommandCandidates,
   topLevelCandidates,
 } from "./candidates";
-import { normalizeLine } from "./normalize";
+import { type InlineStyle, normalizeLine } from "./normalize";
+import { scanCompletion } from "./scan";
 import type { CompletionCandidate, CompletionShell } from "./scripts";
 
 type ContextOverrides = {
@@ -123,11 +122,11 @@ function queryForCommand(command: Command, scan: Scan, prefix: string): Completi
 
   const spec = command.positionals[scan.positionals.length];
 
-  if (spec?.name === "slug" || spec?.name === "name|file") {
+  if (spec?.kind === "slug" || spec?.kind === "target") {
     return { ...overrides(scan), kind: "slugs", prefix };
   }
 
-  return staticQuery(spec?.name === "shell" ? shellChoiceCandidates(prefix) : []);
+  return staticQuery(spec?.kind === "shell" ? shellChoiceCandidates(prefix) : []);
 }
 
 export function analyzeCompletion(

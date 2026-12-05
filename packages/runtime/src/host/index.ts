@@ -8,8 +8,4 @@ export { PreparationError } from "./daemon-activation";
 
 export { DriverCleanupFailed } from "./heartbeat";
 
-export {
-  fireDueSchedules,
-  SCHEDULE_POLICY,
-  ScheduleDefinitionError,
-} from "./schedules";
+export { ScheduleDefinitionError } from "./schedules";

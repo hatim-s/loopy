@@ -6,7 +6,7 @@ import { Button } from "../button";
 import { CodedError } from "../error-banner";
 import { JsonField, useJsonText } from "../json-field";
 
-export type ScheduleDraft = Pick<ScheduleView, "cron" | "tz" | "input" | "enabled">;
+type ScheduleDraft = Pick<ScheduleView, "cron" | "tz" | "input" | "enabled">;
 
 type Field = "cron" | "tz" | "input";
 

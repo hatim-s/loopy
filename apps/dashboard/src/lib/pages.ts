@@ -9,6 +9,7 @@ import {
 import { type QueryKey, type UseQueryOptions, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useBackend } from "../router-context";
+import { scopeKey } from "./format";
 import { loaded, mapLoaded } from "./loaded";
 import { type Period, periodStart } from "./period";
 import {
@@ -53,7 +54,6 @@ function useCursorStack<C extends string | number>(identity: string) {
     hasPrevious: current.cursors.length > 0,
     push: (cursor: C) => setState((value) => ({ identity, cursors: [...value.cursors, cursor] })),
     pop: () => setState((value) => ({ ...value, cursors: value.cursors.slice(0, -1) })),
-    reset: () => setState({ identity, cursors: [] }),
   };
 }
 
@@ -88,7 +88,6 @@ function usePager<
       }
     },
     previous: stack.pop,
-    first: stack.reset,
   };
 }
 
@@ -142,7 +141,7 @@ export function useExecutions(
         filters === null
           ? null
           : {
-              scope: JSON.stringify(filters.scope),
+              scope: scopeKey(filters.scope),
               nodeId: filters.nodeId,
               after,
               limit: DEFAULT_PAGE_SIZE,
@@ -168,7 +167,7 @@ export function useScopeItems(runId: string, filters: ScopeItemQuery): Pager<Sco
     query: (after: number | undefined) =>
       scopePageQuery(backend, runId, {
         nodeId: filters.nodeId,
-        parentScope: JSON.stringify(filters.parentScope),
+        parentScope: scopeKey(filters.parentScope),
         status: filters.status,
         after,
         limit: DEFAULT_PAGE_SIZE,

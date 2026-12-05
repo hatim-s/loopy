@@ -13,7 +13,6 @@ function key(name: string): string {
   return isTypeScriptIdentifier(name) ? name : JSON.stringify(name);
 }
 
-/** Prints a value inline when it fits on one line, otherwise one entry per line. */
 function print(value: Printable, indent: string): string {
   if (isString(value) || isNumber(value) || isBoolean(value)) {
     return JSON.stringify(value);
@@ -22,7 +21,7 @@ function print(value: Printable, indent: string): string {
   const inner = `${indent}  `;
   const list = Array.isArray(value);
 
-  const items = Array.isArray(value)
+  const items = list
     ? value.flatMap((item: Field) => (item === undefined ? [] : [print(item, inner)]))
     : Object.entries(value).flatMap(([name, item]) =>
         item === undefined ? [] : [`${key(name)}: ${print(item, inner)}`],

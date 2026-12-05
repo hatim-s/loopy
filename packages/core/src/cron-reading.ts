@@ -1,4 +1,5 @@
-import { CRON_WEEKDAYS, type CronAlias, cronAlias, cronFields, parseCron } from "./cron";
+import { Result } from "effect";
+import { type CronAlias, cronAlias, parseUnsignedInt, parseWeekday, tryParseCron } from "./cron";
 
 const ALIAS_READINGS = {
   "@hourly": "Every hour at :00",
@@ -10,17 +11,7 @@ const ALIAS_READINGS = {
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-const NUMBER = /^\d+$/u;
-
-const STEP = /^\*\/(\d+)$/u;
-
-const pad = (value: string) => String(Number(value)).padStart(2, "0");
-
-function weekday(text: string): number {
-  const named = CRON_WEEKDAYS.indexOf(text.toLowerCase());
-
-  return named >= 0 ? named : Number(text);
-}
+const pad = (value: number) => String(value).padStart(2, "0");
 
 function dayRange(token: string): string | undefined {
   const [from = "", to = from, ...rest] = token.split("-");
@@ -29,8 +20,12 @@ function dayRange(token: string): string | undefined {
     return undefined;
   }
 
-  const first = weekday(from);
-  const last = weekday(to);
+  const first = parseWeekday(from);
+  const last = parseWeekday(to);
+
+  if (first === undefined || last === undefined) {
+    return undefined;
+  }
 
   if (first === 0 && last === 7) {
     return "Sunday to Saturday";
@@ -41,9 +36,9 @@ function dayRange(token: string): string | undefined {
 
 function days(dayOfMonth: string, dayOfWeek: string): string | undefined {
   if (dayOfMonth !== "*") {
-    return dayOfWeek === "*" && NUMBER.test(dayOfMonth)
-      ? `day ${Number(dayOfMonth)} of the month`
-      : undefined;
+    const day = parseUnsignedInt(dayOfMonth);
+
+    return dayOfWeek === "*" && day !== undefined ? `day ${day} of the month` : undefined;
   }
 
   const parts = dayOfWeek.split(",").map(dayRange);
@@ -54,9 +49,9 @@ function days(dayOfMonth: string, dayOfWeek: string): string | undefined {
 }
 
 function interval(token: string, cycle: number): string | undefined {
-  const step = STEP.exec(token)?.[1];
+  const step = token.startsWith("*/") ? parseUnsignedInt(token.slice(2)) : undefined;
 
-  return step !== undefined && cycle % Number(step) === 0 ? String(Number(step)) : undefined;
+  return step !== undefined && step > 0 && cycle % step === 0 ? String(step) : undefined;
 }
 
 // Only uniform intervals get an interval reading; cron steps restart at each boundary.
@@ -78,19 +73,16 @@ export function describeCron(expression: string): string | undefined {
     return ALIAS_READINGS[alias];
   }
 
-  try {
-    parseCron(expression);
-  } catch {
+  const parsed = tryParseCron(expression);
+
+  if (Result.isFailure(parsed) || parsed.success.fields.month !== "*") {
     return undefined;
   }
 
-  const { minute, hour, dayOfMonth, month, dayOfWeek } = cronFields(expression);
-
-  if (month !== "*") {
-    return undefined;
-  }
-
-  const at = NUMBER.test(minute) && NUMBER.test(hour) ? `${pad(hour)}:${pad(minute)}` : undefined;
+  const { minute, hour, dayOfMonth, dayOfWeek } = parsed.success.fields;
+  const min = parseUnsignedInt(minute);
+  const hr = parseUnsignedInt(hour);
+  const at = min !== undefined && hr !== undefined ? `${pad(hr)}:${pad(min)}` : undefined;
 
   if (dayOfMonth === "*" && dayOfWeek === "*") {
     return at === undefined ? recurring(minute, hour) : `Daily at ${at}`;

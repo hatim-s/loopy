@@ -1,6 +1,6 @@
 import type { ParserInput } from "@loopy/core";
-import { nulFields, unexpected } from "../shared";
-import { ISO_DATE, required, SHA } from "./shared";
+import { nulFields, required, unexpected } from "../shared";
+import { ISO_DATE, SHA } from "./shared";
 
 type LogEntry = {
   sha: string;

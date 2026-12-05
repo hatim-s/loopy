@@ -9,10 +9,13 @@ const QUERY_GC_TIME = 60_000;
  * The daemon lists workspaces it knows from runs and schedules. Naming a workspace also lists
  * that workspace's registry, which may hold loopies nothing has run or scheduled yet.
  */
-export function loopiesQuery(backend: LoopyBackend, workspace?: string) {
+export function loopiesQuery(backend: LoopyBackend, workspace?: string | null) {
   return queryOptions({
     queryKey: workspace === undefined ? keys.loopies : keys.workspaceLoopies(workspace),
-    queryFn: ({ signal }) => backend.call("loopies", { query: { workspace } }, signal),
+    queryFn:
+      workspace === null
+        ? skipToken
+        : ({ signal }) => backend.call("loopies", { query: { workspace } }, signal),
   });
 }
 

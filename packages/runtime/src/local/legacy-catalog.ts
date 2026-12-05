@@ -205,16 +205,13 @@ function upgradeNode(node: typeof oldNode.Type): Graph["nodes"][number] {
     return { ...node, retry };
   }
 
-  if (node.parse !== null && "input" in node.parse) {
-    throw new Error(
-      `Command parser node '${node.id}' uses the removed parse.input bundle ABI. Recompile and save from source with loopy save.`,
-    );
-  }
-
   return {
     ...node,
     retry,
-    parse: node.parse,
+    parse:
+      node.parse === null
+        ? null
+        : { module: node.parse.module ?? null, bundleHash: node.parse.bundleHash },
     flagSpec: node.flagSpec ?? null,
     variants: node.variants ?? {},
     options: {

@@ -2,6 +2,7 @@ import type { LogRecord, RuntimeEvent, RuntimeEventChange } from "@loopy/core";
 import type { SqlContext, SqlWrite } from "./context";
 import { StoredDataError } from "./operation";
 import { type EventRow, rowToEvent } from "./rows";
+import { utc } from "./timestamps";
 
 export const EVENT_RETENTION = { maxAgeMs: 86_400_000, maxRows: 100_000 } as const;
 
@@ -37,7 +38,7 @@ function append(write: SqlWrite, change: RuntimeEventChange, nodeId: string | nu
     );
 
   if (!row) {
-    throw new Error("Event was not appended. Restore storage.");
+    throw new StoredDataError("Event was not appended. Restore storage.");
   }
 
   const event: RuntimeEvent = {
@@ -131,7 +132,7 @@ const PRUNE_EVENTS = `WITH boundary AS (
   ) DELETE FROM events WHERE sequence<=(SELECT sequence FROM transaction_end)`;
 
 export function pruneEvents(ctx: SqlContext, now: string): number {
-  const cutoff = new Date(Date.parse(now) - EVENT_RETENTION.maxAgeMs).toISOString();
+  const cutoff = utc(Date.parse(utc(now)) - EVENT_RETENTION.maxAgeMs);
 
   return ctx.db.query(PRUNE_EVENTS).run(cutoff).changes;
 }

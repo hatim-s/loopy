@@ -78,7 +78,6 @@ export const format = {
       darwin: {
         flags: {
           decode: { cli: "-D", kind: "boolean" },
-          input: { cli: "-i", kind: "string" },
         },
       },
     },

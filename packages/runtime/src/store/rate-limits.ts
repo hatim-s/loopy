@@ -1,5 +1,6 @@
 import type { RateLimitResult } from "@loopy/core";
 import type { SqlContext } from "./context";
+import { utc } from "./timestamps";
 
 type RateLimitWindow = { windowStart: string; count: number };
 
@@ -9,16 +10,19 @@ function acquireWindow(
   windowMs: number,
   now: string,
 ) {
+  const nowIso = utc(now);
+  const nowMs = Date.parse(nowIso);
+
   const current =
-    !window || Date.parse(now) >= Date.parse(window.windowStart) + windowMs
-      ? { windowStart: new Date(now).toISOString(), count: 0 }
+    !window || nowMs >= Date.parse(utc(window.windowStart)) + windowMs
+      ? { windowStart: nowIso, count: 0 }
       : window;
 
   if (current.count >= count) {
     return {
       result: {
         ok: false,
-        retryAt: new Date(Date.parse(current.windowStart) + windowMs).toISOString(),
+        retryAt: utc(Date.parse(current.windowStart) + windowMs),
       } satisfies RateLimitResult,
       window: current,
     };

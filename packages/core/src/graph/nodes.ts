@@ -51,14 +51,11 @@ export const COMMAND_PLATFORMS = ["darwin", "linux"] as const;
 
 type CommandPlatform = (typeof COMMAND_PLATFORMS)[number];
 
-/** A platform's program, flag rendering and preset flag values, which override the base values. */
 const commandVariantSchema = struct({
   program: Schema.String,
   flagSpec: commandFlagSpecSchema,
   preset: graphRecord(Schema.mutableKey(jsonSchema)),
 });
-
-export type CommandVariant = Schema.Schema.Type<typeof commandVariantSchema>;
 
 const platformVariant = Schema.optional(commandVariantSchema);
 
@@ -200,6 +197,11 @@ export const nodeSchema = Schema.Union([
 export type Node = Schema.Schema.Type<typeof nodeSchema>;
 
 export type ExecutableNode = Extract<Node, { kind: "code" | "command" }>;
+
+export type ControlNode = Extract<
+  Node,
+  { kind: "branch" | "switch" | "map" | "parallel" | "finally" | "rescue" }
+>;
 
 export function isExecutable(node: Node): node is ExecutableNode {
   return node.kind === "code" || node.kind === "command";

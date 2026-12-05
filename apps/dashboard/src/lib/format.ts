@@ -1,4 +1,5 @@
-import { isTerminalRun, type RunView } from "@loopy/contract";
+import { isTerminalRun, type NodeRun, type RunView } from "@loopy/contract";
+import type { ScopeTuple } from "./view-models";
 
 export function span(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -25,6 +26,24 @@ export function elapsed(ms: number): string {
 /** How long a run took, or has taken so far. Terminal runs end at their last update. */
 export function runElapsed(run: RunView, now: number): number {
   return (isTerminalRun(run.status) ? Date.parse(run.updatedAt) : now) - Date.parse(run.createdAt);
+}
+
+export function nodeElapsed(execution: NodeRun, now: number): number {
+  return (
+    ("endedAt" in execution ? Date.parse(execution.endedAt) : now) - Date.parse(execution.startedAt)
+  );
+}
+
+export function scopeKey(scope: ScopeTuple): string {
+  return JSON.stringify(scope);
+}
+
+export function formatRecordSpec(fields: Record<string, string>, braced = true): string {
+  const pairs = Object.entries(fields)
+    .map(([key, type]) => `${key}: ${type}`)
+    .join(", ");
+
+  return braced ? `{ ${pairs} }` : pairs;
 }
 
 export function until(at: string, now: number): string {

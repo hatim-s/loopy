@@ -33,7 +33,6 @@ export function failed(graph: Graph, state: EngineState, key: ExecutionKey, atte
     attempt,
     at,
     error: { code: "execution", message: "broken" },
-    exitCode: null,
     logs: [],
   });
 }

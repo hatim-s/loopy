@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { API_MOUNT, LOCAL_MAX_REQUEST_BYTES } from "@loopy/contract";
+import { Cause } from "effect";
 import { bearerMatches } from "../../http";
 import { apiRoutes, dispatch, errorResponse, type RouteDependencies } from "../../service";
 import { daemonUrl } from "../daemon/file";
@@ -35,7 +36,7 @@ export function startServer(options: ServerOptions) {
   try {
     handler = createRequestHandler(options, `http://127.0.0.1:${server.port}`);
   } catch (error) {
-    void server.stop(true);
+    void server.stop(true).catch((stopError) => options.onError?.(Cause.die(stopError)));
     throw error;
   }
 
@@ -63,7 +64,14 @@ function createRequestHandler(options: ServerOptions, origin: string) {
     maxBodyBytes: LOCAL_MAX_REQUEST_BYTES,
   });
 
-  return (request: Request) => respond(request, { assets, table, token: options.token, origin });
+  return (request: Request) =>
+    respond(request, {
+      assets,
+      table,
+      token: options.token,
+      origin,
+      onError: options.onError,
+    });
 }
 
 type RequestOptions = {
@@ -71,6 +79,7 @@ type RequestOptions = {
   table: ReturnType<typeof apiRoutes>;
   token: string;
   origin: string;
+  onError?: RouteDependencies["onError"];
 };
 
 async function respond(request: Request, options: RequestOptions): Promise<Response> {
@@ -92,10 +101,14 @@ async function respond(request: Request, options: RequestOptions): Promise<Respo
       return errorResponse("unauthorized");
     }
 
-    return await dispatch(options.table, request, url);
+    return await dispatch(options.table, request, url, path);
   } catch (error) {
-    return error instanceof URIError
-      ? errorResponse("bad_request", "The request path has invalid percent-encoding.")
-      : errorResponse("internal");
+    if (error instanceof URIError) {
+      return errorResponse("bad_request", "The request path has invalid percent-encoding.");
+    }
+
+    options.onError?.(Cause.die(error));
+
+    return errorResponse("internal");
   }
 }

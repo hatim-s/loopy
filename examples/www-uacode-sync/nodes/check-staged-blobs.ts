@@ -1,4 +1,10 @@
+import { GIT_SHA_PATTERN } from "../sha";
+
 type PlannedBlob = { path: string; hash: string };
+
+const stagedBlobPattern = new RegExp(
+  `^:(100644|100755) \\1 ${GIT_SHA_PATTERN} (${GIT_SHA_PATTERN}) M$`,
+);
 
 export default function checkStagedBlobs(input: { raw: string; blobs: PlannedBlob[] }) {
   const { raw, blobs } = input;
@@ -8,7 +14,7 @@ export default function checkStagedBlobs(input: { raw: string; blobs: PlannedBlo
   for (let index = 0; index < fields.length - 1; index += 2) {
     const metadata = fields[index] ?? "";
     const path = fields[index + 1] ?? "";
-    const match = /^:(100644|100755) \1 [0-9a-f]{40} ([0-9a-f]{40}) M$/.exec(metadata);
+    const match = stagedBlobPattern.exec(metadata);
 
     if (!match || expected.get(path) !== match[2]) {
       throw new Error(`Staged file ${path} differs from the recorded sync plan. Retry the sync.`);

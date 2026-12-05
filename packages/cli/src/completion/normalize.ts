@@ -1,13 +1,14 @@
-import type { InlineStyle } from "./candidates";
 import type { CompletionShell } from "./scripts";
 
-export type InlineEquals = {
+export type InlineStyle = "plain" | "full" | "after-equals" | "on-equals";
+
+type InlineEquals = {
   readonly option: string;
   readonly style: Exclude<InlineStyle, "plain">;
   readonly valuePrefix: string;
 };
 
-export type NormalizedLine = {
+type NormalizedLine = {
   readonly before: readonly string[];
   readonly current: string;
   readonly after: readonly string[];
@@ -18,11 +19,7 @@ function isFlagWithoutEquals(token: string): boolean {
   return token.startsWith("--") && token.length > 2 && !token.includes("=");
 }
 
-function collapseSplitEquals(shell: CompletionShell, tokens: readonly string[]): string[] {
-  if (shell !== "bash") {
-    return [...tokens];
-  }
-
+function collapseSplitEquals(tokens: readonly string[]): string[] {
   const result: string[] = [];
 
   for (let index = 0; index < tokens.length; index++) {
@@ -64,36 +61,24 @@ export function normalizeLine(
     return undefined;
   }
 
-  const args = words.slice(1).map((word) => (shell === "bash" ? dequoteBashWord(word) : word));
+  const bash = shell === "bash";
+  const args = bash ? words.slice(1).map(dequoteBashWord) : words.slice(1);
   const cursor = cword - 1;
-  const before: string[] = [];
+  const rawCurrent = args[cursor] ?? "";
+  const before = bash ? collapseSplitEquals(args.slice(0, cursor)) : args.slice(0, cursor);
+  const after = bash ? collapseSplitEquals(args.slice(cursor + 1)) : args.slice(cursor + 1);
   let inlineEquals: InlineEquals | undefined;
 
-  for (let index = 0; index < cursor; index++) {
-    const token = args[index] ?? "";
+  if (bash && before.at(-1) === "=" && isFlagWithoutEquals(before.at(-2) ?? "")) {
+    before.pop();
+    const option = before.pop();
 
-    if (
-      shell === "bash" &&
-      isFlagWithoutEquals(token) &&
-      index + 1 < cursor &&
-      args[index + 1] === "="
-    ) {
-      if (index + 2 < cursor) {
-        before.push(`${token}=${args[index + 2] ?? ""}`);
-        index += 2;
-        continue;
-      }
-
-      inlineEquals = { option: token, style: "after-equals", valuePrefix: args[cursor] ?? "" };
-      break;
+    if (option) {
+      inlineEquals = { option, style: "after-equals", valuePrefix: rawCurrent };
     }
-
-    before.push(token);
   }
 
-  const rawCurrent = args[cursor] ?? "";
-
-  if (!inlineEquals && shell === "bash" && rawCurrent === "=") {
+  if (!inlineEquals && bash && rawCurrent === "=") {
     const previous = before.at(-1);
 
     if (previous && isFlagWithoutEquals(previous)) {
@@ -110,8 +95,6 @@ export function normalizeLine(
       inlineEquals = { option, style: "full", valuePrefix: rawCurrent.slice(equals + 1) };
     }
   }
-
-  const after = collapseSplitEquals(shell, args.slice(cursor + 1));
 
   return { before, current: rawCurrent, after, inlineEquals };
 }

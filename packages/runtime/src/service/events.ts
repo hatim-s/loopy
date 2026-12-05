@@ -25,16 +25,16 @@ export const eventStream = Effect.fn("events.eventStream")(function* (
   query: EventsQuery,
   signal: AbortSignal,
 ) {
-  const { cursor } = yield* store.eventCursor();
+  const { cursor, epoch } = yield* store.eventCursor();
 
   if (query.after > cursor) {
     return yield* Effect.fail(new ServiceError("stale_cursor"));
   }
 
-  yield* validateCursor(store, query.after, query.epoch);
-  yield* readTransaction(store, query.after);
+  yield* validateCursor(store, query.after, query.epoch, epoch);
+  const initial = yield* readTransaction(store, query.after);
 
-  const feed = new EventFeed(store, service, query.after, query.epoch, signal);
+  const feed = new EventFeed(store, service, query.after, query.epoch, signal, initial);
 
   const stream = new ReadableStream<Uint8Array>(
     {
@@ -70,6 +70,7 @@ class EventFeed {
     private cursor: number,
     private readonly epoch: string,
     private readonly signal: AbortSignal,
+    private initial: RuntimeEvent[],
   ) {}
 
   start(controller: ReadableStreamDefaultController<Uint8Array>): void {
@@ -97,6 +98,7 @@ class EventFeed {
     }
 
     this.closed = true;
+    this.initial = [];
     this.pull();
     clearInterval(this.heartbeat);
     this.unsubscribe?.();
@@ -171,6 +173,12 @@ class EventFeed {
   }
 
   private async drain(): Promise<void> {
+    if (this.initial.length > 0 && !this.closed) {
+      const batch = this.initial;
+      this.initial = [];
+      await this.deliver(batch);
+    }
+
     while (!this.closed) {
       this.dirty = false;
       await Effect.runPromise(validateCursor(this.store, this.cursor, this.epoch));
@@ -195,10 +203,15 @@ const validateCursor = Effect.fn("events.validateCursor")(function* (
   store: EventReader,
   after: number,
   epoch: string,
+  currentEpoch?: string,
 ) {
+  if (epoch !== (currentEpoch ?? (yield* store.epoch()))) {
+    return yield* Effect.fail(new ServiceError("stale_cursor"));
+  }
+
   const oldest = yield* store.oldestEventSequence();
 
-  if (epoch !== (yield* store.epoch()) || (oldest !== undefined && after < oldest - 1)) {
+  if (oldest !== undefined && after < oldest - 1) {
     return yield* Effect.fail(new ServiceError("stale_cursor"));
   }
 });

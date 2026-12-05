@@ -1,19 +1,26 @@
-import { type ParseArgsOptionDescriptor, parseArgs } from "node:util";
 import { Effect } from "effect";
 import {
   type Arguments,
   type Command,
   decodeOptions,
-  type OptionSpec,
   type Options,
   type OptionValues,
 } from "./command";
 import { GLOBAL_OPTIONS } from "./context";
 import { CliError } from "./errors";
+import {
+  locateCommand,
+  lookupOption,
+  type OptionToken,
+  optionText,
+  parseSeparatedFlag,
+  recordInput,
+  stripPathArgs,
+  tokenize,
+  unknownOptionError,
+} from "./tokens";
 
-type OptionToken = Extract<ReturnType<typeof tokenize>[number], { kind: "option" }>;
-
-export type ParsedCommandLine =
+type ParsedCommandLine =
   | { readonly kind: "usage"; readonly command: Command | undefined }
   | {
       readonly kind: "command";
@@ -22,69 +29,11 @@ export type ParsedCommandLine =
       readonly arguments: Arguments;
     };
 
-function parseArgsOption(spec: OptionSpec): ParseArgsOptionDescriptor {
-  if (spec.type !== "boolean") {
-    return { type: "string" };
-  }
-
-  return spec.short === undefined ? { type: "boolean" } : { type: "boolean", short: spec.short };
-}
-
-function tokenize(args: readonly string[], options: Options) {
-  const config = Object.fromEntries(
-    Object.entries(options).map(([name, spec]) => [name, parseArgsOption(spec)]),
-  );
-
-  return parseArgs({
-    args: [...args],
-    options: config,
-    strict: false,
-    allowPositionals: true,
-    tokens: true,
-  }).tokens;
-}
-
-/** Leading positionals name the command; every option any command declares may come before it. */
-function locate(commands: readonly Command[], args: readonly string[]) {
-  const every: Options = Object.fromEntries([
-    ...Object.entries(GLOBAL_OPTIONS),
-    ...commands.flatMap((command) => Object.entries(command.options)),
-  ]);
-
-  const tokens = tokenize(args, every);
-  const terminator = tokens.findIndex((token) => token.kind === "option-terminator");
-
-  const words = tokens
-    .slice(0, terminator < 0 ? undefined : terminator)
-    .flatMap((token) => (token.kind === "positional" ? [token] : []));
-
-  let match: Command | undefined;
-
-  for (const command of commands) {
-    if (
-      command.path.every((word, index) => words[index]?.value === word) &&
-      command.path.length > (match?.path.length ?? 0)
-    ) {
-      match = command;
-    }
-  }
-
-  const options: Options = match ? { ...GLOBAL_OPTIONS, ...match.options } : every;
-
-  return {
-    command: match,
-    options,
-    words: words.map((word) => word.value),
-    pathIndices: new Set(words.slice(0, match?.path.length ?? 0).map((word) => word.index)),
-    help: tokens.some((token) => token.kind === "option" && token.name === "help"),
-  };
-}
-
 function unknownCommand(commands: readonly Command[], words: readonly string[]) {
   const [group, action] = words;
 
   const actions = commands.flatMap((command) =>
-    command.path[0] === group && command.path[1] ? [command.path[1]] : [],
+    !command.hidden && command.path[0] === group && command.path[1] ? [command.path[1]] : [],
   );
 
   if (actions.length === 0) {
@@ -99,118 +48,40 @@ function unknownCommand(commands: readonly Command[], words: readonly string[]) 
   return new CliError({ message: `${problem} Use loopy ${group} ${choices}.` });
 }
 
-const optionText = Effect.fn(function* (token: OptionToken) {
-  if (token.value === undefined || (!token.inlineValue && token.value.startsWith("-"))) {
-    return yield* new CliError({
-      message: `Option ${token.rawName} requires a value. Use ${token.rawName}=value for a value starting with -.`,
-    });
-  }
-
-  return token.value;
-});
-
-function recordInput(
-  inputs: Map<string, string>,
-  { name, value, inline }: { name: string; value: string | undefined; inline: boolean },
-) {
-  if (!name) {
-    return Effect.fail(
-      new CliError({ message: "Expected a loopy input flag such as --key value." }),
-    );
-  }
-
-  if (inputs.has(name)) {
-    return Effect.fail(
-      new CliError({ message: `Loopy input --${name} was provided more than once.` }),
-    );
-  }
-
-  if (value === undefined || (!inline && value.startsWith("--"))) {
-    return Effect.fail(
-      new CliError({
-        message: `Loopy input --${name} requires a value. Use --${name}=value for a value starting with --.`,
-      }),
-    );
-  }
-
-  inputs.set(name, value);
-
-  return Effect.void;
-}
-
-type Walk = {
-  readonly command: Command | undefined;
-  readonly args: readonly string[];
-  readonly known: Options;
-  readonly cursor?: number;
-  readonly flags: Set<string>;
-  readonly values: Map<string, string>;
-  readonly inputs: Map<string, string>;
-  readonly consumed: Set<number>;
-  pending?: string;
-};
-
-function followsCursor(walk: Walk, index: number): boolean {
-  return walk.cursor !== undefined && index > walk.cursor;
-}
-
-function scanInput(
-  walk: Walk,
-  option: { name: string; value: string | undefined; inline: boolean; index: number },
-) {
-  if (!option.inline && option.index + 1 === walk.cursor) {
-    walk.pending = option.name;
-
-    return Effect.void;
-  }
-
-  return recordInput(walk.inputs, option);
-}
-
 /** After `--`, reserved option names are inputs too. */
-const separatedInputs = Effect.fn(function* (walk: Walk, start: number) {
-  for (let index = start; index < walk.args.length; index++) {
-    if (index === walk.cursor) {
-      continue;
-    }
-
-    const arg = walk.args[index] ?? "";
+const parseSeparatedInputs = Effect.fn(function* (
+  args: readonly string[],
+  start: number,
+  inputs: Map<string, string>,
+) {
+  for (let index = start; index < args.length; index++) {
+    const arg = args[index] ?? "";
 
     if (!arg.startsWith("--")) {
-      if (followsCursor(walk, index)) {
-        continue;
-      }
-
       return yield* new CliError({ message: `Expected a loopy input flag, received '${arg}'.` });
     }
 
-    const equals = arg.indexOf("=");
-    const inline = equals >= 0;
-    const value = inline ? arg.slice(equals + 1) : walk.args[index + 1];
+    const flag = parseSeparatedFlag(args, index);
+    yield* recordInput(inputs, flag);
 
-    const input = scanInput(walk, {
-      name: arg.slice(2, inline ? equals : undefined),
-      value,
-      inline,
-      index,
-    });
-
-    if (followsCursor(walk, index)) {
-      if (!(yield* Effect.isSuccess(input))) {
-        continue;
-      }
-    } else {
-      yield* input;
-    }
-
-    if (!inline) {
+    if (!flag.inline) {
       index++;
     }
   }
 });
 
-const optionToken = Effect.fn(function* (walk: Walk, token: OptionToken) {
-  const spec = Object.hasOwn(walk.known, token.name) ? walk.known[token.name] : undefined;
+type StrictWalk = {
+  readonly command: Command;
+  readonly args: readonly string[];
+  readonly known: Options;
+  readonly flags: Set<string>;
+  readonly values: Map<string, string>;
+  readonly inputs: Map<string, string>;
+  readonly consumed: Set<number>;
+};
+
+const parseOptionToken = Effect.fn(function* (walk: StrictWalk, token: OptionToken) {
+  const spec = lookupOption(walk.known, token.name);
 
   if (spec?.type === "boolean") {
     if (token.inlineValue) {
@@ -223,30 +94,21 @@ const optionToken = Effect.fn(function* (walk: Walk, token: OptionToken) {
   }
 
   if (spec) {
-    if (!token.inlineValue && token.index + 1 === walk.cursor) {
-      walk.pending = token.name;
-    } else {
-      walk.values.set(token.name, yield* optionText(token));
-    }
+    walk.values.set(token.name, yield* optionText(token));
 
     return;
   }
 
-  if (!walk.command?.namedInput || !token.rawName.startsWith("--")) {
-    const path = walk.command?.path.join(" ") ?? "";
-
-    return yield* new CliError({
-      message: `Unknown option '${token.rawName}' for loopy ${path}. Run loopy ${path} --help for usage.`,
-    });
+  if (!walk.command.namedInput || !token.rawName.startsWith("--")) {
+    return yield* unknownOptionError(walk.command, token.rawName);
   }
 
   const inline = token.inlineValue === true;
 
-  yield* scanInput(walk, {
+  yield* recordInput(walk.inputs, {
     name: token.name,
     value: inline ? token.value : walk.args[token.index + 1],
     inline,
-    index: token.index,
   });
 
   if (!inline) {
@@ -254,84 +116,46 @@ const optionToken = Effect.fn(function* (walk: Walk, token: OptionToken) {
   }
 });
 
-const scanArguments = Effect.fn(function* (
-  located: ReturnType<typeof locate>,
+const parseArguments = Effect.fn(function* (
+  command: Command,
+  known: Options,
   args: readonly string[],
-  cursor?: number,
 ) {
-  const { command, options: known, pathIndices } = located;
-
-  const walk: Walk = {
+  const walk: StrictWalk = {
     command,
-    args: args.flatMap((arg, index) => (pathIndices.has(index) ? [] : [arg])),
+    args,
     known,
-    // The locator only saw words before the cursor, so every path index precedes it.
-    cursor: cursor === undefined ? undefined : cursor - pathIndices.size,
     flags: new Set(),
     values: new Map(),
     inputs: new Map(),
     consumed: new Set(),
   };
 
-  const end = walk.cursor ?? walk.args.length;
   const positionals: string[] = [];
-  let afterSeparator = false;
 
-  for (const token of tokenize(walk.args, known)) {
-    if (walk.consumed.has(token.index) || token.index === walk.cursor) {
+  for (const token of tokenize(args, known)) {
+    if (walk.consumed.has(token.index)) {
       continue;
     }
 
     if (token.kind === "positional") {
-      if (token.index < end) {
-        positionals.push(token.value);
-      }
+      positionals.push(token.value);
     } else if (token.kind === "option") {
-      const option = optionToken(walk, token);
-      // Incomplete suffix options must not hide a valid home or script input elsewhere on the line.
-      yield* followsCursor(walk, token.index) ? Effect.ignore(option) : option;
-    } else {
-      afterSeparator = token.index < end;
-
-      if (command?.namedInput) {
-        yield* separatedInputs(walk, token.index + 1);
-        break;
-      }
+      yield* parseOptionToken(walk, token);
+    } else if (command.namedInput) {
+      yield* parseSeparatedInputs(args, token.index + 1, walk.inputs);
+      break;
     }
   }
 
-  return {
-    flags: walk.flags,
-    values: walk.values,
-    inputs: walk.inputs,
-    positionals,
-    afterSeparator,
-    pending: walk.pending,
-  };
+  return { flags: walk.flags, values: walk.values, positionals, inputs: walk.inputs };
 });
-
-export function scanCompletion(
-  commands: readonly Command[],
-  before: readonly string[],
-  after: readonly string[],
-) {
-  const located = locate(commands, before);
-
-  // Keep the cursor in argv so a space-separated option can consume it as its value.
-  const parsed = Effect.runSync(
-    scanArguments(located, [...before, "", ...after], before.length).pipe(
-      Effect.catch(() => Effect.succeed(undefined)),
-    ),
-  );
-
-  return parsed && { ...parsed, command: located.command, options: located.options };
-}
 
 export const parseCommandLine = Effect.fn(function* (
   commands: readonly Command[],
   args: readonly string[],
 ) {
-  const located = locate(commands, args);
+  const located = locateCommand(commands, args);
   const { command } = located;
 
   if (!command) {
@@ -342,7 +166,13 @@ export const parseCommandLine = Effect.fn(function* (
     return yield* unknownCommand(commands, located.words);
   }
 
-  const { flags, values, positionals, inputs } = yield* scanArguments(located, args);
+  const remaining = stripPathArgs(args, located.pathIndices);
+
+  const { flags, values, positionals, inputs } = yield* parseArguments(
+    command,
+    located.options,
+    remaining,
+  );
 
   const parsed: Arguments = {
     flags,

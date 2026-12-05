@@ -1,36 +1,19 @@
-import {
-  type Executor,
-  type ExecutorError,
-  type Graph,
-  type OwnershipError,
-  type RunOutcome,
-  type StorageError,
-  type Store,
-  withLease,
-} from "@loopy/core";
+import { type Executor, type Graph, type Store, withLease } from "@loopy/core";
 import type { EngineEvent } from "@loopy/core/engine";
-import { Clock, Effect } from "effect";
-import { type DriverCleanupFailed, withHeartbeat } from "../heartbeat";
+import { Effect } from "effect";
+import { withHeartbeat } from "../heartbeat";
+import { clockIso } from "../helpers";
 import { commitTurn, type TurnOptions } from "../turn";
-import { type ActivationWorkCleanupFailed, makeActivationWork } from "./work";
+import { makeActivationWork } from "./work";
 
 export type ActivationOptions = { store: Store; executor: Executor; runId: string; graph: Graph };
-
-export type ActivationResult = RunOutcome | { status: "suspended" | "paused" };
-
-export type ActivationError =
-  | StorageError
-  | OwnershipError
-  | ExecutorError
-  | DriverCleanupFailed
-  | ActivationWorkCleanupFailed;
 
 function drive(options: ActivationOptions, turn: TurnOptions) {
   return Effect.scoped(
     Effect.gen(function* () {
       let event: EngineEvent = {
         kind: "run_started",
-        at: new Date(yield* Clock.currentTimeMillis).toISOString(),
+        at: yield* clockIso,
       };
 
       const work = yield* makeActivationWork(options);

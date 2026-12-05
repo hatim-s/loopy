@@ -27,7 +27,6 @@ export type EngineEvent = { at: string } & (
       executionKey: ExecutionKey;
       attempt: number;
       error: ExecutionError;
-      exitCode: number | null;
       logs: AttemptLog[];
     }
   | { kind: "rate_limited"; executionKey: ExecutionKey; attempt: number; retryAt: string }
@@ -39,7 +38,6 @@ export function initialState(runId: string, input: Json, nodeRuns: NodeRun[] = [
   return { runId, input, nodeRuns, phase: { kind: "active" } };
 }
 
-// The run must step again by this time: a retry, a rate-limit window, a wait timeout or a sleep.
 export function nextDeadline(nodeRuns: readonly NodeRun[]): string | null {
   const deadlines = nodeRuns.flatMap((run) => {
     switch (run.status) {

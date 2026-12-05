@@ -1,6 +1,9 @@
 import {
   decodeRunCursor,
+  emptyRunCounts,
   type OverviewQuery,
+  type OverviewView,
+  overviewBucketCount,
   type PendingHook,
   type RunDefinitionCount,
   type RunPageQuery,
@@ -13,7 +16,6 @@ import type { SqlContext } from "../context";
 import type { SqlValue } from "../driver";
 import { storedDecoder } from "../row-codec";
 import { type RunRow, rowToRun } from "../rows";
-import { overviewBuckets } from "./scan";
 
 type RunFilter = Pick<RunPageQuery, "slug" | "workspace" | "status" | "from" | "to">;
 
@@ -21,16 +23,11 @@ type RunFilter = Pick<RunPageQuery, "slug" | "workspace" | "status" | "from" | "
  * Selects `column` from the first pending wait of run `r`, binding the current time once. It
  * mirrors core's isPendingWait, so a run lists as waiting exactly when a signal would be accepted.
  */
-export const pendingHook = (column: string) => `SELECT ${column} FROM waits w
+const pendingHook = (column: string) => `SELECT ${column} FROM waits w
   JOIN node_runs n ON n.run_id=w.run_id AND n.execution_key=w.execution_key
   WHERE w.run_id=r.id AND r.status NOT IN ('succeeded','failed','cancelled') AND n.status='waiting'
   AND json_extract(w.record,'$.resolvedAt') IS NULL AND json_extract(w.record,'$.expiredAt') IS NULL
   AND (json_extract(n.record,'$.wakeAt') IS NULL OR json_extract(n.record,'$.wakeAt')>?) LIMIT 1`;
-
-/** Each run's id with its first pending wait and that wait's deadline as `expiresAt`, or null. */
-export const PENDING_HOOK_PROJECTION = `SELECT r.id,(${pendingHook(
-  "json_set(w.record,'$.expiresAt',json_extract(n.record,'$.wakeAt'))",
-)}) AS record FROM runs r`;
 
 function runWhere(filter: RunFilter) {
   const clauses: string[] = [];
@@ -134,13 +131,6 @@ export function readRunCountsByDefinition(ctx: SqlContext) {
     .all();
 }
 
-export function readRunWorkspaces(ctx: SqlContext): string[] {
-  return ctx.db
-    .query<{ workspace: string }, []>("SELECT DISTINCT workspace FROM runs")
-    .all()
-    .map((row) => row.workspace);
-}
-
 export function readPendingHooks(ctx: SqlContext, ids: string[], now: string) {
   const hooks = new Map<string, PendingHook>();
 
@@ -151,7 +141,9 @@ export function readPendingHooks(ctx: SqlContext, ids: string[], now: string) {
   // One array binding keeps a full run page below SQLite's variable limit.
   const rows = ctx.db
     .query<{ id: string; record: string | null }, SqlValue[]>(
-      `${PENDING_HOOK_PROJECTION} WHERE r.id IN (SELECT value FROM json_each(?))`,
+      `SELECT r.id,(${pendingHook(
+        "json_set(w.record,'$.expiresAt',json_extract(n.record,'$.wakeAt'))",
+      )}) AS record FROM runs r WHERE r.id IN (SELECT value FROM json_each(?))`,
     )
     .all(now, JSON.stringify(ids));
 
@@ -162,6 +154,21 @@ export function readPendingHooks(ctx: SqlContext, ids: string[], now: string) {
   }
 
   return hooks;
+}
+
+function overviewBuckets(query: OverviewQuery): OverviewView {
+  const count = overviewBucketCount(query);
+
+  return {
+    from: query.from,
+    to: query.to,
+    bucketSeconds: query.bucketSeconds,
+    counts: emptyRunCounts(),
+    buckets: Array.from(Array(count).keys(), (index) => ({
+      at: new Date(Date.parse(query.from) + index * query.bucketSeconds * 1000).toISOString(),
+      counts: emptyRunCounts(),
+    })),
+  };
 }
 
 export function readOverview(ctx: SqlContext, query: OverviewQuery) {

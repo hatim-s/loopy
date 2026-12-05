@@ -5,8 +5,10 @@ import {
   type NodeRun,
   type RunStatus,
 } from "@loopy/contract";
+import { controlArms } from "./control-arms";
+import { scopeKey } from "./format";
 import { kindDetail } from "./graph-text";
-import { byUrgency, isSettled, type NodeRunStatus } from "./status";
+import { byUrgency, type NodeRunStatus } from "./status";
 import type { ScopeTuple } from "./view-models";
 
 export type GraphNode = GraphView["nodes"][number];
@@ -78,7 +80,7 @@ export type GraphEdgeModel = {
   taken: boolean;
 };
 
-export type ExecutionCoverage = { scope: ScopeTuple; complete: boolean };
+type ExecutionCoverage = { scope: ScopeTuple; complete: boolean };
 
 export type GraphModel = {
   historyIncomplete: boolean;
@@ -114,10 +116,6 @@ function nodeState(executions: NodeRun[], run: RunStatus | null, complete: boole
   return { kind: "ran", status, counts };
 }
 
-function scopeId(execution: NodeRun): string {
-  return JSON.stringify(execution.key.scope);
-}
-
 /**
  * Node runs record no incoming edge, so this infers one. A `next` edge counts when its source
  * succeeded and its target then ran, not skipped, in the same scope. The sequence engine walks
@@ -132,42 +130,22 @@ function tookNext(edge: DrawnEdge, byNode: Map<string, NodeRun[]>): boolean {
   const reached = new Set(
     (byNode.get(edge.to) ?? [])
       .filter((execution) => execution.status !== "skipped")
-      .map((execution) => scopeId(execution)),
+      .map((execution) => scopeKey(execution.key.scope)),
   );
 
   return (byNode.get(edge.from) ?? []).some(
-    (execution) => execution.status === "succeeded" && reached.has(scopeId(execution)),
+    (execution) => execution.status === "succeeded" && reached.has(scopeKey(execution.key.scope)),
   );
 }
 
 // Control edges name the arm they enter; a body entry reads as plain sequence.
 function armEdges(node: GraphNode): DrawnEdge[] {
-  const arm = (to: GraphEdge["to"], kind: DrawnEdge["kind"], label: string | null = kind) => ({
+  return controlArms(node).map((arm) => ({
     from: node.id,
-    to,
-    kind,
-    label,
-  });
-
-  switch (node.kind) {
-    case "branch":
-      return [arm(node.arms.yes, "yes"), arm(node.arms.no, "no")];
-    case "switch":
-      return [
-        ...Object.entries(node.cases).map(([label, to]) => arm(to, "case", label)),
-        ...(node.default === null ? [] : [arm(node.default, "case", "default")]),
-      ];
-    case "map":
-      return [arm(node.body, "each")];
-    case "parallel":
-      return Object.entries(node.branches).map(([label, to]) => arm(to, "case", label));
-    case "finally":
-      return [arm(node.body, "next", null), arm(node.cleanup, "cleanup")];
-    case "rescue":
-      return [arm(node.body, "next", null), arm(node.handler, "rescue")];
-    default:
-      return [];
-  }
+    to: arm.target,
+    kind: arm.edgeKind,
+    label: arm.edgeLabel,
+  }));
 }
 
 /** Pass `run: null` to draw the definition alone. Executions keep the snapshot's order. */
@@ -257,21 +235,4 @@ export function graphModel(
     })),
     orphans: [...records.values()].filter((execution) => !known.has(execution.key.nodeId)),
   };
-}
-
-/**
- * The nodes to frame first when the whole graph is too big to read at once: where the run is
- * now, else where it failed, else the entry, so a reader lands on what matters. A control node
- * stays in flight while anything in its scope runs, so the work inside it wins.
- */
-export function focusNodes(model: GraphModel, entry: string): string[] {
-  const ran = (test: (status: NodeRunStatus) => boolean) =>
-    model.nodes.filter((node) => node.state.kind === "ran" && test(node.state.status));
-
-  const active = ran((status) => !isSettled(status));
-  const inner = active.filter((node) => node.role !== "control");
-  const failed = ran((status) => status === "failed");
-  const [first] = [inner, active, failed].filter((nodes) => nodes.length > 0);
-
-  return first === undefined ? [entry] : first.map((node) => node.id);
 }

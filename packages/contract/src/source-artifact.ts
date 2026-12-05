@@ -1,4 +1,4 @@
-import { hashSchema, nodeIdSchema, positiveInt, struct } from "@loopy/core";
+import { hashSchema, nodeIdSchema, positiveInt, struct, utf8ByteLength } from "@loopy/core";
 import { Schema } from "effect";
 import { boundaryOptions } from "./codec";
 
@@ -8,7 +8,7 @@ export const MAX_SOURCE_JSON_BYTES = MAX_SOURCE_BYTES * 2;
 
 export const MAX_SOURCE_FILES = 32;
 
-export const MAX_SOURCE_RANGES = 10_000;
+const MAX_SOURCE_RANGES = 10_000;
 
 const UNAVAILABLE_SOURCE_REASONS = ["not_captured", "too_large", "redacted"] as const;
 
@@ -45,16 +45,14 @@ const availableSourceSchema = struct({
 
 type AvailableSource = Schema.Schema.Type<typeof availableSourceSchema>;
 
-const encodedBytes = (text: string) => new TextEncoder().encode(text).length;
-
 function tooLarge(artifact: AvailableSource) {
-  const bytes = artifact.files.reduce((total, file) => total + encodedBytes(file.content), 0);
+  const bytes = artifact.files.reduce((total, file) => total + utf8ByteLength(file.content), 0);
 
   return (
     artifact.files.length > MAX_SOURCE_FILES ||
     artifact.ranges.length > MAX_SOURCE_RANGES ||
     bytes > MAX_SOURCE_BYTES ||
-    encodedBytes(JSON.stringify(artifact)) > MAX_SOURCE_JSON_BYTES
+    utf8ByteLength(JSON.stringify(artifact)) > MAX_SOURCE_JSON_BYTES
   );
 }
 
@@ -110,7 +108,6 @@ export function unavailableSource(
   return { version: 1, status: "unavailable", revision, reason };
 }
 
-/** A captured artifact that breaks a size limit is reported as too large, any other defect as not captured. */
 export function sourceArtifactOrUnavailable(artifact: AvailableSource): SourceArtifact {
   const result = Schema.decodeUnknownResult(sourceArtifactSchema, boundaryOptions)(artifact);
 

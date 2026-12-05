@@ -1,4 +1,4 @@
-export type Session = { baseUrl: string; token: string | null };
+type Session = { baseUrl: string; token: string | null };
 
 export function httpBaseUrl(value: string): string {
   const url = new URL(value);

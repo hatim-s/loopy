@@ -176,7 +176,6 @@ test("each retry captures the actual resolved input and retains failure metadata
     attempt: 2,
     at,
     error: { code: "uncertain", message: "Unfinished receipt." },
-    exitCode: null,
     logs: [],
   });
 

@@ -1,6 +1,6 @@
 import { isRecord } from "../validation";
 import type { Edge, Graph } from ".";
-import type { Node } from "./nodes";
+import type { ControlNode, Node } from "./nodes";
 import { isRef } from "./ref";
 import type { ComparisonOperand, NodeId, Predicate, Ref, RefLookup, Value } from "./values";
 
@@ -8,11 +8,6 @@ export type Context = {
   graph: Pick<Graph, "input" | "nodes" | "edges">;
   nodes: Map<string, Node>;
 };
-
-type ControlNode = Extract<
-  Node,
-  { kind: "branch" | "switch" | "map" | "parallel" | "finally" | "rescue" }
->;
 
 /** Each scoped entry a control node routes into, named the way authors and views label it. */
 export function arms(

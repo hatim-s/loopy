@@ -2,9 +2,12 @@ import type { LoopyView } from "@loopy/contract";
 import { type RecordField, type RecordSpec, recordFields } from "@loopy/core";
 import type { Command, Options } from "../command";
 import { GLOBAL_OPTIONS } from "../context";
+import type { InlineStyle } from "./normalize";
 import { COMPLETION_SHELLS, type CompletionCandidate } from "./scripts";
 
-export type InlineStyle = "plain" | "full" | "after-equals" | "on-equals";
+function isShortOptionPrefix(prefix: string): boolean {
+  return prefix.startsWith("-") && !prefix.startsWith("--");
+}
 
 function filterPrefix(
   candidates: readonly CompletionCandidate[],
@@ -15,11 +18,7 @@ function filterPrefix(
     : [...candidates];
 }
 
-export function formatInlineValue(
-  value: string,
-  style: InlineStyle,
-  optionPrefix?: string,
-): string {
+function formatInlineValue(value: string, style: InlineStyle, optionPrefix?: string): string {
   switch (style) {
     case "full": {
       return `${optionPrefix ?? ""}=${value}`;
@@ -43,10 +42,6 @@ export function topLevelCandidates(
   const seen = new Map<string, string>();
 
   for (const command of commands) {
-    if (command.hidden) {
-      continue;
-    }
-
     const head = command.path[0];
 
     if (seen.has(head)) {
@@ -67,7 +62,7 @@ export function subcommandCandidates(
   prefix: string,
 ): CompletionCandidate[] {
   const candidates = commands.flatMap((command) =>
-    !command.hidden && command.path[0] === group && command.path[1]
+    command.path[0] === group && command.path[1]
       ? [{ value: command.path[1], description: command.summary }]
       : [],
   );
@@ -102,7 +97,7 @@ export function optionCandidates(
   collidingInputs?: ReadonlySet<string>,
 ): CompletionCandidate[] {
   const candidates: CompletionCandidate[] = [];
-  const includeShort = prefix.startsWith("-") && !prefix.startsWith("--");
+  const includeShort = isShortOptionPrefix(prefix);
 
   for (const [name, spec] of Object.entries(options)) {
     if (usedOptions.has(name)) {
@@ -216,7 +211,7 @@ export function runFlagCandidates(options: {
     candidates.push({ value: "--", description: `Pass reserved input flags (${names})` });
   }
 
-  const shortPrefix = prefix.startsWith("-") && !prefix.startsWith("--") ? prefix : "";
+  const shortPrefix = isShortOptionPrefix(prefix) ? prefix : "";
   candidates.push(...optionCandidates(GLOBAL_OPTIONS, usedOptions, shortPrefix, collidingSet));
 
   return filterPrefix(candidates, prefix);

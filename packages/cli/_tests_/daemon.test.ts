@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { daemonUrl, localDaemon, readDaemonFile } from "@loopy/runtime/local";
-import { openRunStore } from "@loopy/runtime/store";
+import { daemonUrl, readDaemonFile } from "@loopy/runtime/local";
 import { Effect, Exit, Scope } from "effect";
 import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
-import { onCleanup, runScoped } from "../../runtime/_tests_/fixtures/test-scope";
+import { daemonToken, startTestDaemon } from "../../runtime/_tests_/fixtures/server";
+import { onCleanup } from "../../runtime/_tests_/fixtures/test-scope";
 import { until } from "../../runtime/_tests_/fixtures/wait";
 import { cli, spawnCli } from "./fixtures/cli";
 
@@ -13,15 +13,8 @@ function place() {
   return { home: qualityTestRoot("daemon-home"), cwd: qualityTestRoot("daemon-cwd") };
 }
 
-async function startInProcess({ home, cwd }: ReturnType<typeof place>, scope?: Scope.Scope) {
-  const store = await runScoped(openRunStore(home), scope);
-
-  const daemon = await runScoped(
-    localDaemon({ home, cwd, store, port: 0, concurrency: 2, assets: join(cwd, "assets") }),
-    scope,
-  );
-
-  return new URL(await runScoped(daemon.start, scope));
+async function startInProcess(at: ReturnType<typeof place>, scope?: Scope.Scope) {
+  return (await startTestDaemon({ ...at, concurrency: 2, scope })).url;
 }
 
 /** Spawns a foreground daemon that the test's scope stops if the test does not. */
@@ -46,7 +39,7 @@ test("ui and daemon status read the private discovery file, which clean shutdown
   expect(record).toMatchObject({
     pid: process.pid,
     port: Number(url.port),
-    token: new URLSearchParams(url.hash.slice(1)).get("token"),
+    token: daemonToken(url),
     startedAt: expect.any(String),
   });
 

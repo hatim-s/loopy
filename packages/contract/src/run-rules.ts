@@ -2,7 +2,6 @@ import { isTerminalRun, type NodeRun } from "@loopy/core";
 import type { RunsQuery } from "./api";
 import type { RunView } from "./views";
 
-/** The store wakes a run only when no live owner holds it, and never reopens a finished run. */
 export function canResumeRun(run: Pick<RunView, "status" | "owner" | "ownerStale">): boolean {
   return !isTerminalRun(run.status) && (run.owner === null || run.ownerStale);
 }
@@ -16,7 +15,6 @@ export function canCancelRun(run: Pick<RunView, "status" | "owner" | "ownerStale
   return canPauseRun(run) && canResumeRun(run);
 }
 
-/** Why cancellation must wait for a running execution, or null when none runs. */
 export function runningRefusal(nodes: readonly Pick<NodeRun, "status">[]): string | null {
   return nodes.some((node) => node.status === "running")
     ? "This run has an unfinished execution. Resume it before cancelling."

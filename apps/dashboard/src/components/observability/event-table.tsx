@@ -1,7 +1,7 @@
-import type { EventSummaryView } from "@loopy/contract";
+import { type EventSummaryView, nodeIdParts } from "@loopy/contract";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
-import { preciseTime, shortId } from "../../lib/format";
+import { preciseTime, shortId, timestamp } from "../../lib/format";
 import { isStatus, statusTone, TONE_BG, type Tone } from "../../lib/status";
 import { useEvent } from "../../lib/ui-data";
 import { JsonBlock } from "../json-preview";
@@ -20,7 +20,7 @@ function kindTone(kind: string): Tone {
   return KIND_TONE.get(kind) ?? (isStatus(kind) ? statusTone(kind) : "neutral");
 }
 
-export function EventType({ entity, kind }: { entity: string; kind: string }) {
+function EventType({ entity, kind }: { entity: string; kind: string }) {
   return (
     <span className="inline-flex h-[22px] items-center overflow-hidden rounded-control font-mono text-xs whitespace-nowrap shadow-[inset_0_0_0_1px_var(--line)]">
       <span className="flex h-full items-center bg-sunken px-1.5 text-muted">{entity}</span>
@@ -86,7 +86,11 @@ export function EventTable(props: {
                 )}
               </td>
               <td className="max-w-40 truncate font-mono text-xs">
-                {event.nodeId?.replace(/^\d+:/, "") ?? <span className="text-faint">None</span>}
+                {event.nodeId === null ? (
+                  <span className="text-faint">None</span>
+                ) : (
+                  nodeIdParts(event.nodeId).local
+                )}
               </td>
             </tr>
           ))}
@@ -103,6 +107,7 @@ export function EventDrawer(props: {
   onRunEvents: (runId: string) => void;
 }) {
   const { row, onClose, onSameTxn, onRunEvents } = props;
+  const { runId } = row;
   const event = useEvent(row.sequence);
   const close = useRef<HTMLButtonElement>(null);
 
@@ -116,7 +121,7 @@ export function EventDrawer(props: {
         <div className="min-w-0 flex-1">
           <EventType entity={row.entity} kind={row.kind} />
           <p className="mt-1.5 text-xs text-muted tabular-nums">
-            Sequence {row.sequence.toLocaleString()}, {new Date(row.at).toLocaleString()}
+            Sequence {row.sequence.toLocaleString()}, {timestamp(row.at)}
           </p>
         </div>
         <button
@@ -140,21 +145,17 @@ export function EventDrawer(props: {
         <dd className="truncate font-mono">{row.txn}</dd>
       </dl>
       <div className="flex flex-wrap gap-1.5 border-b border-line px-4 py-3">
-        {row.runId !== null && (
+        {runId !== null && (
           <>
             <Link
               to="/runs/$runId"
-              params={{ runId: row.runId }}
+              params={{ runId }}
               search={row.nodeId === null ? {} : { node: row.nodeId }}
               className="btn btn-sm"
             >
               Show in run
             </Link>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => row.runId !== null && onRunEvents(row.runId)}
-            >
+            <button type="button" className="btn btn-sm" onClick={() => onRunEvents(runId)}>
               Events for this run
             </button>
           </>

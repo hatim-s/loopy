@@ -29,7 +29,7 @@ export function makeServiceContext(options: ServiceOptions) {
 
     return {
       revision: run.revision,
-      graph: graphView(yield* (yield* options.registry(run.workspace)).revisionGraph(run.revision)),
+      graph: graphView(yield* (yield* options.registry()).revisionGraph(run.revision)),
     };
   });
 

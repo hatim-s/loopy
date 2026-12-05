@@ -13,12 +13,10 @@ export function formatNodeId(order: number, path: readonly string[], label: stri
   return decodeNodeId(`${order}:${[...path, label].join("/")}`);
 }
 
-/** A control node's bindings, such as a map item, are named after the node that owns them. */
 export function formatBindingId(owner: NodeId, name: string): RefId {
   return decodeRefId(`${owner}:${name}`);
 }
 
-/** Brands an id the graph already holds, or `input`, as a reference target. */
 export function refId(id: string): RefId {
   return decodeRefId(id);
 }

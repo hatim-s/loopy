@@ -1,3 +1,4 @@
+import { type DiffEntry, diffPaths } from "../../diff-paths";
 import { changedFiles } from "../prompt";
 import type { Request } from "../request";
 
@@ -8,11 +9,7 @@ type Status = {
   untracked: string[];
 };
 
-export default function inspect(input: {
-  request: Request;
-  status: Status;
-  diff: { path: string; from?: string }[];
-}) {
+export default function inspect(input: { request: Request; status: Status; diff: DiffEntry[] }) {
   const { request, status, diff } = input;
 
   if (status.staged.length || status.conflicts.length || status.branch !== null) {
@@ -21,13 +18,5 @@ export default function inspect(input: {
     );
   }
 
-  return changedFiles(
-    [
-      ...new Set([
-        ...diff.flatMap((file) => (file.from ? [file.from, file.path] : [file.path])),
-        ...status.untracked,
-      ]),
-    ],
-    request,
-  );
+  return changedFiles([...new Set([...diffPaths(diff), ...status.untracked])], request);
 }

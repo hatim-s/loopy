@@ -2,26 +2,15 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { localDaemon, readDaemonFile } from "../src/local";
+import { readDaemonFile } from "../src/local";
 import { removeDaemonFile, writeDaemonFile } from "../src/local/daemon/file";
-import { openRunStore } from "../src/store";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
+import { openTestDaemon } from "./fixtures/server";
 
 const directory = () => qualityTestRoot("local-daemon");
 
 const daemonIn = (home: string, cwd: string, port = 0) =>
-  Effect.gen(function* () {
-    const store = yield* openRunStore(home);
-
-    return yield* localDaemon({
-      home,
-      cwd,
-      store,
-      port,
-      concurrency: 1,
-      assets: join(cwd, "assets"),
-    });
-  });
+  Effect.map(openTestDaemon({ home, cwd, port, concurrency: 1 }), ({ daemon }) => daemon);
 
 test("failed discovery publication closes its listener and permanently rejects restart", async () => {
   const home = directory();

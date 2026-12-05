@@ -1,9 +1,11 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { decodeJson } from "@loopy/contract";
 import { positiveInt } from "@loopy/core";
 import { Schema } from "effect";
-import { processAlive, writeFileAtomically } from "../../os";
+import { processAlive, readRegularFile, syncDirectory, writeFileAtomically } from "../../os";
+
+const MAX_DAEMON_FILE_BYTES = 16 * 1024;
 
 const daemonFileSchema = Schema.Struct({
   pid: positiveInt,
@@ -15,13 +17,13 @@ const daemonFileSchema = Schema.Struct({
 type DaemonFile = typeof daemonFileSchema.Type;
 
 export function readDaemonFile(home: string): DaemonFile | undefined {
-  const file = join(home, "daemon.json");
+  const bytes = readRegularFile(join(home, "daemon.json"), MAX_DAEMON_FILE_BYTES);
 
-  if (!existsSync(file)) {
+  if (bytes === null) {
     return undefined;
   }
 
-  const record = decodeJson(daemonFileSchema)(readFileSync(file, "utf8"));
+  const record = decodeJson(daemonFileSchema)(bytes.toString("utf8"));
 
   return processAlive(record.pid) ? record : undefined;
 }
@@ -31,8 +33,17 @@ export function writeDaemonFile(home: string, record: DaemonFile): void {
 }
 
 export function removeDaemonFile(home: string, token: string): void {
-  if (readDaemonFile(home)?.token === token) {
-    rmSync(join(home, "daemon.json"));
+  let current: DaemonFile | undefined;
+
+  try {
+    current = readDaemonFile(home);
+  } catch {
+    return;
+  }
+
+  if (current?.token === token) {
+    rmSync(join(home, "daemon.json"), { force: true });
+    syncDirectory(home);
   }
 }
 

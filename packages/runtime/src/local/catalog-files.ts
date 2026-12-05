@@ -1,6 +1,11 @@
 import { mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { boundaryOptions, LOCAL_MAX_REQUEST_BYTES, savedLoopySchema } from "@loopy/contract";
+import {
+  boundaryOptions,
+  LOCAL_MAX_REQUEST_BYTES,
+  type SavedLoopy,
+  savedLoopySchema,
+} from "@loopy/contract";
 import { canonicalJson, errnoCode, isRecord, validateSlug } from "@loopy/core";
 import { Result, Schema } from "effect";
 import { acquireFileLock, publishExclusive, readRegularFile } from "../os";
@@ -57,6 +62,24 @@ const decodeCurrent = Schema.decodeUnknownResult(savedLoopySchema, boundaryOptio
 
 const isVersion = Schema.is(Schema.Int);
 
+export function serializeRegistration(entry: SavedLoopy): string {
+  return `${JSON.stringify(entry, null, 2)}\n`;
+}
+
+export function validateRegistrationIdentity(
+  file: string,
+  entry: { slug: string; source: string; graph: { name: string } },
+): void {
+  const slug = basename(file, ".json");
+  validateSlug(entry.slug);
+
+  if (entry.slug !== slug || entry.graph.name !== slug || !isAbsolute(entry.source)) {
+    throw new Error(
+      `Registry entry '${file}' must match its filename and graph name and have an absolute source path.`,
+    );
+  }
+}
+
 export function decodeRegistration(file: string, text: string) {
   const raw: unknown = JSON.parse(text);
 
@@ -87,14 +110,7 @@ export function decodeRegistration(file: string, text: string) {
   }
 
   const entry = decoded.success;
-  const slug = basename(file, ".json");
-  validateSlug(entry.slug);
-
-  if (entry.slug !== slug || entry.graph.name !== slug || !isAbsolute(entry.source)) {
-    throw new Error(
-      `Registry entry '${file}' must match its filename and have an absolute source path.`,
-    );
-  }
+  validateRegistrationIdentity(file, entry);
 
   return { kind: "current", entry } as const;
 }

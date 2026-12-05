@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
+import type { Json } from "loopy";
+import { object, parse, string } from "./json-edit";
+import { isGitSha } from "./sha";
 
 export function validateInput(input: {
   repository: string;
@@ -27,29 +30,21 @@ export function validateInput(input: {
   return { repository: input.repository, dryRun: input.dryRun, sourceRef, targetBranches };
 }
 
-// BOUNDARY: GitHub JSON is validated before it influences branch updates.
-function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Expected a GitHub JSON object. Inspect the GitHub response before retrying.");
-  }
-
-  // SAFETY: The check above excludes null, arrays and primitives; fields remain unknown.
-  return value as Record<string, unknown>;
-}
-
 // BOUNDARY: Selected GitHub fields must be nonempty strings.
-function text(value: unknown) {
-  if (typeof value !== "string" || !value) {
+function text(value: Json | undefined, location: string) {
+  const parsed = string(value, location);
+
+  if (!parsed) {
     throw new Error(
       "Expected a nonempty GitHub string. Inspect the GitHub response before retrying.",
     );
   }
 
-  return value;
+  return parsed;
 }
 
 export function parsePullRequests(raw: string) {
-  const rows: unknown = JSON.parse(raw);
+  const rows = parse(raw);
 
   if (!Array.isArray(rows) || rows.length >= 500) {
     throw new Error(
@@ -57,10 +52,8 @@ export function parsePullRequests(raw: string) {
     );
   }
 
-  const records: unknown[] = rows;
-
-  return records.map((row) => {
-    const item = object(row);
+  return rows.map((row) => {
+    const item = object(row, "GitHub pull request");
 
     // BOUNDARY: A fork and a same-repository head can have the same branch name.
     if (item.isCrossRepository !== true && item.isCrossRepository !== false) {
@@ -70,8 +63,8 @@ export function parsePullRequests(raw: string) {
     }
 
     return {
-      url: text(item.url),
-      headRefName: text(item.headRefName),
+      url: text(item.url, "GitHub pull request url"),
+      headRefName: text(item.headRefName, "GitHub pull request headRefName"),
       isCrossRepository: item.isCrossRepository,
     };
   });
@@ -110,15 +103,15 @@ export function selectPullRequest(rows: ReturnType<typeof parsePullRequests>, br
 }
 
 export function parseCommit(raw: string) {
-  const commit = object(JSON.parse(raw));
+  const commit = object(parse(raw), "GitHub commit");
 
-  const tree = text(object(commit.tree).sha);
+  const tree = text(object(commit.tree, "GitHub commit tree").sha, "GitHub commit tree SHA");
 
-  if (!/^[0-9a-f]{40}$/.test(tree)) {
+  if (!isGitSha(tree)) {
     throw new Error(
       "GitHub returned an invalid tree SHA. Inspect the generated branch before retrying.",
     );
   }
 
-  return { message: text(commit.message), tree };
+  return { message: text(commit.message, "GitHub commit message"), tree };
 }

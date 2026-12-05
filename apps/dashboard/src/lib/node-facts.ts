@@ -1,15 +1,12 @@
 import type { OutSchema, Value } from "@loopy/contract";
+import { formatRecordSpec } from "./format";
 import type { GraphNode } from "./graph";
 import { predicateText, refText, valueText } from "./graph-text";
 
 type Fact = [label: string, value: string];
 
 function outText(out: OutSchema): string {
-  return out.kind === "value"
-    ? out.type
-    : `{ ${Object.entries(out.fields)
-        .map(([name, type]) => `${name}: ${type}`)
-        .join(", ")} }`;
+  return out.kind === "value" ? out.type : formatRecordSpec(out.fields);
 }
 
 function entries(prefix: string, record: Record<string, Value>): Fact[] {

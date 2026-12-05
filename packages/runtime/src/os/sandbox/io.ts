@@ -1,8 +1,31 @@
-import { rm } from "node:fs/promises";
-import type { ParserInput } from "@loopy/core";
+import { rm, stat } from "node:fs/promises";
+import type { ExecutionMode, ParserInput } from "@loopy/core";
 import { errnoCode, errorMessage } from "@loopy/core";
 import { Data, Effect, Exit } from "effect";
 import type { CommandExecutionError } from "../command-error";
+
+export type SandboxOptions = {
+  program: string;
+  workspace: string;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  scratch: string;
+  helper?: string;
+  protectedHome: string;
+  mode: ExecutionMode;
+};
+
+/** `home` is a directory to hide even when the workspace contains it, or null for none. */
+export type BundleOptions = {
+  bundle: string;
+  workspace: string;
+  network: boolean;
+  home: string | null;
+};
+
+export type BundleSandboxOptions = BundleOptions & { bun: string };
+
+export const bundleCommand = (bun: string, bundle: string): string[] => [bun, "--smol", bundle];
 
 export class ProcessFilesystemError extends Data.TaggedError("ProcessFilesystemError")<{
   cause: unknown;
@@ -20,6 +43,13 @@ export const filesystem = <A>(body: () => PromiseLike<A>) =>
 
 export const absentPath = (error: ProcessFilesystemError) =>
   ["ENOENT", "ENOTDIR", "EACCES"].includes(errnoCode(error.cause) ?? "");
+
+export function isDirectory(path: string) {
+  return filesystem(() => stat(path)).pipe(
+    Effect.map((value) => value.isDirectory()),
+    Effect.catchIf(absentPath, () => Effect.succeed(false)),
+  );
+}
 
 type ScratchOutcome = Exit.Exit<ParserInput, CommandExecutionError | ProcessFilesystemError>;
 

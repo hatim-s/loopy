@@ -89,7 +89,7 @@ export function map<T, R extends AuthorValue, M extends "fail" | "collect">(
     builder.edge(tail, id, "join");
   }
 
-  builder.continueFrom(id, [id], "next");
+  builder.continueFrom(id, []);
 
   return builder.ref(id);
 }

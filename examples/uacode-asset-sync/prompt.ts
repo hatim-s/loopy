@@ -1,4 +1,4 @@
-import type { Request } from "./request";
+import { isRecord, isSafeRelativePath, type Request } from "./request";
 
 export function syncPrompt(request: Request, base: string) {
   return [
@@ -26,10 +26,7 @@ export function changedFiles(paths: string[], request: Request) {
 
   if (
     paths.some(
-      (path) =>
-        !/^[a-zA-Z0-9_./@-]+$/.test(path) ||
-        path.split("/").some((part) => !part || part === "." || part === "..") ||
-        (path !== request.indexPath && !path.startsWith(root)),
+      (path) => !isSafeRelativePath(path) || (path !== request.indexPath && !path.startsWith(root)),
     )
   ) {
     throw new Error(
@@ -76,26 +73,24 @@ export function parseSummary(stdout: string, request: Request) {
   const summary = summaryJson(stdout);
 
   if (
-    !summary ||
-    typeof summary !== "object" ||
-    Array.isArray(summary) ||
+    !isRecord(summary) ||
     Object.keys(summary).some((key) => !["proposedFiles", "checks"].includes(key))
   ) {
     throw new Error("Invalid Codex summary. Return only proposedFiles and checks arrays.");
   }
 
+  const { proposedFiles, checks } = summary;
+
   if (
-    !("proposedFiles" in summary) ||
-    !Array.isArray(summary.proposedFiles) ||
-    !summary.proposedFiles.every((path: unknown): path is string => typeof path === "string")
+    !Array.isArray(proposedFiles) ||
+    !proposedFiles.every((path: unknown): path is string => typeof path === "string")
   ) {
     throw new Error("Invalid proposed-file summary from Codex. Return repository-relative paths.");
   }
 
   if (
-    !("checks" in summary) ||
-    !Array.isArray(summary.checks) ||
-    !summary.checks.every(
+    !Array.isArray(checks) ||
+    !checks.every(
       (check: unknown): check is string =>
         typeof check === "string" &&
         ["sync-preview", "sync-check", "node-test", "diff-check"].includes(check),
@@ -104,5 +99,5 @@ export function parseSummary(stdout: string, request: Request) {
     throw new Error("Invalid check summary from Codex. Return only known performed check names.");
   }
 
-  return { proposedFiles: changedFiles(summary.proposedFiles, request), checks: summary.checks };
+  return { proposedFiles: changedFiles(proposedFiles, request), checks };
 }

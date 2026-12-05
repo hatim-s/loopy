@@ -3,7 +3,6 @@
   --bg-raised: #11151a;
   --surface: #161b21;
   --surface-hover: #1c2229;
-  --surface-active: #232a33;
   --line: #222931;
   --line-strong: #323b46;
   --text: #e6eaf0;
@@ -18,7 +17,6 @@
   --wait: #f0c46c;
   --fail: #f2877e;
   --pend: #6a7480;
-  --accent-soft: rgba(143, 168, 255, 0.12);
   --accent-border: rgba(143, 168, 255, 0.35);
   --accent-glow: rgba(143, 168, 255, 0.1);
   --g0: #8fa8ff;
@@ -47,7 +45,6 @@
   --bg-raised: #f1f3f6;
   --surface: #ffffff;
   --surface-hover: #eceff3;
-  --surface-active: #e2e6ec;
   --line: #e3e7ec;
   --line-strong: #c9d0d9;
   --text: #15191f;
@@ -62,7 +59,6 @@
   --wait: #b8820c;
   --fail: #d9453a;
   --pend: #8a94a0;
-  --accent-soft: rgba(67, 96, 230, 0.1);
   --accent-border: rgba(67, 96, 230, 0.4);
   --accent-glow: rgba(67, 96, 230, 0.08);
   --g0: #4360e6;
@@ -169,7 +165,6 @@ ul {
   }
 }
 
-/* nav */
 .nav {
   position: fixed;
   top: 0;
@@ -199,7 +194,6 @@ ul {
   font-size: 17px;
   letter-spacing: -0.02em;
 }
-/* the theme switch sits at the far left, a bare icon that only lights up on hover */
 .theme {
   display: inline-flex;
   align-items: center;
@@ -263,7 +257,6 @@ ul {
   border-color: var(--accent-strong);
 }
 
-/* type scale: h1 up to 76 at weight 600, h2 34, h3 16, body 16/1.6, captions and mono 13 */
 h1 {
   font-size: clamp(44px, 5.4vw, 76px);
   line-height: 1;
@@ -313,12 +306,7 @@ h3 {
   max-width: 36em;
   text-wrap: pretty;
 }
-.cap {
-  font-size: 13px;
-  color: var(--subtle);
-}
 
-/* hero: one viewport tall, text centred, a field of mono glyphs on a canvas behind it */
 .hero {
   position: relative;
   min-height: 100vh;
@@ -424,7 +412,6 @@ section {
   padding: 160px 0 0;
 }
 
-/* how it works */
 .flow h2 {
   grid-column: 2 / 9;
 }
@@ -443,7 +430,6 @@ section {
   position: relative;
   padding-top: 18px;
 }
-/* the rule above each step fills with the gradient as the stage enters that phase */
 .step .rail {
   position: absolute;
   left: 0;
@@ -642,7 +628,6 @@ section {
   font-family: var(--mono);
 }
 
-/* runtime */
 .rt h2 {
   grid-column: 2 / 10;
 }
@@ -667,7 +652,6 @@ section {
 .ctl > * {
   transition: opacity 220ms var(--ease);
 }
-/* hover: the square gets an inner glow and every other square drops back, so the eye lands on one */
 .ctl::after {
   content: "";
   position: absolute;
@@ -715,6 +699,9 @@ section {
 .ctl svg .d {
   fill: var(--accent);
 }
+.ctl svg .f {
+  fill: var(--fail);
+}
 .ctl svg .g {
   fill: var(--ok);
 }
@@ -724,7 +711,6 @@ section {
   fill: none;
 }
 
-/* your agent, your machine */
 .local .lead {
   grid-column: 2 / 7;
 }
@@ -756,7 +742,6 @@ section {
   color: var(--subtle);
 }
 
-/* start */
 .start h2 {
   grid-column: 2 / 10;
 }
@@ -785,7 +770,6 @@ section {
   text-align: right;
 }
 
-/* footer: hairline, the links row, a small lead-in, then the wordmark with its bottom 22% cut off by the page edge */
 footer {
   padding: 160px 0 0;
 }

@@ -1,7 +1,6 @@
 import type { CommandSpec, ParserInput } from "@loopy/core";
 import { Data } from "effect";
 
-/** A process boundary failure. Only timeout and output_limit are author evaluation limits. */
 export class CommandExecutionError extends Data.TaggedError("CommandExecutionError")<{
   reason: "rejected" | "unstarted" | "timeout" | "output_limit" | "aborted" | "process";
   message: string;

@@ -21,7 +21,7 @@ import { validateCompiled } from "@loopy/contract/server";
 import { canonicalJson, graphBundles } from "@loopy/core";
 import { migrateCatalog } from "@loopy/runtime/local";
 import { Effect } from "effect";
-import { readArtifactBucket, readWorkspaces } from "./persistence";
+import { readArtifactBucket, readWorkspaces, requireDirectory } from "./persistence";
 
 type Workspace = Awaited<ReturnType<typeof readWorkspaces>>[number];
 
@@ -136,11 +136,12 @@ async function exportWorkspace(home: string, state: string, workspace: Workspace
 
 async function exportCloud(persistence: string, destination: string) {
   const input = realpathSync(persistence);
-  const state = join(input, "v3");
+  const statePath = join(input, "v3");
 
-  if (!lstatSync(state, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new Error(`Pass the retired Wrangler --persist-to directory containing '${state}'.`);
-  }
+  const state = requireDirectory(
+    statePath,
+    `Pass the retired Wrangler --persist-to directory containing '${statePath}'.`,
+  );
 
   const path = resolve(destination);
   const parent = realpathSync(dirname(path));
@@ -169,7 +170,6 @@ async function exportCloud(persistence: string, destination: string) {
     mkdirSync(output, { mode: 0o700 });
 
     try {
-      // Publish the entire batch after every workspace has passed offline catalog validation.
       renameSync(stage, join(output, "workspaces"));
     } catch (error) {
       rmdirSync(output);

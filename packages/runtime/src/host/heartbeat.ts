@@ -1,5 +1,6 @@
 import { OwnershipError, StorageError, type Store } from "@loopy/core";
 import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber } from "effect";
+import { causeOnlyInstanceOf } from "./helpers";
 
 export class DriverCleanupFailed extends Data.TaggedError("DriverCleanupFailed")<{
   runId: string;
@@ -8,7 +9,7 @@ export class DriverCleanupFailed extends Data.TaggedError("DriverCleanupFailed")
 }> {}
 
 // Several renewals fit in one lease, so a single failed write never loses ownership.
-export function leaseRenewalMs(leaseMs: number): number {
+function leaseRenewalMs(leaseMs: number): number {
   return Math.max(1, Math.floor(leaseMs / 4));
 }
 
@@ -28,13 +29,7 @@ export function withHeartbeat<A, E, R>(
       const beat = Effect.suspend(() => store.heartbeat(runId, token)).pipe(
         Effect.map((owned): Beat => (owned ? "renewed" : "lost")),
         Effect.catchCause((cause) => {
-          const recoverable =
-            cause.reasons.length > 0 &&
-            cause.reasons.every(
-              (reason) => Cause.isFailReason(reason) && reason.error instanceof StorageError,
-            );
-
-          if (!recoverable) {
+          if (!causeOnlyInstanceOf(cause, StorageError)) {
             return Effect.failCause(cause);
           }
 

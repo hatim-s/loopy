@@ -8,7 +8,7 @@ export const runs = defineCommand({
   path: ["runs"],
   summary: "List runs as JSON",
   options: {},
-  positionals: [{ name: "slug", label: "Slug", arity: "optional" }],
+  positionals: [{ name: "slug", label: "Slug", arity: "optional", kind: "slug" }],
   run: (cli) =>
     Effect.gen(function* () {
       const [slug] = cli.args;

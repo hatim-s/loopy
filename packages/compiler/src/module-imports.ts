@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { isString } from "@loopy/core";
 import { Effect } from "effect";
 import { type Expression, type Node, type ParseResult, parseSync, Visitor } from "oxc-parser";
+import { unwrap } from "./ast";
 import { diagnostic, syntaxErrors } from "./diagnostic";
 import { type AuthorDiagnostics, authorSource, type CompilationError, compilerIO } from "./errors";
 import { typescriptSibling } from "./source-paths";
@@ -50,31 +51,30 @@ const runtimeCode = {
 };
 
 function finalName(node: Node): string | undefined {
-  switch (node.type) {
+  const target = unwrap(node);
+
+  switch (target.type) {
     case "Identifier":
-      return node.name;
+      return target.name;
     case "MemberExpression":
-      if (!node.computed && node.property.type === "Identifier") {
-        return node.property.name;
+      if (!target.computed && target.property.type === "Identifier") {
+        return target.property.name;
       }
 
-      return node.property.type === "Literal" && isString(node.property.value)
-        ? node.property.value
+      return target.property.type === "Literal" && isString(target.property.value)
+        ? target.property.value
         : undefined;
     case "SequenceExpression": {
-      const last = node.expressions.at(-1);
+      const last = target.expressions.at(-1);
 
       return last && finalName(last);
     }
 
     case "ChainExpression":
     case "ParenthesizedExpression":
-    case "TSAsExpression":
-    case "TSSatisfiesExpression":
-    case "TSNonNullExpression":
-      return finalName(node.expression);
+      return finalName(target.expression);
     case "Literal":
-      return isString(node.value) ? node.value : undefined;
+      return isString(target.value) ? target.value : undefined;
     default:
       return undefined;
   }
@@ -210,6 +210,7 @@ export function checkModuleImports(
   file: string,
   diagnostics: CompilerDiagnostic[],
   seen = new Set<string>(),
+  preloaded?: { source: string; parsed: ParseResult },
 ): Effect.Effect<void, CompilationError | AuthorDiagnostics> {
   return Effect.gen(function* () {
     if (seen.has(file) || file.endsWith(".json")) {
@@ -217,9 +218,11 @@ export function checkModuleImports(
     }
 
     seen.add(file);
-    const source = yield* authorSource("read source", file, () => Bun.file(file).text());
 
-    for (const specifier of checkImports(file, source, diagnostics)) {
+    const source =
+      preloaded?.source ?? (yield* authorSource("read source", file, () => Bun.file(file).text()));
+
+    for (const specifier of checkImports(file, source, diagnostics, preloaded?.parsed)) {
       yield* checkModuleImports(yield* modulePath(specifier, file), diagnostics, seen);
     }
   });

@@ -2,17 +2,12 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { Effect } from "effect";
 import type { CommandExecutionError } from "../command-error";
-import { rejected, unstarted } from "../spawn";
-import type { ProcessFilesystemError } from "./io";
+import { unstarted } from "../spawn";
+import type { ProcessFilesystemError, SandboxOptions } from "./io";
 import { filesystem } from "./io";
-import type { SandboxOptions } from "./launcher";
-import { ENV_EXEC, envArgs, packageDirectory, within } from "./paths";
+import { envExecArgs, packageDirectory, within } from "./paths";
 import { sbpl } from "./tool";
 
-/**
- * Hides the user's home and denies network access. The workspace and scratch
- * directory are writable; the program and its package stay readable under home.
- */
 export function macSandbox(
   exec: string,
   { program, workspace, env, scratch, helper, protectedHome, mode }: SandboxOptions,
@@ -21,13 +16,14 @@ export function macSandbox(
     [string, string[]],
     CommandExecutionError | ProcessFilesystemError
   > {
-    const environmentArgs = yield* Effect.try({ try: () => envArgs(env), catch: rejected });
+    const trailer = yield* envExecArgs(env, helper ?? program);
 
-    const home = yield* filesystem(() => realpath(homedir()));
+    const home = mode === "sandbox" ? yield* filesystem(() => realpath(homedir())) : undefined;
 
-    const allowedPackage = within(workspace, program)
-      ? undefined
-      : yield* packageDirectory(program, home);
+    const allowedPackage =
+      home === undefined || within(workspace, program)
+        ? undefined
+        : yield* packageDirectory(program, home);
 
     const profile = yield* Effect.try({
       try: () =>
@@ -38,7 +34,7 @@ export function macSandbox(
           "(allow process-fork)",
           "(allow sysctl-read)",
           "(allow file-read*)",
-          ...(mode === "sandbox" && !within(workspace, home)
+          ...(home !== undefined && !within(workspace, home)
             ? [`(deny file-read* (subpath ${sbpl(home)}))`]
             : []),
           `(allow file-read* (subpath ${sbpl(workspace)}))`,
@@ -56,6 +52,6 @@ export function macSandbox(
       catch: unstarted,
     });
 
-    return [exec, ["-p", profile, ENV_EXEC, "-i", "--", ...environmentArgs, helper ?? program]];
+    return [exec, ["-p", profile, ...trailer]];
   });
 }

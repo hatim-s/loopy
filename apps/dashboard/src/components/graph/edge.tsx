@@ -14,7 +14,7 @@ const f = (value: number) => Math.round(value * 10) / 10;
  * A uniform B-spline through dagre's route points, the same curve dagre-d3 draws. It starts and
  * ends on the first and last points, so the track meets each node where dagre put it.
  */
-export function trackPath(points: Point[]): string {
+function trackPath(points: Point[]): string {
   const [first, second] = points;
   const last = points.at(-1);
 
@@ -67,11 +67,7 @@ export function TrackEdge(props: EdgeProps<FlowEdge>) {
   const path = trackPath(points);
 
   return (
-    <g
-      className={`loopy-track track-${model.kind}`}
-      data-taken={model.taken || undefined}
-      data-live={live || undefined}
-    >
+    <g className={`loopy-track track-${model.kind}`} data-taken={model.taken || undefined}>
       <path id={id} d={path} className="track-line" fill="none" />
       {live && <path d={path} className="track-flow" fill="none" />}
       <path d={arrowPath(points)} className="track-arrow" fill="none" />

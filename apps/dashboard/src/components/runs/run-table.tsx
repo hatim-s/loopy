@@ -1,14 +1,15 @@
 import type { RunView } from "@loopy/contract";
 import { Link } from "@tanstack/react-router";
-import { ago, bytes, elapsed, runElapsed, shortId } from "../../lib/format";
+import { ago, bytes, elapsed, runElapsed, shortId, timestamp } from "../../lib/format";
+import { STALE_OWNER_LABEL } from "../../lib/status";
 import { TimeStamp } from "../time-stamp";
 import { RunPill } from "../ui/status";
 
 const PREVIEW = 120;
 
-export type RunResult = { text: string; tone: string };
+type RunResult = { text: string; tone: string };
 
-export function runResult(run: RunView): RunResult {
+function runResult(run: RunView): RunResult {
   switch (run.status) {
     case "failed": {
       return { text: run.error.split("\n")[0] ?? run.error, tone: "text-danger" };
@@ -39,7 +40,7 @@ export function runResult(run: RunView): RunResult {
 
       return run.wakeAt === null
         ? { text: "Suspended with no wake time", tone: "text-muted" }
-        : { text: `Sleeping until ${new Date(run.wakeAt).toLocaleString()}`, tone: "text-muted" };
+        : { text: `Sleeping until ${timestamp(run.wakeAt)}`, tone: "text-muted" };
     }
 
     case "cancelled": {
@@ -48,7 +49,7 @@ export function runResult(run: RunView): RunResult {
 
     case "pausing": {
       return {
-        text: run.ownerStale ? "Owner stopped heartbeating" : "Finishing admitted work",
+        text: run.ownerStale ? STALE_OWNER_LABEL : "Finishing admitted work",
         tone: "text-muted",
       };
     }
@@ -59,14 +60,13 @@ export function runResult(run: RunView): RunResult {
 
     default: {
       return {
-        text: run.ownerStale ? "Owner stopped heartbeating" : "In progress",
+        text: run.ownerStale ? STALE_OWNER_LABEL : "In progress",
         tone: "text-muted",
       };
     }
   }
 }
 
-/** `compact` shows the start as an age and drops the duration, for narrow panels. */
 export function RunTable(props: {
   runs: RunView[];
   now: number;

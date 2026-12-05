@@ -79,11 +79,11 @@ export function makeRunQueries(context: ServiceContext, runViews: RunViews) {
   const runSource = Effect.fn("queries.runSource")(function* (id: string) {
     const run = yield* requireRunReference(id);
 
-    return yield* (yield* context.registry(run.workspace)).revisionSource(run.slug, run.revision);
+    return yield* (yield* context.registry()).revisionSource(run.slug, run.revision);
   });
 
-  const loopySource = Effect.fn("queries.loopySource")(function* (slug: string, workspace: string) {
-    const registry = yield* context.registry(workspace);
+  const loopySource = Effect.fn("queries.loopySource")(function* (slug: string) {
+    const registry = yield* context.registry();
     const saved = yield* requireDefinition(registry, slug);
 
     return yield* registry.revisionSource(slug, saved.revision);

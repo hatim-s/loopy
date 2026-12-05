@@ -78,12 +78,12 @@ await Effect.runPromise(
       );
 
       yield* Effect.forkScoped(daemon.run);
+      const runDeadline = Date.now() + 30_000;
       let snapshot = yield* service.runSnapshot(id);
 
-      for (
-        let attempt = 0;
-        attempt < 600 && (snapshot.run.status === "queued" || snapshot.run.status === "running");
-        attempt++
+      while (
+        Date.now() < runDeadline &&
+        (snapshot.run.status === "queued" || snapshot.run.status === "running")
       ) {
         yield* Effect.sleep(50);
         snapshot = yield* service.runSnapshot(id);
@@ -104,8 +104,9 @@ const stopAutostartedDaemon = async () => {
   }
 
   process.kill(daemon.pid, "SIGTERM");
+  const stopDeadline = Date.now() + 5_000;
 
-  for (let attempt = 0; attempt < 100 && readDaemonFile(home); attempt++) {
+  while (Date.now() < stopDeadline && readDaemonFile(home)) {
     await Bun.sleep(50);
   }
 

@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { defaultHome } from "@loopy/runtime/local";
 import { canonicalPath } from "@loopy/runtime/os";
 import { Effect } from "effect";
-import type { OptionSpec, OptionValues } from "./command";
 import { cliIO, cliSync } from "./errors";
 
 export const GLOBAL_OPTIONS = {
@@ -18,9 +17,10 @@ export const GLOBAL_OPTIONS = {
     description: "Workspace for a new run. Default: current directory",
   },
   help: { type: "boolean", short: "h", description: "Show usage" },
-} as const satisfies Record<string, OptionSpec>;
+} as const;
 
-/** The global options resolved once for every command. */
+export type CwdPolicy = "allow-missing";
+
 export type Context = {
   readonly home: string;
   readonly cwd: string;
@@ -32,15 +32,14 @@ export type Invocation<Values, Args> = Context & {
   readonly namedInput: Readonly<Record<string, string>> | undefined;
 };
 
-/** The slice of a run or schedule invocation that input parsing reads. */
 export type CliContext = Pick<
   Invocation<{ readonly "input-json"?: string; readonly "input-file"?: string }, unknown>,
   "cwd" | "values" | "namedInput"
 >;
 
 export const resolveContext = Effect.fn(function* (
-  globals: Pick<OptionValues<typeof GLOBAL_OPTIONS>, "home" | "cwd">,
-  cwdPolicy?: "allow-missing",
+  globals: { readonly home: string | undefined; readonly cwd: string | undefined },
+  cwdPolicy?: CwdPolicy,
 ) {
   const home = resolve(globals.home ?? defaultHome());
   const candidate = resolve(globals.cwd ?? process.cwd());

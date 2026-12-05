@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { acquireCatalogLock } from "../../src/local/catalog-files";
-import { acquireFileLock } from "../../src/os/file-lock";
-import { tryPidLock } from "../../src/os/pid-lock";
+import { acquireFileLock, SECRETS_LOCK_FILE, tryPidLock } from "../../src/os";
 
 const home = process.argv[2];
 
@@ -11,7 +10,7 @@ if (home === undefined) {
 
 const releaseCatalog = acquireCatalogLock(join(home, "loopies", "locked.json"));
 
-const releaseSecrets = acquireFileLock(join(home, ".secrets.lock.sqlite"), "fixture secret update");
+const releaseSecrets = acquireFileLock(join(home, SECRETS_LOCK_FILE), "fixture secret update");
 
 const daemon = tryPidLock(join(home, "daemon.lock"));
 

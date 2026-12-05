@@ -4,9 +4,7 @@ import type { Ref, Value } from "./values";
 
 export function isRef(value: Value): value is Ref {
   return (
-    value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
+    isRecord(value) &&
     "ref" in value &&
     typeof value.ref === "string" &&
     "path" in value &&

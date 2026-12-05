@@ -2,24 +2,15 @@ import { LOG_LEVELS, RUNTIME_EVENT_ENTITIES, runStatusSchema } from "@loopy/cont
 import { createFileRoute } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { useState } from "react";
-import { LoopySelect } from "../components/loopy-select";
 import { EventDrawer, EventTable } from "../components/observability/event-table";
+import { ObservabilityFilterBar } from "../components/observability/filter-bar";
 import { LogTable } from "../components/observability/log-table";
 import { Load, Note } from "../components/ui/load";
 import { PagerFoot, ScanNote } from "../components/ui/pager";
-import { Segmented } from "../components/ui/segmented";
 import { useEventPages, useLogPages } from "../lib/pages";
-import { DEFAULT_PERIOD, PERIOD_OPTIONS, PERIODS, type Period } from "../lib/period";
+import { DEFAULT_PERIOD, PERIODS, type Period } from "../lib/period";
 import { searchField } from "../lib/search";
-import { statusWord } from "../lib/status";
 import type { EventFilters, LogFilters } from "../lib/view-models";
-
-const RUN_STATUSES = runStatusSchema.literals;
-
-// Suspended covers runs held on a hook and runs sleeping on a timer.
-function runStatusLabel(status: (typeof RUN_STATUSES)[number]): string {
-  return status === "suspended" ? "Suspended or awaiting" : statusWord(status);
-}
 
 /**
  * One URL search object for both tabs, so a filter set in Logs still applies in Runtime
@@ -41,12 +32,12 @@ const searchSchema = Schema.Struct({
   event: searchField(Schema.Int),
 });
 
+export type ObservabilitySearch = Schema.Schema.Type<typeof searchSchema>;
+
 export const Route = createFileRoute("/observability")({
   validateSearch: Schema.decodeUnknownSync(searchSchema),
   component: ObservabilityPage,
 });
-
-type Search = Schema.Schema.Type<typeof searchSchema>;
 
 function Logs({ filters }: { filters: LogFilters }) {
   const pager = useLogPages(filters);
@@ -78,7 +69,7 @@ function Events({
   filters: EventFilters;
   open: number | null;
   onOpen: (sequence: number | null) => void;
-  onFilter: (patch: Partial<Search>) => void;
+  onFilter: (patch: Partial<ObservabilitySearch>) => void;
 }) {
   const pager = useEventPages(filters);
 
@@ -116,36 +107,6 @@ function Events({
   );
 }
 
-function TextFilter(props: {
-  label: string;
-  value: string | undefined;
-  onCommit: (value: string | undefined) => void;
-  mono?: boolean;
-  width: string;
-}) {
-  const { label, value, onCommit, mono = false, width } = props;
-  const [draft, setDraft] = useState(value ?? "");
-
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        onCommit(draft.trim() || undefined);
-      }}
-    >
-      <input
-        type="search"
-        className={`field ${mono ? "field-mono" : ""} ${width}`}
-        placeholder={label}
-        aria-label={label}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => onCommit(draft.trim() || undefined)}
-      />
-    </form>
-  );
-}
-
 function ObservabilityPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -153,7 +114,7 @@ function ObservabilityPage() {
   const tab = search.tab ?? "logs";
   const period: Period = search.period ?? DEFAULT_PERIOD;
 
-  const set = (patch: Partial<Search>) =>
+  const set = (patch: Partial<ObservabilitySearch>) =>
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
 
   const shared = {
@@ -209,125 +170,14 @@ function ObservabilityPage() {
         </button>
       </div>
       <section className="table-card" aria-label={tab === "logs" ? "Logs" : "Runtime events"}>
-        <div className="table-bar">
-          <LoopySelect
-            value={{ slug: search.slug, workspace: search.workspace }}
-            onChange={(target) => set({ slug: target.slug, workspace: target.workspace })}
-          />
-          <select
-            className="field"
-            aria-label="Run status"
-            value={search.status ?? ""}
-            onChange={(event) =>
-              set({ status: RUN_STATUSES.find((status) => status === event.target.value) })
-            }
-          >
-            <option value="">Any run status</option>
-            {RUN_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {runStatusLabel(status)}
-              </option>
-            ))}
-          </select>
-          <TextFilter
-            key={`run:${search.runId}`}
-            label="Run id"
-            value={search.runId}
-            mono
-            width="w-40"
-            onCommit={(runId) => set({ runId })}
-          />
-          <TextFilter
-            key={`node:${search.nodeId}`}
-            label="Node id"
-            value={search.nodeId}
-            mono
-            width="w-36"
-            onCommit={(nodeId) => set({ nodeId })}
-          />
-          {tab === "logs" ? (
-            <>
-              <Segmented
-                label="Level"
-                value={search.level ?? "all"}
-                options={[
-                  { value: "all", label: "All" },
-                  ...LOG_LEVELS.map((level) => ({
-                    value: level,
-                    label: level[0]?.toUpperCase() + level.slice(1),
-                  })),
-                ]}
-                onChange={(level) => set({ level: level === "all" ? undefined : level })}
-              />
-              <TextFilter
-                key={`text:${search.text}`}
-                label="Search messages"
-                value={search.text}
-                width="w-56"
-                onCommit={(text) => set({ text })}
-              />
-            </>
-          ) : (
-            <>
-              <select
-                className="field"
-                aria-label="Entity"
-                value={search.entity ?? ""}
-                onChange={(event) =>
-                  set({
-                    entity: RUNTIME_EVENT_ENTITIES.find((entity) => entity === event.target.value),
-                  })
-                }
-              >
-                <option value="">Any entity</option>
-                {RUNTIME_EVENT_ENTITIES.map((entity) => (
-                  <option key={entity} value={entity}>
-                    {entity}
-                  </option>
-                ))}
-              </select>
-              <TextFilter
-                key={`kind:${search.kind}`}
-                label="Event kind"
-                value={search.kind}
-                mono
-                width="w-40"
-                onCommit={(kind) => set({ kind })}
-              />
-              {search.txn && (
-                <button
-                  type="button"
-                  className="pill pill-outline cursor-pointer"
-                  onClick={() => set({ txn: undefined })}
-                >
-                  Transaction {search.txn.slice(0, 8)} <span aria-hidden="true">×</span>
-                  <span className="sr-only">, clear</span>
-                </button>
-              )}
-            </>
-          )}
-          <span className="flex-1" />
-          <Segmented
-            label="Window"
-            value={period}
-            options={PERIOD_OPTIONS}
-            onChange={(value) => set({ period: value === DEFAULT_PERIOD ? undefined : value })}
-          />
-          {tab === "logs" && (
-            <label className="flex items-center gap-2 text-xs text-muted">
-              <button
-                type="button"
-                role="switch"
-                className="switch"
-                aria-checked={tail}
-                onClick={() => setTail(!tail)}
-              >
-                <span />
-              </button>
-              Follow new lines
-            </label>
-          )}
-        </div>
+        <ObservabilityFilterBar
+          tab={tab}
+          period={period}
+          search={search}
+          tail={tail}
+          onTail={setTail}
+          onFilter={set}
+        />
         {tab === "logs" ? (
           <Logs filters={logFilters} />
         ) : (

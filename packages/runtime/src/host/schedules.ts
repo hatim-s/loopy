@@ -18,8 +18,7 @@ export class ScheduleDefinitionError extends Data.TaggedError("ScheduleDefinitio
 
 export type ScheduleDefinition = { revision: string; graph: Graph } | { blocked: string };
 
-// A slot more than graceMs late is skipped rather than fired, on every host.
-export const SCHEDULE_POLICY = {
+const SCHEDULE_POLICY = {
   batch: 32,
   retryMs: 5000,
   errorChars: 1000,
@@ -31,8 +30,8 @@ export type ScheduleFiringOptions = {
   definitionFor: (
     schedule: ScheduledWork,
   ) => Effect.Effect<ScheduleDefinition, ScheduleDefinitionError>;
-  stopped?: () => boolean;
-  report?: (cause: Cause.Cause<unknown>) => Effect.Effect<void>;
+  stopped: () => boolean;
+  report: (cause: Cause.Cause<unknown>) => Effect.Effect<void>;
 };
 
 const fireOne = (options: ScheduleFiringOptions, schedule: ScheduledWork, now: string) =>
@@ -91,7 +90,7 @@ export const fireDueSchedules = (options: ScheduleFiringOptions, now: string) =>
     let fired = 0;
 
     for (const schedule of yield* options.store.dueSchedules(now, SCHEDULE_POLICY.batch)) {
-      if (options.stopped?.()) {
+      if (options.stopped()) {
         break;
       }
 
@@ -106,7 +105,7 @@ export const fireDueSchedules = (options: ScheduleFiringOptions, now: string) =>
                     error: errorMessage(Cause.squash(cause)).slice(0, SCHEDULE_POLICY.errorChars),
                     retryAt: new Date(Date.parse(now) + SCHEDULE_POLICY.retryMs).toISOString(),
                   })
-                  .pipe(Effect.andThen(options.report?.(cause) ?? Effect.void), Effect.as(false)),
+                  .pipe(Effect.andThen(options.report(cause)), Effect.as(false)),
           ),
         ),
       );

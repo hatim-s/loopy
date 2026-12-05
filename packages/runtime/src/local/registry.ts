@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   decodeJson,
   definitionSummary,
+  LOCAL_MAX_REQUEST_BYTES,
   MAX_SOURCE_JSON_BYTES,
   type PutLoopyBody,
   type SourceArtifact,
@@ -59,7 +59,6 @@ export class Registry implements ArtifactRegistry {
     );
   }
 
-  /** Validates and stores the compiled artifacts, then publishes the definition. */
   save(body: PutLoopyBody) {
     return saveCompiled(this, body).pipe(Effect.asVoid);
   }
@@ -157,7 +156,16 @@ export class Registry implements ArtifactRegistry {
   revisionGraph(revision: string) {
     return Effect.gen({ self: this }, function* () {
       const file = yield* registrySync("graph path", () => this.graphPath(revision));
-      const contents = yield* registryPromise("read graph", () => readFile(file, "utf8"));
+
+      const contents = yield* registrySync("read graph", () => {
+        const bytes = readRegularFile(file, LOCAL_MAX_REQUEST_BYTES);
+
+        if (bytes === null) {
+          throw new Error(`Graph revision '${revision}' is missing.`);
+        }
+
+        return bytes.toString("utf8");
+      });
 
       return yield* registryPromise("decode graph", () => readHistoricalGraph(contents, revision));
     });

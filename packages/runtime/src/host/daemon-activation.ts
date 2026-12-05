@@ -6,8 +6,9 @@ import {
   type Store,
   withLease,
 } from "@loopy/core";
-import { Cause, Clock, Data, Effect } from "effect";
+import { Cause, Data, Effect } from "effect";
 import { type ActivationOptions, activate } from "./activation";
+import { causeOnlyInstanceOf, clockIso } from "./helpers";
 
 export class PreparationError extends Data.TaggedError("PreparationError")<{ cause: unknown }> {}
 
@@ -27,11 +28,11 @@ function failPreparation(store: Store, run: RunRecord, preparation: PreparationE
   const outcome: RunOutcome = { status: "failed", error: errorMessage(preparation.cause) };
 
   return withLease(store, run.id, (token) =>
-    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    Effect.flatMap(clockIso, (at) =>
       store.apply({
         runId: run.id,
         token,
-        effects: [{ kind: "finish_run", outcome, at: new Date(now).toISOString() }],
+        effects: [{ kind: "finish_run", outcome, at }],
       }),
     ),
   );
@@ -76,11 +77,9 @@ export function activateRun(options: Options, run: RunRecord) {
           : report(cause).pipe(Effect.andThen(Effect.failCause(cause)));
       }
 
-      const contention = cause.reasons.every(
-        (reason) => Cause.isFailReason(reason) && reason.error instanceof OwnershipError,
-      );
-
-      return contention ? Effect.succeed(false) : report(cause).pipe(Effect.as(false));
+      return causeOnlyInstanceOf(cause, OwnershipError)
+        ? Effect.succeed(false)
+        : report(cause).pipe(Effect.as(false));
     }),
   );
 }

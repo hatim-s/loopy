@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { localDaemon, makeLocalService } from "@loopy/runtime/local";
-import { openRunStore } from "@loopy/runtime/store";
-import { Effect, Scope } from "effect";
+import { makeLocalService } from "@loopy/runtime/local";
+import { Effect } from "effect";
 import { fixture } from "../../runtime/_tests_/fixtures/executor";
-import { fixtureScope } from "../../runtime/_tests_/fixtures/test-scope";
+import { startTestDaemon } from "../../runtime/_tests_/fixtures/server";
+import { runScoped } from "../../runtime/_tests_/fixtures/test-scope";
 import { eventually } from "../../runtime/_tests_/fixtures/wait";
 import { compileOrThrow } from "./fixtures/compile";
 
@@ -29,24 +29,8 @@ export default loopy("sequence", {input: {}, run: () => {sh.exec(["printf", "raw
   const compiled = await compileOrThrow(source);
 
   const home = join(f.root, "home");
-  const scope = fixtureScope();
-
-  const store = await Effect.runPromise(
-    openRunStore(home).pipe(Effect.provideService(Scope.Scope, scope)),
-  );
-
+  const { store, daemon } = await startTestDaemon({ home, cwd: f.workspace, concurrency: 1 });
   const service = makeLocalService({ home, store });
-
-  const daemon = await Effect.runPromise(
-    localDaemon({
-      home,
-      cwd: f.workspace,
-      store,
-      concurrency: 1,
-      port: 0,
-      assets: join(f.workspace, "assets"),
-    }).pipe(Effect.provideService(Scope.Scope, scope)),
-  );
 
   await Effect.runPromise(
     service.putLoopy("sequence", {
@@ -72,7 +56,7 @@ export default loopy("sequence", {input: {}, run: () => {sh.exec(["printf", "raw
   );
   expect(replacement.revision).not.toBe(compiled.revision);
   expect((await Effect.runPromise(store.getRun(run.id)))?.revision).toBe(compiled.revision);
-  await Effect.runPromise(Effect.forkIn(daemon.run, scope));
+  await runScoped(Effect.forkScoped(daemon.run));
   await Effect.runPromise(
     eventually(
       "the run to succeed",

@@ -2,11 +2,11 @@ import type { LoopyView } from "@loopy/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { LastRuns } from "../components/loopies/last-runs";
-import { CronReading, FireTime } from "../components/schedules/text";
+import { CronReading, NextSchedule } from "../components/schedules/text";
 import { Icon } from "../components/ui/icon";
 import { Load, Note } from "../components/ui/load";
 import { Segmented } from "../components/ui/segmented";
-import { RunPill, StatusPill } from "../components/ui/status";
+import { RunPill } from "../components/ui/status";
 import { useClock } from "../lib/clock";
 import { ago, countTotal } from "../lib/format";
 import {
@@ -15,9 +15,9 @@ import {
   type LoopyFilter,
   type LoopySort,
   loopyTable,
-  successRate,
 } from "../lib/loopy-table";
 import { searchField } from "../lib/search";
+import { successRate } from "../lib/status";
 import { useLoopyRows } from "../lib/ui-data";
 
 const searchSchema = Schema.Struct({
@@ -74,24 +74,6 @@ function ScheduleCell({ loopy }: { loopy: LoopyView }) {
   }
 
   return <CronReading cron={loopy.schedule.cron} tz={loopy.schedule.tz} />;
-}
-
-function NextCell({ loopy, now }: { loopy: LoopyView; now: number }) {
-  const schedule = loopy.schedule;
-
-  if (schedule === null) {
-    return <span className="text-faint">None</span>;
-  }
-
-  if (schedule.state === "declared") {
-    return <span className="text-xs text-muted">Declared, not scheduled</span>;
-  }
-
-  return schedule.enabled ? (
-    <FireTime at={schedule.nextFireAt} now={now} />
-  ) : (
-    <StatusPill status="paused" small />
-  );
 }
 
 function LoopyRows({ rows, now }: { rows: LoopyView[]; now: number }) {
@@ -158,7 +140,7 @@ function LoopyRows({ rows, now }: { rows: LoopyView[]; now: number }) {
                   <ScheduleCell loopy={loopy} />
                 </td>
                 <td>
-                  <NextCell loopy={loopy} now={now} />
+                  <NextSchedule schedule={loopy.schedule} now={now} />
                 </td>
               </tr>
             );

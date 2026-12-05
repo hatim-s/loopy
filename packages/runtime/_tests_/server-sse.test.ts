@@ -1,6 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
 import { get, type IncomingMessage } from "node:http";
-import { join } from "node:path";
 import {
   decodeBoundary,
   decodeEventBatch,
@@ -12,13 +11,12 @@ import {
 import { eventFrame } from "@loopy/contract/server";
 import type { RuntimeEvent } from "@loopy/core";
 import { loopy } from "@loopy/sdk";
-import { Effect, Schema, Scope } from "effect";
-import { localDaemon, readDaemonFile } from "../src/local";
+import { Effect, Schema } from "effect";
 import { serveHttp } from "./fixtures/http-server";
 import { fixture, save } from "./fixtures/project";
-import { daemonToken, serviceFixture } from "./fixtures/server";
-import { fixtureStore } from "./fixtures/service-runtime";
-import { fixtureScope } from "./fixtures/test-scope";
+import { serviceFixture, startTestDaemon } from "./fixtures/server";
+import type { fixtureStore } from "./fixtures/service-runtime";
+import { onCleanup } from "./fixtures/test-scope";
 import { bounded, until } from "./fixtures/wait";
 
 /** What a test compares: the frame id and the sequences and transactions its batch carries. */
@@ -130,43 +128,26 @@ async function reconnectFrames(
 test("SSE delivers exact transactions across replay, live commits and Last-Event-ID reconnect", async () => {
   const f = fixture(loopy("events", { input: {}, run: () => 1 }));
   await save(f);
-  const store = await fixtureStore(f.home);
-
-  const daemon = await Effect.runPromise(
-    localDaemon({ concurrency: 4, ...f, store, port: 0, assets: join(f.cwd, "assets") }).pipe(
-      Effect.provideService(Scope.Scope, fixtureScope()),
-    ),
-  );
-
-  const url = new URL(await Effect.runPromise(daemon.start));
-
-  const headers = {
-    Authorization: `Bearer ${daemonToken(url)}`,
-  };
-
+  const { store, url, token } = await startTestDaemon(f);
+  const headers = { Authorization: `Bearer ${token}` };
   const run = replayRun(f.cwd);
 
-  try {
-    await Effect.runPromise(store.createRun(run));
-    const endpoint = `${url.origin}/api/events?after=0&epoch=${await Effect.runPromise(store.epoch())}`;
-    expect((await fetch(`${url.origin}/api/events?after=0&epoch=wrong`, { headers })).status).toBe(
-      410,
-    );
-    const response = await fetch(endpoint, { headers });
-    expect(response.headers.get("content-type")).toBe("text/event-stream");
-    const capture = captureFrames(fragment(response.body!));
-    await Effect.runPromise(store.claim(run.id, "owner"));
-    const events = await Effect.runPromise(store.events(0, 100));
-    const expected = expectedFrames(events);
-    expect(await capture.finish(expected.length)).toEqual(expected);
-    await reconnectFrames(endpoint, headers, events);
-    await Effect.runPromise(store.pruneEvents("2100-01-01T00:00:00.000Z"));
-    await Effect.runPromise(store.createRun({ ...run, id: "retained" }));
-    expect((await fetch(endpoint, { headers })).status).toBe(410);
-  } finally {
-    await Effect.runPromise(daemon.stop);
-    await Effect.runPromise(store.close());
-  }
+  await Effect.runPromise(store.createRun(run));
+  const endpoint = `${url.origin}/api/events?after=0&epoch=${await Effect.runPromise(store.epoch())}`;
+  expect((await fetch(`${url.origin}/api/events?after=0&epoch=wrong`, { headers })).status).toBe(
+    410,
+  );
+  const response = await fetch(endpoint, { headers });
+  expect(response.headers.get("content-type")).toBe("text/event-stream");
+  const capture = captureFrames(fragment(response.body!));
+  await Effect.runPromise(store.claim(run.id, "owner"));
+  const events = await Effect.runPromise(store.events(0, 100));
+  const expected = expectedFrames(events);
+  expect(await capture.finish(expected.length)).toEqual(expected);
+  await reconnectFrames(endpoint, headers, events);
+  await Effect.runPromise(store.pruneEvents("2100-01-01T00:00:00.000Z"));
+  await Effect.runPromise(store.createRun({ ...run, id: "retained" }));
+  expect((await fetch(endpoint, { headers })).status).toBe(410);
 });
 
 test("SSE disconnect removes the subscriber", async () => {
@@ -264,15 +245,8 @@ async function httpEvents(name: string) {
   };
 
   await Effect.runPromise(store.createRun(run));
-
-  const daemon = await Effect.runPromise(
-    localDaemon({ concurrency: 4, ...f, store, port: 0, assets: join(f.cwd, "assets") }).pipe(
-      Effect.provideService(Scope.Scope, fixtureScope()),
-    ),
-  );
-
-  const url = new URL(await Effect.runPromise(daemon.start));
-  const headers = { Authorization: `Bearer ${readDaemonFile(f.home)!.token}` };
+  const { daemon, url, token } = await startTestDaemon({ ...f, store });
+  const headers = { Authorization: `Bearer ${token}` };
   const endpoint = `${url.origin}/api/events?after=0&epoch=${await Effect.runPromise(store.epoch())}`;
 
   return {
@@ -423,7 +397,7 @@ async function stalledHttpReader(name: string) {
   let subscribers = 0;
   const subscribe = http.store.subscribe.bind(http.store);
 
-  spyOn(http.store, "subscribe").mockImplementation((listener) => {
+  const subscribeSpy = spyOn(http.store, "subscribe").mockImplementation((listener) => {
     subscribers++;
     const unsubscribe = subscribe(listener);
 
@@ -432,6 +406,8 @@ async function stalledHttpReader(name: string) {
       unsubscribe();
     };
   });
+
+  onCleanup(() => subscribeSpy.mockRestore());
 
   const slow = await unreadHttp(http);
 

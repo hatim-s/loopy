@@ -1,7 +1,12 @@
 import { watch } from "node:fs";
-import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { decodeJson, executionKeySchema, executionResultSchema } from "@loopy/contract";
+import {
+  decodeJson,
+  executionKeySchema,
+  executionResultSchema,
+  LOCAL_MAX_REQUEST_BYTES,
+} from "@loopy/contract";
 import {
   type ExecutionKey,
   type ExecutionResult,
@@ -11,14 +16,14 @@ import {
   positiveInt,
 } from "@loopy/core";
 import { Effect, Schema } from "effect";
-import { processAlive, publishExclusive, writeFileAtomically } from "../os";
+import { processAlive, publishExclusive, readRegularFile, writeFileAtomically } from "../os";
 
 const identity = {
   executionKey: executionKeySchema,
   attempt: positiveInt,
 };
 
-export const receiptSchema = Schema.Union([
+const receiptSchema = Schema.Union([
   Schema.Struct({
     ...identity,
     kind: Schema.Literal("started"),
@@ -31,11 +36,13 @@ export const receiptSchema = Schema.Union([
   }),
 ]);
 
+const decodeReceipt = decodeJson(receiptSchema);
+
 export type LocalReceipt = typeof receiptSchema.Type;
 
 export type AttemptIdentity = Pick<LocalReceipt, "executionKey" | "attempt">;
 
-export type FinishedLocalReceipt = Extract<LocalReceipt, { kind: "finished" }>;
+type FinishedLocalReceipt = Extract<LocalReceipt, { kind: "finished" }>;
 
 // A worker that dies before publishing leaves no file event, so liveness is rechecked on a timer.
 const LIVENESS_CHECK_MS = 1000;
@@ -52,21 +59,8 @@ const sync = <A>(body: () => A) =>
 const rejected = (message: string) =>
   Effect.fail(new ExecutorError({ operation: "receipt", cause: new Error(message) }));
 
-export const alreadyStarted = () =>
-  Effect.fail(
-    new ExecutorError({
-      operation: "execute",
-      cause: new Error("Execution already started. Reconcile its receipt."),
-    }),
-  );
-
 // Run ids may contain dots, which must not form "." or ".." path segments.
 const runSegment = (runId: string) => encodeURIComponent(runId).replaceAll(".", "%2E");
-
-/** The directory that holds every receipt of one run, one subdirectory per execution key. */
-export function runReceiptDirectory(home: string, runId: string) {
-  return join(home, "receipts", runSegment(runId));
-}
 
 export const receiptPath = Effect.fn(function* (home: string, key: ExecutionKey, attempt: number) {
   yield* io(() => mkdir(home, { recursive: true, mode: 0o700 }));
@@ -129,21 +123,13 @@ export class FilesystemReceipts {
   ) {
     const path = yield* receiptPath(this.home, identity.executionKey, identity.attempt);
 
-    const text = yield* io(() => readFile(path, "utf8")).pipe(
-      Effect.catchIf(
-        (error) => errnoCode(error.cause) === "ENOENT",
-        () => Effect.succeed(null),
-      ),
-    );
+    const bytes = yield* sync(() => readRegularFile(path, LOCAL_MAX_REQUEST_BYTES));
 
-    if (text === null) {
+    if (bytes === null) {
       return null;
     }
 
-    const receipt = yield* Effect.try({
-      try: () => decodeJson(receiptSchema)(text),
-      catch: (cause) => new ExecutorError({ operation: "receipt", cause }),
-    });
+    const receipt = yield* sync(() => decodeReceipt(bytes.toString("utf8")));
 
     if (
       executionKeyString(receipt.executionKey) !== executionKeyString(identity.executionKey) ||
@@ -176,7 +162,6 @@ export class FilesystemReceipts {
     return { kind: "existing" as const, receipt };
   });
 
-  /** True when this claim published the started receipt, false when another claim already had. */
   protected publishStarted(path: string, started: LocalReceipt) {
     return sync(() => publishExclusive(path, JSON.stringify(started), 0o600));
   }

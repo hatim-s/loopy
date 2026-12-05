@@ -31,8 +31,7 @@ function outcome(run: RunRecord) {
   }
 }
 
-/** Views inline a payload up to the preview cap and report only its size beyond it. */
-export function previewPayload(value: Json): { value: Json; bytes: number | null } {
+function previewPayload(value: Json): { value: Json; bytes: number | null } {
   const bytes = outputBytes(value);
 
   return bytes > MAX_PREVIEW_BYTES ? { value: null, bytes } : { value, bytes: null };
@@ -113,7 +112,6 @@ function loopySchedule(
   };
 }
 
-/** Counts and the newest runs come from the store, scoped like the definition. */
 export function loopyView(
   saved: SavedLoopyInput,
   schedule: Schedule | null,
@@ -145,7 +143,6 @@ export function nodeDetailEvent(event: NodeEvent): NodeEventView {
   return { ...event, record };
 }
 
-/** Live frames carry an output only within the preview cap. */
 function nodeEventPreview(event: NodeEvent): NodeEventView {
   const view = nodeDetailEvent(event);
 
@@ -160,12 +157,10 @@ function nodeEventPreview(event: NodeEvent): NodeEventView {
     : { ...view, truncatedOutputBytes: output.bytes, record: { ...view.record, output: null } };
 }
 
-/** The wire view of a schedule, where a schedule that never fired has a null fire key. */
 export function scheduleView(schedule: Schedule, failure: ScheduleView["failure"]): ScheduleView {
   return { ...schedule, lastFireKey: schedule.lastFireKey ?? null, failure };
 }
 
-/** The live-stream view of one runtime event. */
 export function serverEvent(event: RuntimeEvent, view: (run: RunRecord) => RunView): ServerEvent {
   switch (event.entity) {
     case "run": {

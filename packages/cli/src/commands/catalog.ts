@@ -21,7 +21,7 @@ export const catalogMigrate = defineCommand({
     },
     apply,
   },
-  positionals: [{ name: "slug", label: "Slug", arity: "optional" }],
+  positionals: [{ name: "slug", label: "Slug", arity: "optional", kind: "slug" }],
   run: (cli) =>
     Effect.gen(function* () {
       const project = cli.values.project;
@@ -48,7 +48,7 @@ export const catalogRollback = defineCommand({
   path: ["catalog", "rollback"],
   summary: "Restore a catalog entry from its migration backup",
   options: { apply },
-  positionals: [{ name: "slug", label: "Slug" }],
+  positionals: [{ name: "slug", label: "Slug", kind: "slug" }],
   run: (cli) =>
     rollbackCatalog(cli.home, cli.args[0], cli.values.apply ? "apply" : "preview").pipe(
       Effect.tap((result) => Effect.sync(() => printJson(result))),

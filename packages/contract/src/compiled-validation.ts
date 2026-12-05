@@ -1,4 +1,4 @@
-import { graphBundles, revision, sha256Hex, validateGraph } from "@loopy/core";
+import { errorMessage, graphBundles, revision, sha256Hex, validateGraph } from "@loopy/core";
 import { Data, Effect } from "effect";
 import type { PutLoopyBody } from "./compiled-loopy";
 import { unavailableSource } from "./source-artifact";
@@ -13,7 +13,11 @@ export class CompiledValidationError extends Data.TaggedError("CompiledValidatio
   message: string;
 }> {}
 
-export class CompiledHashError extends Data.TaggedError("CompiledHashError")<{ cause: unknown }> {}
+export class CompiledHashError extends Data.TaggedError("CompiledHashError")<{ cause: unknown }> {
+  override get message(): string {
+    return errorMessage(this.cause);
+  }
+}
 
 export const validateCompiled = Effect.fn("contract.validateCompiled")(function* (
   body: PutLoopyBody,

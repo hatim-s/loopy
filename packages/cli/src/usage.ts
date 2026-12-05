@@ -1,7 +1,8 @@
 import type { Command, OptionSpec, Options } from "./command";
 import { GLOBAL_OPTIONS } from "./context";
+import { INPUT_SOURCE_HINT } from "./input";
 
-const NOTES = `Choose one input source: named flags, --input-json, or --input-file.
+const NOTES = `${INPUT_SOURCE_HINT}
 Named inputs coerce numbers and booleans from the loopy's record specification.
 In a terminal, missing required record fields are prompted before running.
 Use --key=value for dash-prefixed values; use -- --key value for reserved names.

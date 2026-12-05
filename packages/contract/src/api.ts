@@ -6,7 +6,7 @@ import {
   struct,
 } from "@loopy/core";
 import { Schema, SchemaGetter } from "effect";
-import { pageLimit, queryCounter, queryPositiveInt } from "./codec";
+import { isIsoDateTime, pageLimit, queryCounter, queryPositiveInt } from "./codec";
 import { putLoopyBodySchema } from "./compiled-loopy";
 import {
   eventHistoryPageSchema,
@@ -48,7 +48,16 @@ const runParamsSchema = struct({ id: Schema.String });
 
 // The ID breaks timestamp ties so every run remains reachable.
 const runCursorSchema = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\|[^|]+$/),
+  Schema.makeFilter((cursor) => {
+    const separator = cursor.indexOf("|");
+
+    return (
+      separator > 0 &&
+      isIsoDateTime(cursor.slice(0, separator)) &&
+      cursor.length > separator + 1 &&
+      !cursor.slice(separator + 1).includes("|")
+    );
+  }),
 );
 
 export const runsQuerySchema = struct({
@@ -74,7 +83,7 @@ export const runsQuerySchema = struct({
 export type RunsQuery = Schema.Codec.Encoded<typeof runsQuerySchema>;
 
 /** One page of runs, newest first, with the cursor of the next older page or null at the end. */
-export const runPageSchema = struct({
+const runPageSchema = struct({
   runs: Schema.Array(runViewSchema).pipe(Schema.mutable),
   next: Schema.NullOr(runCursorSchema),
 });
@@ -116,9 +125,8 @@ export type PutScheduleBody = Schema.Schema.Type<typeof putScheduleBodySchema>;
 
 export const scheduleEnabledBodySchema = struct({ enabled: Schema.Boolean });
 
-const scheduleParamsSchema = struct({ slug: Schema.String });
+const slugParamsSchema = struct({ slug: Schema.String });
 
-/** The local daemon listens here unless the caller picks another port. */
 export const DEFAULT_PORT = 4310;
 
 export type Route = {
@@ -214,7 +222,7 @@ export const routes = {
   source: {
     method: "GET",
     path: "/loopies/:slug/source",
-    params: scheduleParamsSchema,
+    params: slugParamsSchema,
     query: workspaceQuerySchema,
     body: Schema.Undefined,
     response: sourceArtifactSchema,
@@ -278,7 +286,7 @@ export const routes = {
   putLoopy: {
     method: "PUT",
     path: "/loopies/:slug",
-    params: scheduleParamsSchema,
+    params: slugParamsSchema,
     query: emptySchema,
     body: putLoopyBodySchema,
     response: graphViewSchema,
@@ -286,8 +294,8 @@ export const routes = {
   graph: {
     method: "GET",
     path: "/loopies/:slug/graph",
-    params: scheduleParamsSchema,
-    query: struct({ workspace: Schema.optional(Schema.String) }),
+    params: slugParamsSchema,
+    query: workspaceQuerySchema,
     body: Schema.Undefined,
     response: graphRevisionViewSchema,
   },
@@ -318,7 +326,7 @@ export const routes = {
   putSchedule: {
     method: "PUT",
     path: "/loopies/:slug/schedule",
-    params: scheduleParamsSchema,
+    params: slugParamsSchema,
     query: workspaceQuerySchema,
     body: putScheduleBodySchema,
     response: scheduleViewSchema,
@@ -326,7 +334,7 @@ export const routes = {
   setScheduleEnabled: {
     method: "POST",
     path: "/loopies/:slug/schedule/enabled",
-    params: scheduleParamsSchema,
+    params: slugParamsSchema,
     query: workspaceQuerySchema,
     body: scheduleEnabledBodySchema,
     response: scheduleViewSchema,
@@ -334,7 +342,7 @@ export const routes = {
   deleteSchedule: {
     method: "DELETE",
     path: "/loopies/:slug/schedule",
-    params: scheduleParamsSchema,
+    params: slugParamsSchema,
     query: workspaceQuerySchema,
     body: Schema.Undefined,
     response: struct({ deleted: Schema.Literal(true) }),
@@ -374,7 +382,7 @@ export const routes = {
   startRun: {
     method: "POST",
     path: "/loopies/:slug/runs",
-    params: struct({ slug: Schema.String }),
+    params: slugParamsSchema,
     query: emptySchema,
     body: startRunBodySchema,
     response: runViewSchema,

@@ -5,7 +5,6 @@ import {
   type Graph,
   graphTypeResolver,
   isReservedGraphName,
-  type NodeId,
   type Predicate,
 } from "@loopy/core";
 
@@ -16,8 +15,8 @@ export class GraphBuildError extends Error {
   }
 }
 
-export function refuse(code: DiagnosticCode, message: string, node: NodeId | null = null): never {
-  throw new GraphBuildError({ code, message, node });
+export function refuse(code: DiagnosticCode, message: string): never {
+  throw new GraphBuildError({ code, message, node: null });
 }
 
 export function validatePredicate(

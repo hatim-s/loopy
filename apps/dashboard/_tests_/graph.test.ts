@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { decodeBoundary, graphViewSchema, nodeRunSchema } from "@loopy/contract";
-import { focusNodes, graphModel } from "../src/lib/graph";
+import { graphModel } from "../src/lib/graph";
+import { focusNodes } from "../src/lib/graph-focus";
 import { graphGroups, layoutGraph } from "../src/lib/graph-layout";
 import { predicateText } from "../src/lib/graph-text";
 import { printOutline } from "../src/lib/outline";

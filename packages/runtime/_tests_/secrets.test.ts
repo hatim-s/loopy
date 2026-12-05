@@ -11,9 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { acquireFileLock } from "../src/os/file-lock";
-import { secretRedactor } from "../src/os/secret-redactor";
-import { SecretStore } from "../src/os/secrets";
+import { acquireFileLock, SECRETS_LOCK_FILE, SecretStore, secretRedactor } from "../src/os";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
 
 function setup() {
@@ -83,7 +81,7 @@ test("a competing writer cannot overwrite the store", () => {
   const { store } = setup();
   Effect.runSync(store.set("one", "value"));
   mkdirSync(join(store.directory, ".secrets.lock"));
-  const release = acquireFileLock(join(store.directory, ".secrets.lock.sqlite"), "test");
+  const release = acquireFileLock(join(store.directory, SECRETS_LOCK_FILE), "test");
 
   try {
     expect(Effect.runSync(Effect.flip(store.set("two", "value")))).toMatchObject({

@@ -21,7 +21,7 @@ export type Dispatch = Extract<EngineEffect, { kind: "dispatch" }>;
 
 export type HostWork = Extract<EngineEffect, { kind: "dispatch" | "sample" }>;
 
-export type TurnDisposition =
+type TurnDisposition =
   | { kind: "active" }
   | { kind: "pausing" }
   | { kind: "suspended" }
@@ -106,7 +106,6 @@ export function completionEvent(
         ...base,
         kind: "execution_failed",
         error: result.error,
-        exitCode: result.exitCode,
         logs: result.logs,
       }
     : { ...base, kind: "execution_completed", result };

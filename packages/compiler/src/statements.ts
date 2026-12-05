@@ -1,31 +1,11 @@
 import type { Statement } from "oxc-parser";
 import { type Context, declarationKind, refuse } from "./ast";
-import { expressionRule } from "./rules";
+import { expressionRule, inspectConstants } from "./rules";
 
 export const DEFAULT_LOOPY = "Default-export a loopy() builder result.";
 
 export function declarations(statement: Statement) {
   return statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
-}
-
-function inspectConstants(
-  context: Context,
-  bindings: Extract<Statement, { type: "VariableDeclaration" }>["declarations"],
-) {
-  for (const declaration of bindings) {
-    if (
-      declaration.id.type !== "Identifier" ||
-      !declaration.init ||
-      context.scope.has(declaration.id.name)
-    ) {
-      refuse(context, declaration, "invalid_binding", "Use unique const declarations.");
-      continue;
-    }
-
-    expressionRule(context, declaration.init, context.scope);
-    const kind = declarationKind(declaration.init, context.scope);
-    context.scope.set(declaration.id.name, kind);
-  }
 }
 
 function defaultExport(
@@ -73,17 +53,24 @@ export function inspectStatements(
     if (
       !node ||
       statement.type === "ImportDeclaration" ||
-      ["TSTypeAliasDeclaration", "TSInterfaceDeclaration", "TSDeclareFunction"].includes(node.type)
+      [
+        "TSTypeAliasDeclaration",
+        "TSInterfaceDeclaration",
+        "TSDeclareFunction",
+        "FunctionDeclaration",
+      ].includes(node.type)
     ) {
       continue;
     }
 
-    if (node.type === "FunctionDeclaration") {
-      continue;
-    }
-
     if (node.type === "VariableDeclaration" && node.kind === "const") {
-      inspectConstants(context, node.declarations);
+      inspectConstants(
+        context,
+        node.declarations,
+        context.scope,
+        (init) => declarationKind(init, context.scope),
+        "Use unique const declarations.",
+      );
     } else if (statement.type === "ExportDefaultDeclaration") {
       defaultExport(context, statement, requireLoopy);
     } else {

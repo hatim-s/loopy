@@ -32,7 +32,6 @@ function PayloadEditor({ resolve }: { resolve: ReturnType<typeof useResolveHook>
   );
 }
 
-/** A waiting run's summary line with a Respond button that opens the payload editor below it. */
 export function RespondRow(props: {
   run: WaitingRun;
   rowClassName: string;

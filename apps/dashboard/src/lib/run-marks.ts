@@ -1,5 +1,5 @@
 import type { GraphView, NodeRun, ScopeCountsView } from "@loopy/contract";
-import { elapsed } from "./format";
+import { elapsed, nodeElapsed } from "./format";
 import type { GraphModel, GraphNode, GraphNodeModel } from "./graph";
 import { isSettled, type Status } from "./status";
 
@@ -34,7 +34,6 @@ export function firstInside(graph: GraphView, mapId: string): GraphNode["id"] | 
   return null;
 }
 
-/** Whether a map still has items to start, from its rolled-up status. */
 export function mapRunning(node: GraphNodeModel | undefined): boolean {
   return node?.state.kind === "ran" && !isSettled(node.state.status);
 }
@@ -82,9 +81,7 @@ function note(node: GraphNodeModel, now: number): string | null {
     return tally;
   }
 
-  return "endedAt" in only
-    ? elapsed(Date.parse(only.endedAt) - Date.parse(only.startedAt))
-    : elapsed(now - Date.parse(only.startedAt));
+  return elapsed(nodeElapsed(only, now));
 }
 
 function firstError(executions: NodeRun[]): string | null {

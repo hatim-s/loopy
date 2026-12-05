@@ -49,8 +49,7 @@ const runBaseSchema = struct({
   ),
 });
 
-// A finished run carries its outcome; a suspended run carries the time it next wakes, if any.
-export const runRecordSchema = Schema.Union([
+const runRecordSchema = Schema.Union([
   struct({ ...runBaseSchema.fields, status: Schema.Literal("queued") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("running") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("pausing") }),
@@ -67,7 +66,7 @@ export type RunRecord = Schema.Schema.Type<typeof runRecordSchema>;
 
 export const LOG_LEVELS = ["info", "warn", "error"] as const;
 
-export const logPositionSchema = struct({
+const logPositionSchema = struct({
   kind: Schema.Literal("node"),
   executionKey: Schema.String,
   attempt: counter,
@@ -101,7 +100,6 @@ export const hookRecordSchema = struct({
 
 export type HookRecord = Schema.Schema.Type<typeof hookRecordSchema>;
 
-// A hook plus the execution it resumes and the payload schema it accepts.
 export const waitRecordSchema = struct({
   ...hookRecordSchema.fields,
   executionKey: executionKeySchema,
@@ -146,8 +144,8 @@ const eventFields = {
   runId: Schema.NullOr(Schema.String),
 };
 
-export const runtimeEventSchema = Schema.Union([
-  struct({
+export const runtimeEventMembers = {
+  run: struct({
     ...eventFields,
     entity: Schema.Literal("run"),
     kind: Schema.Literals([
@@ -163,37 +161,46 @@ export const runtimeEventSchema = Schema.Union([
     ]),
     record: runRecordSchema,
   }),
-  struct({
+  node: struct({
     ...eventFields,
     entity: Schema.Literal("node"),
     kind: Schema.Literals(NODE_RUN_STATUSES),
     record: nodeRunSchema,
   }),
-  struct({
+  log: struct({
     ...eventFields,
     entity: Schema.Literal("log"),
     kind: Schema.Literal("written"),
     record: logRecordSchema,
   }),
-  struct({
+  hook: struct({
     ...eventFields,
     entity: Schema.Literal("hook"),
     kind: Schema.Literals(["created", "resolved", "expired"]),
     record: hookRecordSchema,
   }),
-  struct({
+  schedule: struct({
     ...eventFields,
     entity: Schema.Literal("schedule"),
     kind: Schema.Literals(["saved", "fired", "skipped", "failed"]),
     // Each event states the current failure, so a stream consumer never infers it from the kind.
     record: struct({ ...scheduleSchema.fields, failure: scheduleFailureSchema }),
   }),
-  struct({
+  scheduleDeleted: struct({
     ...eventFields,
     entity: Schema.Literal("schedule"),
     kind: Schema.Literal("deleted"),
     record: struct({ workspace: Schema.String, slug: Schema.String }),
   }),
+} as const;
+
+export const runtimeEventSchema = Schema.Union([
+  runtimeEventMembers.run,
+  runtimeEventMembers.node,
+  runtimeEventMembers.log,
+  runtimeEventMembers.hook,
+  runtimeEventMembers.schedule,
+  runtimeEventMembers.scheduleDeleted,
 ]);
 
 export type RuntimeEvent = Schema.Schema.Type<typeof runtimeEventSchema>;

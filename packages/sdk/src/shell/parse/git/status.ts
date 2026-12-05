@@ -1,6 +1,6 @@
 import type { ParserInput } from "@loopy/core";
-import { nulFields, unexpected } from "../shared";
-import { required, SHA } from "./shared";
+import { nulFields, required, unexpected } from "../shared";
+import { SHA } from "./shared";
 
 type Change = {
   path: string;

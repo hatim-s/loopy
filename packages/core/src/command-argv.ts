@@ -1,6 +1,7 @@
 import type { CommandSpec } from "./executor";
 import { COMMAND_PLATFORMS, type CommandFlag, type CommandFlagSpec } from "./graph";
 import type { Json } from "./json";
+import { isRecord, isString } from "./validation";
 
 /** Graph construction defers checks of reference values until execution resolves them. */
 type Deferred<V> = (value: V) => boolean;
@@ -11,12 +12,13 @@ function flagTokens<V>(
   value: V,
   style: CommandFlagSpec["style"],
   deferred: Deferred<V>,
+  checkSupport: boolean,
 ): string[] {
   if (value === undefined || (value === false && flag.kind === "boolean") || deferred(value)) {
     return [];
   }
 
-  if (flag.supported === false) {
+  if (checkSupport && flag.supported === false) {
     throw new Error(
       `Flag '${flag.cli}' is unavailable on this platform. Use sh.exec with a platform-specific alternative.`,
     );
@@ -57,22 +59,24 @@ function formatValue(flag: CommandFlag, value: string, style: CommandFlagSpec["s
 
 // BOUNDARY: Named flag values must be a record of strings once references resolve.
 function namedPairs<V>(flag: CommandFlag, value: V, deferred: Deferred<V>): string[] {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error(`Flag '${flag.cli}' requires named values. Supply a record of strings.`);
   }
 
   const tokens: string[] = [];
 
   for (const [key, item] of Object.entries(value)) {
-    if (deferred(item)) {
+    if (isString(item)) {
+      tokens.push(flag.cli, key, item);
       continue;
     }
 
-    if (typeof item !== "string") {
-      throw new Error(`Flag '${flag.cli}' requires string values. Supply a record of strings.`);
+    // SAFETY: Named flag records hold values from the same V domain as top-level flags.
+    if (deferred(item as V)) {
+      continue;
     }
 
-    tokens.push(flag.cli, key, item);
+    throw new Error(`Flag '${flag.cli}' requires string values. Supply a record of strings.`);
   }
 
   return tokens;
@@ -83,6 +87,7 @@ function repeatedTokens<V>(
   value: V,
   style: CommandFlagSpec["style"],
   deferred: Deferred<V>,
+  checkSupport: boolean,
 ): string[] {
   if (!Array.isArray(value)) {
     throw new Error(`Flag '${flag.cli}' is repeatable. Supply an array of values.`);
@@ -96,13 +101,13 @@ function repeatedTokens<V>(
     }
 
     const tokens = items.flatMap((item) =>
-      flagTokens({ ...flag, style: "positional" }, item, style, deferred),
+      flagTokens({ ...flag, style: "positional" }, item, style, deferred, checkSupport),
     );
 
     return [flag.cli, ...tokens, flag.terminator];
   }
 
-  return items.flatMap((item) => flagTokens(flag, item, style, deferred));
+  return items.flatMap((item) => flagTokens(flag, item, style, deferred, checkSupport));
 }
 
 function renderFlag<V>(
@@ -110,6 +115,7 @@ function renderFlag<V>(
   value: V | undefined,
   style: CommandFlagSpec["style"],
   deferred: Deferred<V>,
+  checkSupport: boolean,
 ): string[] {
   if (value === undefined || deferred(value)) {
     return [];
@@ -120,10 +126,10 @@ function renderFlag<V>(
   }
 
   if (flag.repeatable) {
-    return repeatedTokens(flag, value, style, deferred);
+    return repeatedTokens(flag, value, style, deferred, checkSupport);
   }
 
-  const tokens = flagTokens(flag, value, style, deferred);
+  const tokens = flagTokens(flag, value, style, deferred, checkSupport);
 
   return tokens.length ? [...(flag.prefix ?? []), ...tokens] : [];
 }
@@ -132,6 +138,7 @@ function renderFlags<V>(
   spec: CommandFlagSpec | null,
   values: Readonly<Record<string, V>>,
   deferred: Deferred<V>,
+  checkSupport = true,
 ) {
   const allowed = spec?.flags ?? {};
 
@@ -153,7 +160,7 @@ function renderFlags<V>(
         ? after
         : before;
 
-    target.push(...renderFlag(flag, values[name], spec?.style ?? "space", deferred));
+    target.push(...renderFlag(flag, values[name], spec?.style ?? "space", deferred, checkSupport));
   }
 
   return { before, after };
@@ -168,14 +175,9 @@ export function checkCommandFlags<V>(
   flags: Readonly<Record<string, V>>,
   deferred: Deferred<V>,
 ): void {
-  const portable = Object.fromEntries(
-    Object.entries(spec.flags).map(([name, flag]) => [name, { ...flag, supported: true }]),
-  );
-
-  renderFlags({ ...spec, flags: portable }, flags, deferred);
+  renderFlags(spec, flags, deferred, false);
 }
 
-/** A command node without a flag spec accepts no flags. */
 function renderCommandArgv(
   spec: CommandFlagSpec | null,
   operands: readonly string[],
@@ -187,7 +189,6 @@ function renderCommandArgv(
   return [...(spec?.path ?? []), ...rendered.before, ...separator, ...operands, ...rendered.after];
 }
 
-/** Renders argv with the executing platform's variant, or the base declaration without one. */
 export function renderCommand(spec: CommandSpec, platform: string): [string, ...string[]] {
   const [program, ...operands] = spec.argv;
 

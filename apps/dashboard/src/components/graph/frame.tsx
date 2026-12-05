@@ -16,7 +16,6 @@ export function GraphFrame(props: NodeProps<FrameNode>) {
     <div
       className={`loopy-frame frame-${group.kind} size-full`}
       data-owner={ownerKind ?? undefined}
-      data-depth={group.depth}
     >
       {group.kind === "subgraph" && (
         <span className="frame-caption">

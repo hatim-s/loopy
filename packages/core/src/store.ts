@@ -34,7 +34,7 @@ export type WaitResolution =
   | { kind: "resolved"; runId: string }
   | { kind: "rejected"; code: "unknown_hook" | "bad_request"; message: string };
 
-export type ScheduleRef = Pick<Schedule, "workspace" | "slug" | "version">;
+type ScheduleRef = Pick<Schedule, "workspace" | "slug" | "version">;
 
 // The source path is private to stored schedule work. Retained rows may have no binding.
 export type ScheduledWork = Schedule & { definitionSource?: string };

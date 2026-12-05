@@ -24,7 +24,7 @@ export const edgeSchema = struct({
 
 export type Edge = Schema.Schema.Type<typeof edgeSchema>;
 
-export const DIAGNOSTIC_CODES = [
+const DIAGNOSTIC_CODES = [
   "duplicate_label",
   "reserved_name",
   "inactive_builder",
@@ -59,7 +59,6 @@ export type ExecutionMode = (typeof EXECUTION_MODES)[number];
 
 export const LOOPY_SCOPES = ["project", "global"] as const;
 
-// Schedules without an author-chosen zone fire in UTC.
 export const DEFAULT_TIME_ZONE = "UTC";
 
 export const graphMetaSchema = struct({
@@ -75,7 +74,6 @@ export type GraphMeta = Schema.Schema.Type<typeof graphMetaSchema>;
 const withDefault = <S extends Schema.Constraint>(schema: S, value: S["Encoded"]) =>
   Schema.withDecodingDefault(Effect.succeed(value))(schema);
 
-// What an author writes. Decoding fills every default graphMetaSchema requires.
 export const authorMetaSchema = Schema.Struct({
   description: withDefault(Schema.NullOr(Schema.String), null),
   schedule: withDefault(
@@ -89,7 +87,7 @@ export const authorMetaSchema = Schema.Struct({
   scope: withDefault(Schema.Literals(LOOPY_SCOPES), "project"),
 });
 
-export const UNKNOWN_KEY_MODES = ["strip", "reject", "passthrough"] as const;
+const UNKNOWN_KEY_MODES = ["strip", "reject", "passthrough"] as const;
 
 export const inputValidationSchema = struct({
   minItems: graphRecord(counter),

@@ -1,6 +1,7 @@
 import { MiniMap, useReactFlow, useStore } from "@xyflow/react";
 import { FIT_PADDING, type GraphLayout } from "../../lib/graph-layout";
 import { statusTone, TONE_FILL } from "../../lib/status";
+import { Icon } from "../ui/icon";
 import type { FrameNode } from "./frame";
 import type { FlowNode } from "./node";
 
@@ -48,23 +49,6 @@ export function GraphMinimap({ layout }: { layout: GraphLayout }) {
   );
 }
 
-function ControlIcon({ d }: { d: string }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      className="size-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={d} />
-    </svg>
-  );
-}
-
 export function ViewControls(props: { minimap: boolean; onMinimap: (shown: boolean) => void }) {
   const { minimap, onMinimap } = props;
   const { zoomIn, zoomOut, fitView } = useReactFlow();
@@ -75,41 +59,41 @@ export function ViewControls(props: { minimap: boolean; onMinimap: (shown: boole
       <span className="flex items-center">
         <button
           type="button"
-          className="icon-button"
+          className="icon-btn size-7"
           onClick={() => void zoomOut({ duration: 160 })}
           aria-label="Zoom out"
         >
-          <ControlIcon d="M3.5 8h9" />
+          <Icon name="zoomOut" />
         </button>
         <span className="w-10 text-center font-mono text-muted tabular-nums">
           {Math.round(zoom * 100)}%
         </span>
         <button
           type="button"
-          className="icon-button"
+          className="icon-btn size-7"
           onClick={() => void zoomIn({ duration: 160 })}
           aria-label="Zoom in"
         >
-          <ControlIcon d="M3.5 8h9M8 3.5v9" />
+          <Icon name="zoomIn" />
         </button>
         <button
           type="button"
-          className="icon-button"
+          className="icon-btn size-7"
           onClick={() => void fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 240 })}
           aria-label="Fit the graph to the view"
           title="Fit to view"
         >
-          <ControlIcon d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+          <Icon name="fit" />
         </button>
         <button
           type="button"
-          className="icon-button"
+          className="icon-btn size-7"
           aria-pressed={minimap}
           onClick={() => onMinimap(!minimap)}
           aria-label={minimap ? "Hide the minimap" : "Show the minimap"}
           title="Minimap"
         >
-          <ControlIcon d="M2.5 3.5h11v9h-11zM8.5 7.5h3v3h-3z" />
+          <Icon name="minimap" />
         </button>
       </span>
     </div>

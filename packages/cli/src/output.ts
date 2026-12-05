@@ -7,6 +7,10 @@ export function printJson(value: Printable): void {
   console.log(JSON.stringify(value, null, 2));
 }
 
+export function printNdjson(value: Printable): void {
+  console.log(JSON.stringify(value));
+}
+
 export function printLine(text: string): void {
   console.log(text);
 }

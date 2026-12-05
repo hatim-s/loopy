@@ -6,7 +6,7 @@ export { counter, hashSchema, positiveInt, struct } from "./codec";
 
 export { checkCommandFlags, renderCommand } from "./command-argv";
 
-export { nextFire, parseCron } from "./cron";
+export { nextFire, parseCron, validateSchedule, validateTimeZone } from "./cron";
 
 export { describeCron } from "./cron-reading";
 
@@ -40,6 +40,7 @@ export {
   MAX_OUTPUT_BYTES,
   MAX_PREVIEW_BYTES,
   outputBytes,
+  utf8ByteLength,
 } from "./json";
 
 export { LeaseReleaseFailed, LeaseReleaseUnknown, withLease } from "./lease";
@@ -50,7 +51,6 @@ export * from "./model";
 
 export {
   MAX_SECRET_VALUE_BYTES,
-  secretNameSchema,
   secretValueSchema,
   validateSecretName,
   validateSlug,
@@ -76,8 +76,6 @@ export {
   sha256Hex,
   specBundles,
 } from "./revision";
-
-export { validateSchedule, validateTimeZone } from "./schedule";
 
 export * from "./store";
 

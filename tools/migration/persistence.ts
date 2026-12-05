@@ -36,18 +36,18 @@ const blobRow = decodeBoundary(
   }),
 );
 
-function requireDirectory(path: string) {
+export function requireDirectory(path: string, message?: string) {
   if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new Error(`Expected a Miniflare persistence directory at '${path}'.`);
+    throw new Error(message ?? `Expected a Miniflare persistence directory at '${path}'.`);
   }
 
   return path;
 }
 
-function copyDatabaseFile(path: string, to: string) {
+function copyDatabaseFile(path: string, to: string, optional: boolean) {
   const stats = lstatSync(path, { throwIfNoEntry: false });
 
-  if (stats === undefined && path.endsWith("-wal")) {
+  if (stats === undefined && optional) {
     return;
   }
 
@@ -64,8 +64,8 @@ async function readSnapshot<A>(file: string, read: (database: Database) => A | P
 
   try {
     // SQLite may write a shared-memory file when it opens a WAL, even in read-only mode.
-    copyDatabaseFile(file, snapshot);
-    copyDatabaseFile(`${file}-wal`, `${snapshot}-wal`);
+    copyDatabaseFile(file, snapshot, false);
+    copyDatabaseFile(`${file}-wal`, `${snapshot}-wal`, true);
 
     const database = new Database(snapshot, { readonly: true });
 

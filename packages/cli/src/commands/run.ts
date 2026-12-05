@@ -3,23 +3,17 @@ import { Effect } from "effect";
 import { request } from "../client";
 import { defineCommand } from "../command";
 import { CliError } from "../errors";
-import { graphInput } from "../input";
+import { graphInput, INPUT_FILE, INPUT_JSON, INPUT_SOURCE_HINT } from "../input";
 import { printJson } from "../output";
-
-export const INPUT_JSON = {
-  type: "string",
-  value: "json",
-  description: "Input as a JSON object.",
-} as const;
 
 export const run = defineCommand({
   path: ["run"],
   summary: "Queue a run with named, JSON or file input",
   options: {
     "input-json": INPUT_JSON,
-    "input-file": { type: "string", value: "file", description: "Read JSON input from a file." },
+    "input-file": INPUT_FILE,
   },
-  positionals: [{ name: "slug", label: "Slug" }],
+  positionals: [{ name: "slug", label: "Slug", kind: "slug" }],
   namedInput: true,
   run: (cli) =>
     Effect.gen(function* () {
@@ -32,7 +26,7 @@ export const run = defineCommand({
 
       if (sources > 1) {
         return yield* new CliError({
-          message: "Choose one input source: named flags, --input-json, or --input-file.",
+          message: INPUT_SOURCE_HINT,
         });
       }
 

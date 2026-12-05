@@ -7,6 +7,7 @@ import {
   nodeIdSchema,
   type PutLoopyBody,
   type SourceArtifact,
+  sourceArtifactSchema,
 } from "../src";
 import { validateCompiled } from "../src/server";
 
@@ -88,18 +89,34 @@ test("validation rejects forged bundles, revisions and source mappings", async (
     throw new Error("Fixture requires source files.");
   }
 
-  // Both an unknown node and a range past the file's last line fail the same source check.
-  for (const endLine of [2, 1]) {
-    source.ranges = [
-      {
-        nodeId: decodeBoundary(nodeIdSchema)("missing-node"),
-        fileId: "file-0",
-        startLine: 1,
-        endLine,
+  await expect(
+    validate({
+      ...body,
+      sourceArtifact: {
+        ...source,
+        ranges: [
+          {
+            nodeId: decodeBoundary(nodeIdSchema)("missing-node"),
+            fileId: "file-0",
+            startLine: 1,
+            endLine: 1,
+          },
+        ],
       },
-    ];
-    await expect(validate({ ...body, sourceArtifact: source })).rejects.toThrow(
-      "Source must name this compiled revision and its graph nodes.",
-    );
-  }
+    }),
+  ).rejects.toThrow("Source must name this compiled revision and its graph nodes.");
+
+  expect(() =>
+    decodeBoundary(sourceArtifactSchema)({
+      ...source,
+      ranges: [
+        {
+          nodeId: body.graph.entry,
+          fileId: "file-0",
+          startLine: 1,
+          endLine: 2,
+        },
+      ],
+    }),
+  ).toThrow("Source ranges must name a unique node and valid file lines.");
 });

@@ -63,5 +63,5 @@ export function serveHttp(
     return outcome.value;
   };
 
-  return { request, call, causes, origin };
+  return { request, call, causes, origin, token: TOKEN };
 }

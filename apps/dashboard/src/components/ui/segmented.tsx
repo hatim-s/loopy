@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type SegmentOption<V extends string> = { value: V; label: ReactNode; count?: number };
+type SegmentOption<V extends string> = { value: V; label: ReactNode; count?: number };
 
 export function Segmented<V extends string>(props: {
   label: string;

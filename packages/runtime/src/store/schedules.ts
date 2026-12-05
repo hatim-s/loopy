@@ -1,7 +1,7 @@
 import type { Schedule, ScheduledWork, ScheduleFailure, Store } from "@loopy/core";
 import type { SqlContext, SqlWrite } from "./context";
 import { emit } from "./events";
-import { StoreRejectedError } from "./operation";
+import { StoredDataError, StoreRejectedError } from "./operation";
 import { rowToSchedule, type ScheduleRow } from "./rows";
 import { insertRun } from "./runs";
 import { utc } from "./timestamps";
@@ -19,25 +19,23 @@ function readSchedule(ctx: SqlContext, { workspace, slug }: ScheduleKey) {
   );
 }
 
-function emitSchedule(
-  write: SqlWrite,
-  schedule: ScheduleKey,
-  kind: "saved" | "fired" | "skipped" | "failed",
-): void {
-  const row = readSchedule(write, schedule);
-
-  if (!row) {
-    throw new Error("Schedule disappeared before commit. Restore storage.");
-  }
-
-  const failure =
-    write.db
+function readFailure(ctx: SqlContext, row: ScheduleRow) {
+  return (
+    ctx.db
       .query<{ error: string; retryAt: string | null }, [string, string, number]>(
         `SELECT error,retry_at AS retryAt FROM schedule_failures
         WHERE workspace=? AND slug=? AND version=?`,
       )
-      .get(row.workspace, row.slug, row.version) ?? null;
+      .get(row.workspace, row.slug, row.version) ?? null
+  );
+}
 
+function emitSchedule(
+  write: SqlWrite,
+  row: ScheduleRow,
+  kind: "saved" | "fired" | "skipped" | "failed",
+  failure: { error: string; retryAt: string | null } | null = null,
+): void {
   emit(write, {
     entity: "schedule",
     kind,
@@ -121,10 +119,10 @@ export function putSchedule(
     );
 
   if (!row) {
-    throw new Error("Schedule was not saved. Restore storage.");
+    throw new StoredDataError("Schedule was not saved. Restore storage.");
   }
 
-  emitSchedule(write, schedule, "saved");
+  emitSchedule(write, row, "saved");
 
   return rowToSchedule(row);
 }
@@ -185,7 +183,7 @@ function advanceSchedule(
   schedule: ObservedSlot,
   next: string,
   recordedKey: string | null,
-): boolean {
+): ScheduleRow | undefined {
   if (!readSchedule(write, schedule)) {
     throw new StoreRejectedError(
       `Schedule '${schedule.slug}' does not exist. Save the schedule before advancing it.`,
@@ -194,11 +192,11 @@ function advanceSchedule(
 
   return (
     write.db
-      .query(
+      .query<ScheduleRow, [string | null, string, string, string, number, string, string]>(
         `UPDATE schedules SET last_fire_key=COALESCE(?,last_fire_key),next_fire_at=? WHERE workspace=?
-    AND slug=? AND version=? AND enabled=1 AND next_fire_at=? AND (last_fire_key IS NULL OR last_fire_key<>?)`,
+    AND slug=? AND version=? AND enabled=1 AND next_fire_at=? AND (last_fire_key IS NULL OR last_fire_key<>?) RETURNING *`,
       )
-      .run(
+      .get(
         recordedKey,
         utc(next),
         schedule.workspace,
@@ -206,7 +204,7 @@ function advanceSchedule(
         schedule.version,
         utc(schedule.nextFireAt),
         fireKey(schedule),
-      ).changes > 0
+      ) ?? undefined
   );
 }
 
@@ -214,7 +212,9 @@ export function fireSchedule(
   write: SqlWrite,
   { schedule, next, run }: Parameters<Store["fireSchedule"]>[0],
 ): boolean {
-  if (!advanceSchedule(write, schedule, next, fireKey(schedule))) {
+  const row = advanceSchedule(write, schedule, next, fireKey(schedule));
+
+  if (!row) {
     return false;
   }
 
@@ -222,7 +222,7 @@ export function fireSchedule(
     .query("DELETE FROM schedule_failures WHERE workspace=? AND slug=?")
     .run(schedule.workspace, schedule.slug);
   insertRun(write, run);
-  emitSchedule(write, schedule, "fired");
+  emitSchedule(write, row, "fired");
 
   return true;
 }
@@ -231,11 +231,13 @@ export function skipSchedule(
   write: SqlWrite,
   { schedule, next }: Parameters<Store["skipSchedule"]>[0],
 ): boolean {
-  if (!advanceSchedule(write, schedule, next, null)) {
+  const row = advanceSchedule(write, schedule, next, null);
+
+  if (!row) {
     return false;
   }
 
-  emitSchedule(write, schedule, "skipped");
+  emitSchedule(write, row, "skipped", readFailure(write, row));
 
   return true;
 }
@@ -246,14 +248,16 @@ export function failSchedule(
 ): boolean {
   const { workspace, slug } = schedule;
   let version = schedule.version;
+  let disabled: ScheduleRow | undefined;
 
   if (retryAt === null) {
-    const disabled = write.db
-      .query<{ version: number }, [string, string, number]>(
-        `UPDATE schedules SET enabled=0,version=version+1
-      WHERE workspace=? AND slug=? AND version=? AND enabled=1 RETURNING version`,
-      )
-      .get(workspace, slug, version);
+    disabled =
+      write.db
+        .query<ScheduleRow, [string, string, number]>(
+          `UPDATE schedules SET enabled=0,version=version+1
+      WHERE workspace=? AND slug=? AND version=? AND enabled=1 RETURNING *`,
+        )
+        .get(workspace, slug, version) ?? undefined;
 
     if (!disabled) {
       return false;
@@ -262,6 +266,8 @@ export function failSchedule(
     version = disabled.version;
   }
 
+  const normalizedRetryAt = retryAt === null ? null : utc(retryAt);
+
   const recorded = write.db
     .query(
       `INSERT INTO schedule_failures(workspace,slug,version,retry_at,error)
@@ -269,13 +275,19 @@ export function failSchedule(
     ON CONFLICT(workspace,slug) DO UPDATE SET
     version=excluded.version,retry_at=excluded.retry_at,error=excluded.error`,
     )
-    .run(retryAt === null ? null : utc(retryAt), error, workspace, slug, version);
+    .run(normalizedRetryAt, error, workspace, slug, version);
 
   if (recorded.changes === 0) {
     return false;
   }
 
-  emitSchedule(write, schedule, "failed");
+  const row = disabled ?? readSchedule(write, schedule);
+
+  if (!row) {
+    throw new StoredDataError("Schedule disappeared before commit. Restore storage.");
+  }
+
+  emitSchedule(write, row, "failed", { error, retryAt: normalizedRetryAt });
 
   return true;
 }

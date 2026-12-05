@@ -17,7 +17,7 @@ export type Loaded<T> =
 
 export type Lazy<T> = Loaded<T> | { state: "idle" };
 
-export type Page<Row> = {
+type Page<Row> = {
   rows: Row[];
   /** Zero-based position of the first row in the filtered list, for "51 to 100". */
   offset: number;
@@ -28,10 +28,7 @@ export type Page<Row> = {
 export type Pager<Row, Extra = object> = Loaded<Page<Row> & Extra> & {
   next: () => void;
   previous: () => void;
-  first: () => void;
 };
-
-export type StatusCounts = Record<RunStatus, number>;
 
 export type RunListFilters = {
   slug?: string;
@@ -92,7 +89,7 @@ export type ScanInfo = {
   retained: { oldest: string; newest: string } | null;
 };
 
-export type EventEntity = ServerEvent["entity"];
+type EventEntity = ServerEvent["entity"];
 
 export type EventFilters = {
   period: Period;

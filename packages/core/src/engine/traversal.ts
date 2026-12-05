@@ -1,7 +1,6 @@
 import { errorMessage } from "../errors";
 import type { ExecutionError } from "../executor";
 import { continuation, type Context as GraphContext } from "../graph/context";
-import { sameExecution } from "../graph/key";
 import type { Node } from "../graph/nodes";
 import type { NodeId } from "../graph/values";
 import type { Json } from "../json";
@@ -9,7 +8,7 @@ import { control } from "./control";
 import { failNode } from "./failure";
 import { immediate } from "./immediate";
 import { type InvokeResult, invoke } from "./invoke";
-import { type Execution, runBase, type Transition, write } from "./node-run";
+import { type Execution, findNodeRun, runBase, type Transition, write } from "./node-run";
 import { type ResolutionContext, ROOT_CONTEXT } from "./resolve";
 
 export type TraversalResult =
@@ -52,14 +51,10 @@ function run(traversal: Traversal, execution: Execution): InvokeResult {
   }
 }
 
-export function evaluate(
-  traversal: Traversal,
-  node: Node,
-  context: ResolutionContext,
-): TraversalResult {
+function evaluate(traversal: Traversal, node: Node, context: ResolutionContext): TraversalResult {
   const { transition, at } = traversal;
   const key = { runId: transition.state.runId, nodeId: node.id, scope: context.scope };
-  const previous = transition.state.nodeRuns.find((run) => sameExecution(run.key, key));
+  const previous = findNodeRun(transition.state.nodeRuns, key);
   const execution = { node, key, previous, context };
 
   if (previous?.status === "succeeded") {

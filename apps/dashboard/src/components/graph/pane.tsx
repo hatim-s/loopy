@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { focusNodes, type GraphModel } from "../../lib/graph";
+import type { GraphModel } from "../../lib/graph";
+import { focusNodes } from "../../lib/graph-focus";
 import type { GraphLayout } from "../../lib/graph-layout";
 import { GraphCanvas } from "./canvas";
 

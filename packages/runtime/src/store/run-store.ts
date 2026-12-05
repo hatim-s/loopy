@@ -47,7 +47,6 @@ import {
   readPendingHooks,
   readRunCountsByDefinition,
   readRunReference,
-  readRunWorkspaces,
 } from "./query/runs";
 import { acquireRateLimit } from "./rate-limits";
 import { rowToRun } from "./rows";
@@ -312,10 +311,6 @@ export class SqlRunStore implements Store, DashboardReader {
 
   runCountsByDefinition() {
     return this.query("runCountsByDefinition", readRunCountsByDefinition);
-  }
-
-  runWorkspaces() {
-    return this.query("runWorkspaces", readRunWorkspaces);
   }
 
   pendingHooks(ids: string[], now: string) {

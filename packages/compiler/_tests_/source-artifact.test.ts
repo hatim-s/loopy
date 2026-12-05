@@ -145,7 +145,6 @@ test("source boundaries validate ranges and byte caps while save checks graph id
     ),
   ).rejects.toThrow("Source must name");
   const available = artifact(body.revision, "x");
-  expect(available.status).toBe("available");
 
   if (available.status !== "available") {
     throw new Error("Expected source");

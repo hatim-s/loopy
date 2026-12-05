@@ -147,7 +147,7 @@ test("portable service validates input and pins graph/source revisions through a
     ranges: [],
   };
   await Effect.runPromise(service.putLoopy("portable", second));
-  expect(await Effect.runPromise(service.graph("portable", "portable-workspace"))).toEqual({
+  expect(await Effect.runPromise(service.graph("portable"))).toEqual({
     revision: second.revision,
     graph: graphView(second.graph),
   });
@@ -156,9 +156,7 @@ test("portable service validates input and pins graph/source revisions through a
     graph: graphView(first.graph),
   });
   expect(await Effect.runPromise(service.runSource(run.id))).toEqual(first.sourceArtifact);
-  expect(await Effect.runPromise(service.loopySource("portable", "portable-workspace"))).toEqual(
-    second.sourceArtifact,
-  );
+  expect(await Effect.runPromise(service.loopySource("portable"))).toEqual(second.sourceArtifact);
   expect(await Effect.runPromise(service.listLoopies("portable-workspace"))).toMatchObject([
     { slug: "portable", description: "Updated definition", counts: { queued: 1 } },
   ]);

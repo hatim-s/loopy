@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Clock, Effect } from "effect";
-import { localDaemon, makeLocalService, Registry } from "../src/local";
+import { makeLocalService, Registry } from "../src/local";
 import { fixedClock } from "./fixtures/clock";
 import { compiledBody } from "./fixtures/compiled";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
+import { startTestDaemon } from "./fixtures/server";
 import { fixtureStore } from "./fixtures/service-runtime";
 import { runScoped } from "./fixtures/test-scope";
 import { eventually } from "./fixtures/wait";
@@ -46,9 +47,7 @@ test("local schedules require a source binding and keep their exact workspace th
   const update = await compiledBody(slug, source, { description: "Updated in place" });
   await run(service.putLoopy(slug, update));
 
-  const daemon = await runScoped(
-    localDaemon({ store, home, cwd: root, port: 0, concurrency: 1, assets: join(root, "assets") }),
-  );
+  const { daemon } = await startTestDaemon({ store, home, cwd: root, concurrency: 1 });
 
   await runScoped(Effect.forkScoped(daemon.run).pipe(Effect.provideService(Clock.Clock, clock)));
 

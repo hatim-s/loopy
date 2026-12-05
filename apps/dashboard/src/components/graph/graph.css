@@ -260,10 +260,6 @@
   box-shadow: 0 0 0 3px var(--page);
 }
 
-.node-junction[data-state="definition"] {
-  background: var(--track);
-}
-
 .node-junction[data-state="succeeded"],
 .node-junction[data-state="running"],
 .node-junction[data-state="failed"],
@@ -402,7 +398,6 @@
   font-size: 10.5px;
 }
 
-/* Tracks. */
 .loopy-track .track-line {
   stroke: var(--track);
   stroke-width: 1.6;

@@ -223,11 +223,11 @@ export class GraphBuilder {
     }
   }
 
-  continueFrom(owner: NodeId, tails: NodeId[], kind: Tail["kind"] = "join") {
+  continueFrom(owner: NodeId, tails: NodeId[]) {
     this.scope.tails =
       tails.length === 0
         ? [{ id: owner, kind: "next" }]
-        : tails.map((nodeId) => ({ id: nodeId, kind }));
+        : tails.map((nodeId) => ({ id: nodeId, kind: "join" }));
 
     const value = { ref: refId(owner), path: [] };
 

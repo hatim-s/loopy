@@ -4,7 +4,6 @@ export type Period = (typeof PERIODS)[number];
 
 export const DEFAULT_PERIOD = "24h" satisfies Period;
 
-/** Each window's length, the overview's bucket size, and how both read on the page. */
 export const PERIOD = {
   "1h": { ms: 3_600_000, bucketSeconds: 300, label: "Last hour", bucket: "5 minutes" },
   "24h": { ms: 86_400_000, bucketSeconds: 3600, label: "Last 24 hours", bucket: "hour" },
@@ -17,7 +16,6 @@ export const PERIOD = {
 
 export const PERIOD_OPTIONS = PERIODS.map((value) => ({ value, label: value }));
 
-/** The start of a window ending at `now`, as the API's `from` filter. */
 export function periodStart(period: Period, now: number): string {
   return new Date(now - PERIOD[period].ms).toISOString();
 }

@@ -1,10 +1,15 @@
 import type { GraphView, ScopeCountsView } from "@loopy/contract";
+import { scopeKey } from "./format";
 import type { GraphModel, GraphNode } from "./graph";
 import { firstInside } from "./run-marks";
 import type { ScopeTuple } from "./view-models";
 
+export const RUN_VIEWS = ["code", "split", "graph"] as const;
+
+export type RunViewMode = (typeof RUN_VIEWS)[number];
+
 /** The map the reader is looking at, and the scope its item picker lists. */
-export type MapFocus = {
+type MapFocus = {
   mapId: GraphNode["id"];
   /** Null when the map itself runs per item of an outer map with no item open. */
   parentScope: ScopeTuple | null;
@@ -32,7 +37,6 @@ export function scopeOf(
   return item && depth >= 0 ? item.slice(0, depth + 1) : null;
 }
 
-/** The selected map, or the innermost map around the selected node. */
 export function focusOf(
   definition: GraphModel,
   item: ScopeTuple | null,
@@ -70,14 +74,17 @@ export function openItemTarget(
   return focus.inside ? { item } : { item, node: firstInside(graph, focus.mapId) ?? focus.mapId };
 }
 
-/** The counts the picker shows for the focused map in its scope. */
 export function focusSummary(
   scopes: readonly ScopeCountsView[],
   focus: MapFocus,
 ): ScopeCountsView | undefined {
-  const parent = JSON.stringify(focus.parentScope);
+  if (focus.parentScope === null) {
+    return undefined;
+  }
+
+  const parent = scopeKey(focus.parentScope);
 
   return scopes.find(
-    (summary) => summary.nodeId === focus.mapId && JSON.stringify(summary.parentScope) === parent,
+    (summary) => summary.nodeId === focus.mapId && scopeKey(summary.parentScope) === parent,
   );
 }

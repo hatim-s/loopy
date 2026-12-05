@@ -125,7 +125,9 @@ test("a pause releases the retry lease and preserves the attempt across its dead
 test("recovery only writes for a stale pausing run and the active list includes it until release", async () => {
   const store = new MemorySqlStore({ leaseMs: 1000 });
   onCleanup(() => Effect.runPromise(store.close()));
+  // Idle recoverPauses passes must skip SQLite write transactions until a pausing lease is stale.
   const writes = spyOn(store.driver, "transaction");
+  onCleanup(() => writes.mockRestore());
   const at = newRun().createdAt;
   const active = store.queryRuns({ status: "active", limit: 5, now: at });
 

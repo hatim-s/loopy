@@ -1,4 +1,4 @@
-import { reducedMotion } from "./motion";
+import { onDebouncedResize, reducedMotion } from "./motion";
 import { onThemeChange } from "./theme";
 
 // A grid of tiny mono glyphs on one canvas. Each cell swaps its glyph now
@@ -168,13 +168,6 @@ export function mountHeroField(hero: HTMLElement, canvas: HTMLCanvasElement) {
     }
   });
 
-  let resizeTimer = 0;
-
-  const onResize = () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = window.setTimeout(setup, 120);
-  };
-
   const onMove = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
     ptr.tx = e.clientX - r.left;
@@ -193,7 +186,7 @@ export function mountHeroField(hero: HTMLElement, canvas: HTMLCanvasElement) {
 
   document.addEventListener("visibilitychange", onVisibility);
   io.observe(hero);
-  addEventListener("resize", onResize, { passive: true });
+  const offResize = onDebouncedResize(setup);
   hero.addEventListener("pointermove", onMove);
   hero.addEventListener("pointerleave", onLeave);
   const offTheme = onThemeChange(setup);
@@ -203,10 +196,9 @@ export function mountHeroField(hero: HTMLElement, canvas: HTMLCanvasElement) {
   return () => {
     stop();
     offTheme();
+    offResize();
     io.disconnect();
-    clearTimeout(resizeTimer);
     document.removeEventListener("visibilitychange", onVisibility);
-    removeEventListener("resize", onResize);
     hero.removeEventListener("pointermove", onMove);
     hero.removeEventListener("pointerleave", onLeave);
   };

@@ -1,4 +1,4 @@
-import type { ParserInput } from "@loopy/core";
+import { isRecord, type ParserInput, setOwnProperty } from "@loopy/core";
 import { jsonValue, unexpected } from "./shared";
 
 type Curl = {
@@ -32,11 +32,11 @@ function headerBlock(block: string) {
     }
 
     const name = field[1].toLowerCase();
-    Object.defineProperty(headers, name, {
-      value: Object.hasOwn(headers, name) ? `${headers[name]}, ${field[2]}` : field[2],
-      enumerable: true,
-      configurable: true,
-    });
+    setOwnProperty(
+      headers,
+      name,
+      Object.hasOwn(headers, name) ? `${headers[name]}, ${field[2]}` : field[2],
+    );
   }
 
   return { status: Number(match[1]), proxy: /connection established$/i.test(first), headers };
@@ -82,9 +82,7 @@ export function parseCurl({ stdout }: ParserInput): Curl {
   const info = jsonValue(line, "curl");
 
   if (
-    !info ||
-    typeof info !== "object" ||
-    Array.isArray(info) ||
+    !isRecord(info) ||
     typeof info.http_code !== "number" ||
     !Number.isInteger(info.http_code) ||
     typeof info.time_total !== "number" ||

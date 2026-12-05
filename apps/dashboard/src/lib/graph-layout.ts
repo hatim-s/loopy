@@ -27,7 +27,7 @@ export function nodeSize(node: GraphNodeModel): Size {
 
 type Point = { x: number; y: number };
 
-export type Box = Point & Size;
+type Box = Point & Size;
 
 /**
  * A frame drawn behind a control node and the nodes inside its scope, or behind the nodes one

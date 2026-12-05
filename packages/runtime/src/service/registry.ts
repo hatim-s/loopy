@@ -21,7 +21,6 @@ export class RegistryError extends Data.TaggedError("RegistryError")<{
   }
 }
 
-/** Runs a synchronous registry step, naming the operation when it throws. */
 export const registrySync = <A>(operation: string, run: () => A) =>
   Effect.try({ try: run, catch: (cause) => new RegistryError({ operation, cause }) });
 
@@ -53,17 +52,15 @@ export class WorkspaceError extends Data.TaggedError("WorkspaceError")<{ cause: 
 
 export class GenerationError extends Data.TaggedError("GenerationError")<{ cause: unknown }> {}
 
-export interface SecretOperations {
-  list(): Effect.Effect<string[], SecretError | ServiceError>;
-  set(name: string, value: string): Effect.Effect<void, SecretError | ServiceError>;
-  remove(name: string): Effect.Effect<void, SecretError | ServiceError>;
-}
-
 export interface ServiceOptions {
   store: Store & DashboardReader;
-  registry: (workspace: string) => Effect.Effect<ArtifactRegistry, RegistryError | ServiceError>;
+  registry: () => Effect.Effect<ArtifactRegistry, RegistryError | ServiceError>;
   canonicalWorkspace: (workspace: string) => Effect.Effect<string, WorkspaceError | ServiceError>;
-  secrets: SecretOperations;
+  secrets: {
+    list(): Effect.Effect<string[], SecretError | ServiceError>;
+    set(name: string, value: string): Effect.Effect<void, SecretError | ServiceError>;
+    remove(name: string): Effect.Effect<void, SecretError | ServiceError>;
+  };
   generateTypes: (
     body: Schema.Schema.Type<typeof routes.generateTypes.body>,
   ) => Effect.Effect<

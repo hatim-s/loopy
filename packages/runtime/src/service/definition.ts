@@ -21,7 +21,11 @@ export const requireDefinition = Effect.fn("definition.requireDefinition")(funct
 
 // An invalid name or value is the caller's mistake; storage failures stay internal.
 const invalidSecret = (error: SecretError) =>
-  Effect.fail(error.reason === "invalid" ? new ServiceError("bad_request") : error);
+  Effect.fail(
+    error.reason === "invalid"
+      ? new ServiceError("bad_request", error.message || undefined)
+      : error,
+  );
 
 export function makeDefinitionOperations(options: ServiceOptions) {
   const putLoopy = Effect.fn("definition.putLoopy")(function* (slug: string, body: PutLoopyBody) {
@@ -31,7 +35,7 @@ export function makeDefinitionOperations(options: ServiceOptions) {
       );
     }
 
-    yield* (yield* options.registry(body.source.workspace)).save(body).pipe(
+    yield* (yield* options.registry()).save(body).pipe(
       Effect.catchTag("ArtifactValidationError", (error) =>
         Effect.fail(new ServiceError("bad_request", error.message)),
       ),
@@ -43,8 +47,8 @@ export function makeDefinitionOperations(options: ServiceOptions) {
     return graphView(body.graph);
   });
 
-  const graph = Effect.fn("definition.graph")(function* (slug: string, workspace: string) {
-    const saved = yield* requireDefinition(yield* options.registry(workspace), slug);
+  const graph = Effect.fn("definition.graph")(function* (slug: string) {
+    const saved = yield* requireDefinition(yield* options.registry(), slug);
 
     return { revision: saved.revision, graph: graphView(saved.graph) };
   });
@@ -71,5 +75,3 @@ export function makeDefinitionOperations(options: ServiceOptions) {
       options.generateTypes(body),
   };
 }
-
-export type DefinitionOperations = ReturnType<typeof makeDefinitionOperations>;

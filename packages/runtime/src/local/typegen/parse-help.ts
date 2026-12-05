@@ -9,7 +9,7 @@ import {
   usageTokens,
 } from "./help-usage";
 
-export type ParsedHelp = {
+type ParsedHelp = {
   descriptor: CommandDescriptor;
   warnings: string[];
 };

@@ -1,4 +1,10 @@
-import { cleanupRefusal, isTerminalRun, type Json, runningRefusal } from "@loopy/contract";
+import {
+  canPauseRun,
+  cleanupRefusal,
+  isTerminalRun,
+  type Json,
+  runningRefusal,
+} from "@loopy/contract";
 import {
   cancelledNodeRun,
   executionKeyString,
@@ -15,11 +21,13 @@ import { validateDefinitionInput } from "./input";
 import type { RunViews } from "./run-views";
 
 function cancelRefusal(run: RunRecord) {
-  if (run.status === "paused" || run.status === "pausing") {
-    return new ServiceError("not_claimable", "Resume the run before cancelling it.");
+  if (canPauseRun(run)) {
+    return null;
   }
 
-  return isTerminalRun(run.status) ? new ServiceError("not_claimable") : null;
+  return isTerminalRun(run.status)
+    ? new ServiceError("not_claimable")
+    : new ServiceError("not_claimable", "Resume the run before cancelling it.");
 }
 
 export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
@@ -30,7 +38,7 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
     input: Json,
     workspace: string,
   ) {
-    const saved = yield* requireDefinition(yield* context.registry(workspace), slug);
+    const saved = yield* requireDefinition(yield* context.registry(), slug);
     const validated = yield* validateDefinitionInput(saved, input);
 
     const createdAt = yield* now;
@@ -52,12 +60,6 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
   });
 
   const claim = Effect.fn("mutations.claim")(function* (id: string, token: string) {
-    const refusal = cancelRefusal(yield* requireRun(id));
-
-    if (refusal) {
-      return yield* Effect.fail(refusal);
-    }
-
     return yield* store.claim(id, token).pipe(
       Effect.catchTag("OwnershipError", () =>
         Effect.gen(function* () {
@@ -228,5 +230,3 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
 
   return { startRun, pauseRun, resumeRun, cancelRun, resolveNamedHook, resolveHook };
 }
-
-export type RunOperations = ReturnType<typeof makeRunOperations>;

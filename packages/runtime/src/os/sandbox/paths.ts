@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { rejected } from "../spawn";
 import { absentPath, filesystem } from "./io";
 
-export const ENV_EXEC = "/usr/bin/env";
+const ENV_EXEC = "/usr/bin/env";
 
 export function within(parent: string, child: string): boolean {
   const path = relative(parent, child);
@@ -67,12 +67,23 @@ export const packageDirectory = Effect.fn(function* (program: string, home: stri
 });
 
 /** Reject environment names or values that split or truncate launcher arguments. */
-export function envArgs(env: NodeJS.ProcessEnv): string[] {
+function envArgs(env: NodeJS.ProcessEnv): string[] {
   return Object.entries(env).map(([name, value]) => {
     if (!name || name.includes("=") || name.includes("\0") || value?.includes("\0")) {
       throw new Error(`'${name}' is not a valid command environment variable name.`);
     }
 
     return `${name}=${value ?? ""}`;
+  });
+}
+
+export function validateEnv(env: NodeJS.ProcessEnv) {
+  return Effect.try({ try: () => envArgs(env), catch: rejected });
+}
+
+export function envExecArgs(env: NodeJS.ProcessEnv, executablePath: string) {
+  return Effect.try({
+    try: () => [ENV_EXEC, "-i", "--", ...envArgs(env), executablePath],
+    catch: rejected,
   });
 }

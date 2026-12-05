@@ -22,7 +22,7 @@ export type CommandDefinition = {
 };
 
 /** A variant changes only how argv renders, so operands and exit codes stay platform neutral. */
-export type CommandVariantDefinition = Partial<
+type CommandVariantDefinition = Partial<
   Pick<CommandDefinition, "program" | "path" | "flags" | "style" | "preset">
 >;
 
@@ -33,7 +33,6 @@ export type CommandDeclaration = CommandDefinition & {
   };
 };
 
-/** Built-ins take their key from their namespace path; author commands state it. */
 export type CommandDescriptor = CommandDeclaration & {
   readonly key: string;
   /** Path of an author parser module, relative to the declaring module. */

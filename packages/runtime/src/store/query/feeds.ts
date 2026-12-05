@@ -59,11 +59,10 @@ function feedCursor(query: LogPageQuery | EventPageQuery, column: string) {
   return { ascending, clauses, values };
 }
 
-// Exported with the other store projections so read-only diagnostics run the exact query shape.
-export const LOG_PROJECTION =
+const LOG_PROJECTION =
   "l.id,l.run_id AS runId,r.slug,r.workspace,r.status,l.seq,l.at,l.node_id AS nodeId,l.execution_key AS executionKey,l.attempt,l.level,substr(l.message,1,1024) AS message,l.data_bytes AS dataBytes,instr(lower(l.message),lower(?))>0 AS textMatches";
 
-export const EVENT_PROJECTION =
+const EVENT_PROJECTION =
   "e.sequence,e.at,e.txn,e.run_id AS runId,COALESCE(r.slug,e.slug) AS slug,COALESCE(r.workspace,e.workspace) AS workspace,r.status,e.node_id AS nodeId,e.entity,e.kind";
 
 export function readLogPage(ctx: SqlContext, query: LogPageQuery): GlobalLogsPage {
@@ -91,7 +90,6 @@ export function readLogPage(ctx: SqlContext, query: LogPageQuery): GlobalLogsPag
       (query.level === undefined || row.level === query.level) &&
       (query.executionKey === undefined || row.executionKey === query.executionKey) &&
       (query.text === undefined || row.textMatches === 1),
-    ...bounds,
   });
 
   return {
@@ -139,7 +137,6 @@ export function readEventPage(ctx: SqlContext, query: EventPageQuery): EventHist
       (query.entity === undefined || row.entity === query.entity) &&
       (query.kind === undefined || row.kind === query.kind) &&
       (query.txn === undefined || row.txn === query.txn),
-    ...bounds,
   });
 
   return {

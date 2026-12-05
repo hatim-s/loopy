@@ -13,4 +13,8 @@ export class SecretError extends Data.TaggedError("SecretError")<{
   operation: "read" | "get" | "validate" | "set" | "remove";
   reason: "invalid" | "missing" | "io";
   cause: unknown;
-}> {}
+}> {
+  override get message(): string {
+    return errorMessage(this.cause);
+  }
+}

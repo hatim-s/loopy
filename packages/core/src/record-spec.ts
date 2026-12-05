@@ -3,7 +3,6 @@ import type { FieldType, OutSchema, RecordSpec } from "./graph/values";
 import { type Json, jsonTextSchema, MAX_OUTPUT_BYTES, outputBytes } from "./json";
 import { isBoolean, isNumber, isRecord, isString } from "./validation";
 
-// A trailing "?" marks an optional record field; values use the key without it.
 export function fieldKey(field: string): string {
   return field.endsWith("?") ? field.slice(0, -1) : field;
 }
@@ -24,7 +23,7 @@ export function recordField(spec: RecordSpec, key: string): FieldType | undefine
 
 const isFiniteNumber = (value: Json) => isNumber(value) && Number.isFinite(value);
 
-export function isFieldValue(kind: FieldType, value: Json | undefined): boolean {
+function isFieldValue(kind: FieldType, value: Json | undefined): boolean {
   switch (kind) {
     case "string":
       return isString(value);
@@ -62,7 +61,6 @@ export function exceedsInlineLimit(value: Json): boolean {
 
 export type OutSchemaIssue = "output_limit" | "mismatch";
 
-/** Node outputs and wait payloads share the inline cap and the declared out-schema rule. */
 export function checkOutSchema(value: Json, schema: OutSchema): OutSchemaIssue | null {
   if (exceedsInlineLimit(value)) {
     return "output_limit";
@@ -87,7 +85,7 @@ export function outSchemaMessage(subject: string, issue: OutSchemaIssue): string
 
 const decodeFieldJson = Schema.decodeUnknownResult(jsonTextSchema);
 
-export type FieldText = { ok: true; value: Json } | { ok: false; reason: "json" | "kind" };
+type FieldText = { ok: true; value: Json } | { ok: false; reason: "json" | "kind" };
 
 /** Turns one CLI argument or form control into a field value. Callers word the failure. */
 export function parseFieldText(kind: FieldType, text: string): FieldText {

@@ -1,10 +1,8 @@
-import { resolve } from "node:path";
-import { compile } from "@loopy/compiler";
 import { routes } from "@loopy/contract";
 import { Effect } from "effect";
 import { request } from "../client";
 import { defineCommand } from "../command";
-import { diagnosticsError } from "../errors";
+import { compileFile } from "../compile";
 import { printJson } from "../output";
 
 export const save = defineCommand({
@@ -19,22 +17,17 @@ export const save = defineCommand({
   positionals: [{ name: "file.ts", label: "TypeScript file" }],
   run: (cli) =>
     Effect.gen(function* () {
-      const source = resolve(cli.cwd, cli.args[0]);
-      const result = yield* compile(source);
-
-      if (!result.ok) {
-        return yield* diagnosticsError(result.diagnostics);
-      }
+      const compiled = yield* compileFile(cli.cwd, cli.args[0]);
 
       printJson(
         yield* request(cli, routes.putLoopy, {
-          params: { slug: result.graph.name },
+          params: { slug: compiled.graph.name },
           body: {
-            graph: result.graph,
-            revision: result.revision,
-            sourceArtifact: result.sourceArtifact,
-            bundles: result.bundles,
-            source: { path: source, workspace: cli.cwd },
+            graph: compiled.graph,
+            revision: compiled.revision,
+            sourceArtifact: compiled.sourceArtifact,
+            bundles: compiled.bundles,
+            source: { path: compiled.source, workspace: cli.cwd },
             replace: cli.values.replace,
           },
         }),

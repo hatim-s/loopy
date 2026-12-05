@@ -64,16 +64,18 @@ function parseFlagMatch(match: RegExpExecArray, options: string[], index: number
   const optionalValue = Boolean(match[4] || match[3]?.startsWith("["));
   const choices = choicesAfter(options, index);
 
+  const kind = flagKind(placeholder);
+
   const repeatable = Boolean(
     match[5] ||
       placeholder?.includes("...") ||
-      (flagKind(placeholder) === "string" && placeholder?.endsWith("s")) ||
+      (kind === "string" && placeholder?.endsWith("s")) ||
       /\b(?:repeatable|can be repeated|multiple)\b|\b(?:assign|add|request) (?:people|[a-z]+s)\b/i.test(
         descriptionLines(options, index).join(" "),
       ),
   );
 
-  let flag: CommandFlag = { cli, kind: flagKind(placeholder) };
+  let flag: CommandFlag = { cli, kind };
 
   if (repeatable) {
     flag = { ...flag, repeatable: true };

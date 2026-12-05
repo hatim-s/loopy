@@ -1,22 +1,14 @@
-import { realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { Effect } from "effect";
 import type { CommandExecutionError } from "../command-error";
-import { rejected, unstarted } from "../spawn";
-import type { ProcessFilesystemError } from "./io";
-import { absentPath, filesystem } from "./io";
-import type { SandboxOptions } from "./launcher";
-import { ENV_EXEC, envArgs, packageDirectory, within } from "./paths";
+import { unstarted } from "../spawn";
+import type { ProcessFilesystemError, SandboxOptions } from "./io";
+import { filesystem, isDirectory } from "./io";
+import { envExecArgs, packageDirectory, within } from "./paths";
 
 type MountPlan = { args: string[]; tmpfs: string[]; created: Set<string> };
-
-function isDirectory(path: string) {
-  return filesystem(() => stat(path)).pipe(
-    Effect.map((value) => value.isDirectory()),
-    Effect.catchIf(absentPath, () => Effect.succeed(false)),
-  );
-}
 
 function tmpfsOver(plan: MountPlan, path: string): string | undefined {
   return plan.tmpfs.find((mask) => within(mask, path));
@@ -96,10 +88,6 @@ function bindProgram(
   });
 }
 
-/**
- * Read-only root, tmpfs over /tmp, /run and the home directory, then the
- * workspace (and the program's package, if it lives under home) bound back in.
- */
 export function linuxSandbox(
   bwrap: string,
   { program, workspace, cwd, env, scratch, helper, protectedHome, mode }: SandboxOptions,
@@ -108,7 +96,7 @@ export function linuxSandbox(
     [string, string[]],
     CommandExecutionError | ProcessFilesystemError
   > {
-    const environmentArgs = yield* Effect.try({ try: () => envArgs(env), catch: rejected });
+    const trailer = yield* envExecArgs(env, helper ?? program);
 
     if (mode === "full") {
       return [
@@ -131,11 +119,7 @@ export function linuxSandbox(
           "--chdir",
           cwd,
           "--",
-          ENV_EXEC,
-          "-i",
-          "--",
-          ...environmentArgs,
-          helper ?? program,
+          ...trailer,
         ],
       ];
     }
@@ -150,13 +134,15 @@ export function linuxSandbox(
 
     const args = ["--die-with-parent", "--new-session", "--unshare-all", "--ro-bind", "/", "/"];
     args.push("--tmpfs", "/tmp", "--proc", "/proc", "--dev", "/dev");
+    const tmpfs = ["/tmp"];
 
     // Some Linux environments have no /run mount.
     if (yield* isDirectory("/run")) {
       args.push("--tmpfs", "/run");
+      tmpfs.push("/run");
     }
 
-    const plan: MountPlan = { args, tmpfs: ["/tmp", "/run"], created: new Set() };
+    const plan: MountPlan = { args, tmpfs, created: new Set() };
     hideHome(plan, home);
 
     yield* bindProgram(plan, { program, workspace, home, helper });
@@ -165,7 +151,7 @@ export function linuxSandbox(
 
     args.push("--tmpfs", protectedHome, "--remount-ro", protectedHome);
 
-    args.push("--chdir", cwd, "--", ENV_EXEC, "-i", "--", ...environmentArgs, helper ?? program);
+    args.push("--chdir", cwd, "--", ...trailer);
 
     return [bwrap, args];
   });

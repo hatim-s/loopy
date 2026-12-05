@@ -73,7 +73,7 @@ export function makeRunViews(context: ServiceContext) {
 
   const listLoopies = Effect.fn("run-views.listLoopies")(function* (callerWorkspace: string) {
     const workspace = yield* context.canonicalWorkspace(callerWorkspace);
-    const registry = yield* context.registry(workspace);
+    const registry = yield* context.registry();
 
     const [definitions, schedules, rows] = yield* Effect.all([
       registry.listSummaries(),

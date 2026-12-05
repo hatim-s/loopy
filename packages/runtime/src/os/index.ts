@@ -17,10 +17,10 @@ export { executeLocalCommand } from "./process";
 
 export { withBundleSandbox } from "./sandbox/bundle";
 
-export { ScratchCleanupError } from "./sandbox/io";
+export { ProcessFilesystemError, ScratchCleanupError } from "./sandbox/io";
 
-export { secretRedactor } from "./secret-redactor";
+export { redactValue, secretRedactor } from "./secret-redactor";
 
-export { SecretStore } from "./secrets";
+export { SECRETS_LOCK_FILE, SecretStore } from "./secrets";
 
-export { spawnCaptured } from "./spawn";
+export { KILL_GRACE_MS, spawnCaptured } from "./spawn";

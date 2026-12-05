@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { timestamp } from "../../lib/format";
 import type { Pager, ScanInfo } from "../../lib/view-models";
 import { Icon } from "./icon";
 
@@ -57,11 +58,11 @@ export function ScanNote({ scan, noun }: { scan: ScanInfo; noun: string }) {
   const parts: string[] = [];
 
   if (scan.searchedBackTo !== null) {
-    parts.push(`Searched back to ${new Date(scan.searchedBackTo).toLocaleString()}.`);
+    parts.push(`Searched back to ${timestamp(scan.searchedBackTo)}.`);
   }
 
   if (scan.retained !== null) {
-    parts.push(`The daemon keeps ${noun} from ${new Date(scan.retained.oldest).toLocaleString()}.`);
+    parts.push(`The daemon keeps ${noun} from ${timestamp(scan.retained.oldest)}.`);
   }
 
   return <>{parts.join(" ")}</>;

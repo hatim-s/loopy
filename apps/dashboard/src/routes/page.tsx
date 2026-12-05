@@ -12,6 +12,7 @@ import { countTotal } from "../lib/format";
 import { useRunPages } from "../lib/pages";
 import { DEFAULT_PERIOD, PERIOD, PERIOD_OPTIONS, PERIODS, type Period } from "../lib/period";
 import { searchField } from "../lib/search";
+import { finishedCount, successRate } from "../lib/status";
 import { useDaemon, useOverview } from "../lib/ui-data";
 import { pageCount, useAwaitingRuns } from "../lib/waiting";
 
@@ -77,7 +78,8 @@ function Metrics({ period, metric }: { period: Period; metric: ChartMetric }) {
         {(data) => {
           const totals = data.counts;
           const runs = countTotal(totals);
-          const finished = totals.succeeded + totals.failed + totals.cancelled;
+          const finished = finishedCount(totals);
+          const rate = successRate(totals);
 
           return (
             <>
@@ -90,9 +92,9 @@ function Metrics({ period, metric }: { period: Period; metric: ChartMetric }) {
                   label="Runs"
                   value={runs.toLocaleString()}
                   note={
-                    finished === 0
+                    rate === null
                       ? "None finished in this window"
-                      : `${((totals.succeeded / finished) * 100).toFixed(1)}% of finished runs succeeded`
+                      : `${(rate * 100).toFixed(1)}% of finished runs succeeded`
                   }
                   selected={metric === "runs"}
                   onSelect={() =>
