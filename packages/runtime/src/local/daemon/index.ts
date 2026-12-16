@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { errorMessage, type RunRecord } from "@loopy/core";
 import type { Cause } from "effect";
 import { Clock, Data, Effect } from "effect";
-import { LocalExecutor } from "../../executor";
+import { LocalExecutor, snapshotWorker } from "../../executor";
 import { makeDaemon, PreparationError, ScheduleDefinitionError } from "../../host";
 import { SecretStore, tryPidLock } from "../../os";
 import { requireDefinition, requireSecrets } from "../../service";
@@ -22,8 +22,8 @@ export class LocalDaemonError extends Data.TaggedError("LocalDaemonError")<{
     return this.operation === "start"
       ? `Cannot start daemon: ${errorMessage(this.cause)}`
       : this.reason === "timeout"
-        ? "Daemon shutdown timed out. Discovery was kept. Check the process before restarting."
-        : `Daemon shutdown failed: ${errorMessage(this.cause)} Discovery was kept. Check the process before restarting.`;
+        ? "Daemon shutdown timed out. Check the process before restarting."
+        : `Daemon shutdown failed: ${errorMessage(this.cause)} Check the process before restarting.`;
   }
 }
 
@@ -33,6 +33,10 @@ type DaemonOptions = {
   store: SqlRunStore;
   concurrency: number;
   port: number;
+  /** The Loopy package version this daemon runs, published in discovery and the daemon view. */
+  version: string;
+  /** How long stop lets running attempts finish before interrupting them. */
+  stopGraceMs?: number;
   assets: string;
   secretStore?: SecretStore;
   onError?: (cause: Cause.Cause<unknown>, run?: RunRecord) => void;
@@ -64,9 +68,17 @@ const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
       ),
     );
 
+    // Every attempt spawns this copy, so upgrading the package on disk cannot change a running daemon.
+    const worker = yield* snapshotWorker(options.home).pipe(
+      Effect.mapError(
+        (cause) => new LocalDaemonError({ operation: "start", reason: "failed", cause }),
+      ),
+    );
+
     const daemon = yield* makeDaemon({
       store: options.store,
       concurrency: options.concurrency,
+      stopGraceMs: options.stopGraceMs,
       onError: options.onError,
       definitionFor: ({ slug, definitionSource }) =>
         Effect.gen(function* () {
@@ -105,6 +117,7 @@ const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
               mode: graph.meta.mode,
               secrets: graph.meta.secrets,
               secretStore,
+              worker,
               bundlePath: (hash) => registry.bundlePath(hash),
             }),
           };
@@ -144,10 +157,21 @@ const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
             ...options,
             service,
             token,
-            daemon: { pid: process.pid, startedAt, concurrency: options.concurrency },
+            daemon: {
+              pid: process.pid,
+              version: options.version,
+              startedAt,
+              concurrency: options.concurrency,
+            },
           });
           created = true;
-          writeDaemonFile(options.home, { pid: process.pid, port: server.port, token, startedAt });
+          writeDaemonFile(options.home, {
+            pid: process.pid,
+            port: server.port,
+            token,
+            startedAt,
+            version: options.version,
+          });
 
           return server.url;
         },
@@ -177,6 +201,7 @@ const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
           try: () => active.stop(),
           catch: (cause) => new LocalDaemonError({ operation: "stop", reason: "failed", cause }),
         }).pipe(
+          Effect.interruptible,
           Effect.timeoutOrElse({
             duration: 5000,
             orElse: () =>
@@ -206,10 +231,15 @@ const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           stopped = true;
-          // Stop accepting requests before joining workers and releasing the database.
-          yield* closeListener.pipe(Effect.ensuring(daemon.stop));
-          yield* removeDiscovery;
+          // Withdraw discovery first so no CLI sends work to a daemon that is going away, then stop
+          // accepting requests before the bounded drain and the database release.
+          const discovery = yield* Effect.exit(removeDiscovery);
+          // No attempt starts while the listener closes, which can take seconds.
+          yield* daemon.halt;
+          const listener = yield* Effect.exit(closeListener.pipe(Effect.ensuring(daemon.stop)));
           yield* unlock;
+          yield* discovery;
+          yield* listener;
         }),
       ),
     );

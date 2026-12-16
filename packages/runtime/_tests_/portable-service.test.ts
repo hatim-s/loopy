@@ -198,7 +198,12 @@ test("portable routes use explicit daemon identity", async () => {
     service,
     store,
     cwd: "portable-workspace",
-    daemon: { pid: 0, startedAt: new Date(now).toISOString(), concurrency: 4 },
+    daemon: {
+      pid: 0,
+      version: "0.0.0-test",
+      startedAt: new Date(now).toISOString(),
+      concurrency: 4,
+    },
     maxBodyBytes: LOCAL_MAX_REQUEST_BYTES,
   });
 
@@ -354,7 +359,12 @@ test("portable routes refuse a request body over their limit before parsing it",
     service,
     store,
     cwd: "portable-workspace",
-    daemon: { pid: 0, startedAt: new Date(now).toISOString(), concurrency: 4 },
+    daemon: {
+      pid: 0,
+      version: "0.0.0-test",
+      startedAt: new Date(now).toISOString(),
+      concurrency: 4,
+    },
     maxBodyBytes: 64,
   });
 

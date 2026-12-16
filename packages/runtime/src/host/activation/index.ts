@@ -1,12 +1,19 @@
 import { type Executor, type Graph, type Store, withLease } from "@loopy/core";
 import type { EngineEvent } from "@loopy/core/engine";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { withHeartbeat } from "../heartbeat";
 import { clockIso } from "../helpers";
 import { commitTurn, type TurnOptions } from "../turn";
 import { makeActivationWork } from "./work";
 
-export type ActivationOptions = { store: Store; executor: Executor; runId: string; graph: Graph };
+export type ActivationOptions = {
+  store: Store;
+  executor: Executor;
+  runId: string;
+  graph: Graph;
+  /** Completes when the host shuts down. The run then finishes admitted work and releases. */
+  stopping?: Deferred.Deferred<void>;
+};
 
 function drive(options: ActivationOptions, turn: TurnOptions) {
   return Effect.scoped(
@@ -34,9 +41,16 @@ function drive(options: ActivationOptions, turn: TurnOptions) {
                   return { status: "suspended" } as const;
                 }
 
-                if (disposition.kind === "pausing") {
+                const stopping =
+                  options.stopping !== undefined && Deferred.isDoneUnsafe(options.stopping);
+
+                // A stopping host persists completions but dispatches nothing new. A node this
+                // turn wrote as running is dispatched for the first time by the next host.
+                if (disposition.kind === "pausing" || stopping) {
                   if (!(yield* work.hasAdmittedWork)) {
-                    return { status: "paused" } as const;
+                    return {
+                      status: disposition.kind === "pausing" ? "paused" : "released",
+                    } as const;
                   }
                 } else {
                   yield* work.dispatch(next, deadline);

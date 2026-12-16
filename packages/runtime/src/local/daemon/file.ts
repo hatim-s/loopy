@@ -12,9 +12,11 @@ const daemonFileSchema = Schema.Struct({
   port: Schema.Int,
   token: Schema.String,
   startedAt: Schema.String,
+  // Daemons before the version handshake wrote no version. A CLI treats that as a mismatch.
+  version: Schema.optional(Schema.String),
 });
 
-type DaemonFile = typeof daemonFileSchema.Type;
+export type DaemonFile = typeof daemonFileSchema.Type;
 
 function readRecord(home: string): DaemonFile | undefined {
   const bytes = readRegularFile(join(home, "daemon.json"), MAX_DAEMON_FILE_BYTES);

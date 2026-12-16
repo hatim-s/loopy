@@ -11,6 +11,7 @@ import { errnoCode, errorMessage } from "@loopy/core";
 import { daemonLogPath, openDaemonLog, readDaemonFile } from "@loopy/runtime/local";
 import { Data, Effect, Exit } from "effect";
 import type { Context } from "./context";
+import { cliVersion, requireSameVersion, versionRefusal } from "./daemon-version";
 import { daemonCommand } from "./entry";
 import { CliError, cliSync } from "./errors";
 
@@ -102,7 +103,7 @@ export const discoverDaemon = Effect.fn(function* (context: Context) {
     });
   }
 
-  return current;
+  return current && (yield* requireSameVersion(current));
 });
 
 export const ensureDaemon = Effect.fn(function* (context: Context) {
@@ -112,6 +113,11 @@ export const ensureDaemon = Effect.fn(function* (context: Context) {
     return current;
   }
 
+  return yield* autostartDaemon(context);
+});
+
+/** Starts a background daemon for this home and waits until it publishes discovery. */
+export const autostartDaemon = Effect.fn(function* (context: Context) {
   // A schedule can still name a workspace that has since been removed.
   const cwd = existsSync(context.cwd) ? context.cwd : process.cwd();
 
@@ -123,9 +129,12 @@ export const ensureDaemon = Effect.fn(function* (context: Context) {
           const record = yield* cliSync(() => readDaemonFile(context.home));
 
           if (record) {
-            // A concurrent command may have started the daemon that won discovery.
+            // A concurrent command may have started the daemon that won discovery, perhaps from
+            // another Loopy version.
             if (record.pid !== child.pid) {
               child.kill();
+
+              return yield* requireSameVersion(record);
             }
 
             return record;
@@ -252,7 +261,8 @@ export const requestIfRunning = <R extends Route>(
   Effect.gen(function* () {
     const record = yield* cliSync(() => readDaemonFile(context.home));
 
-    if (!record) {
+    // Completion stays quiet when the daemon runs another version; the next command explains it.
+    if (!record || versionRefusal(record, yield* cliVersion) !== undefined) {
       return null;
     }
 

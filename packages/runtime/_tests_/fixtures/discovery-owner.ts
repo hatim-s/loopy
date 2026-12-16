@@ -3,7 +3,10 @@ import { removeDaemonFile, writeDaemonFile } from "../../src/local/daemon/file";
 import { tryPidLock } from "../../src/os";
 
 // Stands in for a daemon. It holds the home lock and publishes discovery until SIGTERM.
-// With "ignore-term" it keeps running, like a daemon stuck in shutdown.
+// With "ignore-term" it keeps running, like a daemon stuck in shutdown. With "drain" it withdraws
+// discovery at once and holds the lock a while longer, like a daemon draining its attempts. With
+// "late" it holds the lock for a while before it publishes, like a daemon still starting.
+// Its daemon view has no version, like a daemon from before the version handshake.
 const [home, mode] = process.argv.slice(2);
 
 if (home === undefined) {
@@ -30,6 +33,10 @@ const server = Bun.serve({
       : new Response(null, { status: 401 }),
 });
 
+if (mode === "late") {
+  await Bun.sleep(500);
+}
+
 writeDaemonFile(home, { pid: process.pid, port: server.port ?? 0, token, startedAt });
 
 process.on("SIGTERM", () => {
@@ -38,8 +45,14 @@ process.on("SIGTERM", () => {
   }
 
   removeDaemonFile(home, token);
-  lock.release();
-  process.exit(0);
+
+  setTimeout(
+    () => {
+      lock.release();
+      process.exit(0);
+    },
+    mode === "drain" ? 500 : 0,
+  );
 });
 
 setInterval(() => {}, 1000);

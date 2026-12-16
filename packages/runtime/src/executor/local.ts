@@ -1,5 +1,4 @@
 import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   type AttemptLog,
   attemptBudgetMs,
@@ -29,16 +28,15 @@ import {
   workerFailure,
   workerLog,
 } from "./worker-protocol";
+import { LIVE_WORKER } from "./worker-snapshot";
 
 type Options = Pick<WorkerOptions, "home" | "workspace" | "mode"> & {
   bundlePath: (hash: string) => string;
   secrets: readonly string[];
   secretStore?: Pick<SecretStore, "values">;
+  /** The worker file to spawn. A daemon passes its startup snapshot; others run the live module. */
+  worker?: string;
 };
-
-const WORKER = fileURLToPath(
-  new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url),
-);
 
 type WorkerLimits = { signal: AbortSignal; timeoutMs: number };
 
@@ -67,12 +65,17 @@ function waitForAbort(signal: AbortSignal) {
   });
 }
 
-function launchWorker(request: WorkerRequest, limits: WorkerLimits, onOutput?: CaptureOutput) {
+function launchWorker(
+  worker: string,
+  request: WorkerRequest,
+  limits: WorkerLimits,
+  onOutput?: CaptureOutput,
+) {
   return spawnCaptured(
     {
       program: process.execPath,
-      args: ["--no-env-file", WORKER],
-      cwd: dirname(WORKER),
+      args: ["--no-env-file", worker],
+      cwd: dirname(worker),
       env: request.options.mode === "full" ? process.env : { PATH: process.env.PATH },
       stdin: JSON.stringify(request),
     },
@@ -121,14 +124,19 @@ function readWorkerLogs(offer: (log: AttemptLog) => void): CaptureOutput {
   };
 }
 
-function streamWorker(request: WorkerRequest, limits: WorkerLimits, publish: PublishAttemptLogs) {
+function streamWorker(
+  worker: string,
+  request: WorkerRequest,
+  limits: WorkerLimits,
+  publish: PublishAttemptLogs,
+) {
   return Effect.scoped(
     Effect.gen(function* () {
       // The capture limit bounds queued records while the store is slower than the worker pipe.
       const queue = yield* Queue.unbounded<AttemptLog, Cause.Done>();
       const read = readWorkerLogs((log) => Queue.offerUnsafe(queue, log));
 
-      const child = yield* launchWorker(request, limits, read).pipe(
+      const child = yield* launchWorker(worker, request, limits, read).pipe(
         Effect.ensuring(Queue.end(queue)),
         Effect.forkScoped,
       );
@@ -257,9 +265,11 @@ export class LocalExecutor implements Executor {
       streamLogs: onLogs !== undefined,
     };
 
+    const worker = this.options.worker ?? LIVE_WORKER;
+
     const completed = yield* onLogs
-      ? streamWorker(request, { signal, timeoutMs }, onLogs)
-      : launchWorker(request, { signal, timeoutMs });
+      ? streamWorker(worker, request, { signal, timeoutMs }, onLogs)
+      : launchWorker(worker, request, { signal, timeoutMs });
 
     const receipt = yield* this.receipts.reconcile(identity);
 

@@ -36,7 +36,7 @@ export type RouteDependencies = {
   /** The workspace a request means when it names none. */
   cwd: string;
   maxBodyBytes: number;
-  daemon: Pick<DaemonView, "pid" | "startedAt" | "concurrency">;
+  daemon: Pick<DaemonView, "pid" | "version" | "startedAt" | "concurrency">;
 };
 
 type Schemas<P, Q, B, R> = {
@@ -231,6 +231,7 @@ export function apiRoutes({
       Effect.gen(function* () {
         return {
           pid: daemon.pid,
+          version: daemon.version,
           startedAt: daemon.startedAt,
           concurrency: daemon.concurrency,
           running: yield* store.runningCount(),

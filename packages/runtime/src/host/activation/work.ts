@@ -1,6 +1,6 @@
 import { ExecutorError, type PublishAttemptLogs } from "@loopy/core";
 import type { EngineEvent } from "@loopy/core/engine";
-import { Cause, Clock, Data, Effect, Exit, Queue } from "effect";
+import { Cause, Clock, Data, Deferred, Effect, Exit, Queue } from "effect";
 import { clockIso } from "../helpers";
 import { subscribeStore } from "../subscription";
 import {
@@ -105,6 +105,21 @@ export const makeActivationWork = (options: WorkOptions) =>
         Queue.offerUnsafe(inbox, { kind: "wake" });
       }
     });
+
+    // One wake when the host stops, so a run waiting only on a retry timer releases at once.
+    if (options.stopping !== undefined) {
+      yield* Deferred.await(options.stopping).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (!wakeQueued) {
+              wakeQueued = true;
+              Queue.offerUnsafe(inbox, { kind: "wake" });
+            }
+          }),
+        ),
+        Effect.forkScoped,
+      );
+    }
 
     const start = (
       id: string,

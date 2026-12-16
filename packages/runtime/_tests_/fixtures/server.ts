@@ -7,6 +7,7 @@ import { openRunStore, type SqlRunStore } from "../../src/store";
 import { fixture, save } from "./project";
 import { fixtureStore } from "./service-runtime";
 import { fixtureScope, runScoped } from "./test-scope";
+import { TEST_VERSION } from "./version";
 
 type TestDaemonOptions = {
   home: string;
@@ -17,6 +18,7 @@ type TestDaemonOptions = {
   assets?: string;
   scope?: Scope.Scope;
   secretStore?: SecretStore;
+  stopGraceMs?: number;
 };
 
 /** Opens a store if needed and composes a local daemon inside the ambient Effect scope. */
@@ -30,6 +32,8 @@ export function openTestDaemon(options: Omit<TestDaemonOptions, "scope">) {
       store,
       port: options.port ?? 0,
       concurrency: options.concurrency ?? 4,
+      version: TEST_VERSION,
+      stopGraceMs: options.stopGraceMs,
       assets: options.assets ?? join(options.cwd, "assets"),
       secretStore: options.secretStore,
     });

@@ -72,6 +72,9 @@ function DaemonFacts({ daemon, now }: { daemon: DaemonView; now: number }) {
             <span className="font-mono">pid {daemon.pid}</span>
           )}
         </Row>
+        <Row label="Version">
+          <span className="font-mono">{daemon.version}</span>
+        </Row>
         <Row label="Up for">
           <span title={timestamp(daemon.startedAt)}>
             {span(now - Date.parse(daemon.startedAt))}

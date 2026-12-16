@@ -244,7 +244,10 @@ test("analyzeCompletion handles commands, subcommands, choices, prefixes, and no
 
   expect(analyzeCompletion(COMMANDS, "zsh", 2, ["loopy", "daemon", "s"])).toEqual({
     kind: "static",
-    candidates: [{ value: "status", description: expect.any(String) }],
+    candidates: [
+      { value: "status", description: expect.any(String) },
+      { value: "stop", description: expect.any(String) },
+    ],
   });
 
   expect(analyzeCompletion(COMMANDS, "zsh", 2, ["loopy", "completion", ""])).toEqual({

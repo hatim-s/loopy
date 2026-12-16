@@ -1,5 +1,5 @@
 import type { RunRecord, Store } from "@loopy/core";
-import { Cause, Clock, Deferred, Effect, Queue, Scope, Semaphore } from "effect";
+import { Cause, Clock, Deferred, Effect, Option, Queue, Scope, Semaphore } from "effect";
 import { activateRun, type Prepare } from "./daemon-activation";
 import { clockIso } from "./helpers";
 import { ActivationPool } from "./pool";
@@ -11,8 +11,17 @@ export type DaemonOptions = {
   prepare: Prepare;
   concurrency: number;
   definitionFor: ScheduleFiringOptions["definitionFor"];
+  /** How long stop lets admitted attempts finish before it interrupts them. */
+  stopGraceMs?: number;
   onError?: (cause: Cause.Cause<unknown>, run?: RunRecord) => void;
 };
+
+/**
+ * Stop waits this long for running attempts, then interrupts them. An interrupted attempt keeps a
+ * started receipt, and the next daemon seals it as uncertain. Service manager stop timeouts in
+ * local/daemon/managers.ts leave room for this grace plus worker kill and lease release.
+ */
+export const STOP_GRACE_MS = 30_000;
 
 const PRUNE_INTERVAL_MS = 3_600_000;
 
@@ -35,6 +44,8 @@ export const makeDaemon = (options: DaemonOptions) =>
     });
 
     let stopped = false;
+    // Activations finish their admitted attempts and stop dispatching once this completes.
+    const stopping = Deferred.makeUnsafe<void>();
     let nextPruneAt = 0;
     let progress = 0;
 
@@ -42,7 +53,7 @@ export const makeDaemon = (options: DaemonOptions) =>
       Effect.sync(() => options.onError?.(cause, run));
 
     const pool = new ActivationPool(options.concurrency, (run) =>
-      activateRun({ store, prepare: options.prepare, stopped: () => stopped, report }, run).pipe(
+      activateRun({ store, prepare: options.prepare, stopping, report }, run).pipe(
         Effect.tap((advanced) =>
           advanced
             ? Effect.sync(() => {
@@ -164,11 +175,25 @@ export const makeDaemon = (options: DaemonOptions) =>
       return loop.pipe(Effect.ensuring(Deferred.succeed(done, undefined)));
     });
 
-    const stop = Effect.gen(function* () {
+    /** Stops admitting runs and dispatching new attempts at once. Stop also does this first. */
+    const halt = Effect.gen(function* () {
       stopped = true;
+      yield* Deferred.succeed(stopping, undefined);
       yield* wake;
+    });
+
+    const stop = Effect.gen(function* () {
+      yield* halt;
       yield* lock.withPermit(Effect.void);
-      yield* pool.drain();
+
+      // Stop runs in an uninterruptible finalizer, so the timeout can only cut an interruptible wait.
+      const drained = yield* pool
+        .drain()
+        .pipe(Effect.interruptible, Effect.timeoutOption(options.stopGraceMs ?? STOP_GRACE_MS));
+
+      if (Option.isNone(drained)) {
+        yield* pool.interruptAll();
+      }
 
       if (running) {
         yield* Deferred.await(running);
@@ -178,5 +203,5 @@ export const makeDaemon = (options: DaemonOptions) =>
     // Workers and the loop finish before the subscription and storage close with this scope.
     yield* Effect.addFinalizer(() => Effect.orDie(stop));
 
-    return { run, wake, stop };
+    return { run, wake, halt, stop };
   });

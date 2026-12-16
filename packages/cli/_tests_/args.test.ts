@@ -119,7 +119,10 @@ test("ambiguous, incomplete or unknown arguments fail before execution", () => {
     [["deploy"], "Unknown command 'deploy'. Run loopy --help."],
     [["--bogus"], "Unknown option '--bogus'. Run loopy --help for usage."],
     [["--wait"], "Unknown option '--wait'. Run loopy --help for usage."],
-    [["daemon"], "Choose a daemon action. Use loopy daemon run, install, uninstall or status."],
+    [
+      ["daemon"],
+      "Choose a daemon action. Use loopy daemon run, install, uninstall, status, stop or restart.",
+    ],
     [
       ["secrets", "rotate"],
       "Unknown secrets action 'rotate'. Use loopy secrets set, import, list, status or remove.",

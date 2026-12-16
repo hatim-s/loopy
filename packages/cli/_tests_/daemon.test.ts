@@ -6,6 +6,7 @@ import { Effect, Exit, Scope } from "effect";
 import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
 import { daemonToken, startTestDaemon } from "../../runtime/_tests_/fixtures/server";
 import { onCleanup } from "../../runtime/_tests_/fixtures/test-scope";
+import { TEST_VERSION } from "../../runtime/_tests_/fixtures/version";
 import { until, waitForExit } from "../../runtime/_tests_/fixtures/wait";
 import { cli, spawnCli } from "./fixtures/cli";
 
@@ -149,4 +150,50 @@ test("daemon run stdout never contains its bearer token", async () => {
   expect(output).toContain(`http://127.0.0.1:${record.port}`);
   expect(output).toContain("loopy ui");
   expect(output).not.toContain(record.token);
+});
+
+test("data commands refuse a daemon of another version until restart replaces it", async () => {
+  const at = place();
+  const child = foreground(at, ["daemon", "run", "--port", "0"]);
+  const old = await until("daemon discovery", () => readDaemonFile(at.home));
+  writeDaemonFile(at.home, { ...old, version: "0.0.1" });
+
+  const refused = await cli(at, "list");
+  expect(refused.code).toBe(1);
+  expect(refused.stderr).toContain(
+    `The daemon runs Loopy 0.0.1 and this CLI is ${TEST_VERSION}. Run loopy daemon restart.`,
+  );
+  expect((await cli(at, "daemon", "status")).code).toBe(0);
+
+  // Restart autostarts a detached daemon, so stop whichever one the home names at teardown.
+  onCleanup(async () => {
+    const live = readDaemonFile(at.home);
+
+    if (live !== undefined && live.pid !== child.pid) {
+      process.kill(live.pid, "SIGTERM");
+      await waitForExit(live.pid);
+    }
+  });
+
+  const restarted = await cli(at, "daemon", "restart");
+  expect(restarted.code).toBe(0);
+  expect(await child.exited).toBe(0);
+  const next = readDaemonFile(at.home);
+
+  if (next === undefined) {
+    throw new Error(`Restart published no daemon. ${restarted.stderr}`);
+  }
+
+  expect(next).toMatchObject({ version: TEST_VERSION });
+  expect(next.pid).not.toBe(old.pid);
+  expect(restarted.stderr).toContain(
+    `Restarted the daemon: Loopy ${TEST_VERSION}, PID ${next.pid}`,
+  );
+  expect((await cli(at, "list")).code).toBe(0);
+
+  const stopped = await cli(at, "daemon", "stop");
+  expect(stopped.stderr).toContain(`Stopped the daemon (PID ${next.pid}).`);
+  await waitForExit(next.pid);
+  expect(readDaemonFile(at.home)).toBeUndefined();
+  expect((await cli(at, "daemon", "stop")).stderr).toContain("No daemon is running for this home.");
 });

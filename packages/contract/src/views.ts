@@ -113,6 +113,8 @@ export type RunSnapshotView = Schema.Schema.Type<typeof runSnapshotViewSchema>;
 
 export const daemonViewSchema = struct({
   pid: Schema.NullOr(counter),
+  /** The Loopy package version the daemon started from. */
+  version: Schema.String,
   startedAt: Schema.String,
   concurrency: positiveInt,
   running: counter,

@@ -11,6 +11,7 @@ import { readDaemonFile } from "@loopy/runtime/local";
 import { Effect, Schedule } from "effect";
 import { daemonEndpoint, HttpError, TransportError } from "./client";
 import type { Context } from "./context";
+import { requireSameVersion } from "./daemon-version";
 import { cliSync } from "./errors";
 
 type StreamOutcome =
@@ -78,6 +79,9 @@ const streamEvents = (
         cause: undefined,
       });
     }
+
+    // A daemon restarted from another version while this stream reconnected speaks another API.
+    yield* requireSameVersion(record);
 
     const { url } = yield* cliSync(() =>
       routeRequest(routes.events, { query: { after: from.cursor, epoch: from.epoch } }),

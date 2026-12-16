@@ -13,6 +13,7 @@ function recordingOperations(files: string[]): DaemonOperations {
         files.push(path);
       }),
     removeFile: () => Effect.void,
+    readFile: () => Effect.succeed(null),
     exec: () => Effect.succeed({ code: 0, stdout: "", stderr: "" }),
   };
 }

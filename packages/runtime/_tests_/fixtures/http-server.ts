@@ -25,6 +25,7 @@ export function serveHttp(
     assets: join(options.cwd, "assets"),
     daemon: {
       pid: process.pid,
+      version: "0.0.0-test",
       startedAt: new Date(0).toISOString(),
       concurrency: options.concurrency ?? 4,
     },

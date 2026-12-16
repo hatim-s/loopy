@@ -1,14 +1,33 @@
 import { join } from "node:path";
 import { Effect } from "effect";
-import { checkedExec, DaemonInstallError, type DaemonOperations } from "./install-files";
+import {
+  checkedExec,
+  DaemonControlError,
+  type DaemonOperations,
+  SERVICE_CONTROL_TIMEOUT_MS,
+} from "./install-files";
 import { daemonLogPath } from "./log";
 
 export type ServiceSpec = { home: string; command: readonly [string, ...string[]]; path: string };
 
-type ServiceManager = {
-  install: (spec: ServiceSpec) => Effect.Effect<void, DaemonInstallError>;
-  uninstall: Effect.Effect<void, DaemonInstallError>;
+export type ServiceManager = {
+  install: (spec: ServiceSpec) => Effect.Effect<void, DaemonControlError>;
+  uninstall: Effect.Effect<void, DaemonControlError>;
+  /** Whether the installed service runs the daemon for this home. */
+  installedFor: (home: string) => Effect.Effect<boolean, DaemonControlError>;
+  /** Stops the service's daemon without removing the service. */
+  stop: Effect.Effect<void, DaemonControlError>;
+  start: Effect.Effect<void, DaemonControlError>;
 };
+
+/**
+ * Above the daemon's bounded stop (the 30 s grace, then the worker's kill grace and lease
+ * release), so the manager does not SIGKILL a daemon that is still interrupting attempts.
+ */
+const SERVICE_STOP_TIMEOUT_S = 75;
+
+const installedWith = (operations: DaemonOperations, file: string, line: string) =>
+  Effect.map(operations.readFile(file), (content) => content?.includes(line) ?? false);
 
 const LAUNCHD_LABEL = "com.loopy.daemon";
 
@@ -26,6 +45,9 @@ function xml(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
+const launchdHomeLine = (home: string) =>
+  `<key>WorkingDirectory</key><string>${xml(home)}</string>`;
+
 function plist({ home, command, path }: ServiceSpec): string {
   const log = xml(daemonLogPath(home));
 
@@ -36,7 +58,8 @@ function plist({ home, command, path }: ServiceSpec): string {
 <key>ProgramArguments</key><array>${command.map((arg) => `<string>${xml(arg)}</string>`).join("")}</array>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
-<key>WorkingDirectory</key><string>${xml(home)}</string>
+<key>ExitTimeOut</key><integer>${SERVICE_STOP_TIMEOUT_S}</integer>
+${launchdHomeLine(home)}
 <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(path)}</string></dict>
 <key>StandardOutPath</key><string>${log}</string>
 <key>StandardErrorPath</key><string>${log}</string>
@@ -56,18 +79,18 @@ export function launchdManager(options: {
 
   // Older launchctl lacks bootstrap and bootout, so both fall back to load and unload.
   const start = Effect.gen(function* () {
-    yield* operations.exec(["launchctl", "bootout", target]);
+    yield* operations.exec(["launchctl", "bootout", target], SERVICE_CONTROL_TIMEOUT_MS);
 
     if ((yield* operations.exec(["launchctl", "bootstrap", domain, file])).code === 0) {
       return;
     }
 
-    yield* operations.exec(["launchctl", "unload", "-w", file]);
+    yield* operations.exec(["launchctl", "unload", "-w", file], SERVICE_CONTROL_TIMEOUT_MS);
     yield* checkedExec(operations, ["launchctl", "load", "-w", file]);
 
     if ((yield* operations.exec(["launchctl", "print", target])).code !== 0) {
       return yield* Effect.fail(
-        new DaemonInstallError({
+        new DaemonControlError({
           message: `Daemon did not load. Check launchctl print ${target} and the daemon logs, then retry installation.`,
         }),
       );
@@ -75,17 +98,20 @@ export function launchdManager(options: {
   });
 
   const stop = Effect.gen(function* () {
-    const { code } = yield* operations.exec(["launchctl", "bootout", target]);
+    const { code } = yield* operations.exec(
+      ["launchctl", "bootout", target],
+      SERVICE_CONTROL_TIMEOUT_MS,
+    );
 
     if (code === 0 || LAUNCHD_NOT_LOADED.includes(code)) {
       return;
     }
 
-    yield* checkedExec(operations, ["launchctl", "unload", "-w", file]);
+    yield* checkedExec(operations, ["launchctl", "unload", "-w", file], SERVICE_CONTROL_TIMEOUT_MS);
 
     if ((yield* operations.exec(["launchctl", "print", target])).code !== LAUNCHD_UNKNOWN) {
       return yield* Effect.fail(
-        new DaemonInstallError({
+        new DaemonControlError({
           message: `Cannot confirm the daemon was unloaded. Check launchctl print ${target} and retry uninstallation. The plist has been kept.`,
         }),
       );
@@ -95,6 +121,9 @@ export function launchdManager(options: {
   return {
     install: (spec) => operations.writeFile(file, plist(spec)).pipe(Effect.andThen(start)),
     uninstall: stop.pipe(Effect.andThen(operations.removeFile(file))),
+    installedFor: (home) => installedWith(operations, file, launchdHomeLine(home)),
+    stop,
+    start,
   };
 }
 
@@ -113,6 +142,10 @@ function unitQuote(value: string): string {
     .replaceAll("\t", "\\t")}"`;
 }
 
+const systemdHomeLine = (home: string) => `WorkingDirectory=${home.replaceAll("%", "%%")}\n`;
+
+// KillMode=mixed sends SIGTERM to the daemon alone, so its running steps get the bounded drain
+// instead of a signal of their own. SIGKILL still reaches the whole group at the timeout.
 function unit({ home, command, path }: ServiceSpec): string {
   const log = daemonLogPath(home).replaceAll("%", "%%");
 
@@ -122,8 +155,9 @@ Description=Loopy daemon
 [Service]
 ExecStart=${command.map((arg) => unitQuote(arg.replaceAll("$", () => "$$"))).join(" ")}
 Restart=always
-WorkingDirectory=${home.replaceAll("%", "%%")}
-Environment=${unitQuote(`LOOPY_HOME=${home}`)} ${unitQuote(`PATH=${path}`)}
+KillMode=mixed
+TimeoutStopSec=${SERVICE_STOP_TIMEOUT_S}
+${systemdHomeLine(home)}Environment=${unitQuote(`LOOPY_HOME=${home}`)} ${unitQuote(`PATH=${path}`)}
 StandardOutput=append:${log}
 StandardError=append:${log}
 
@@ -139,21 +173,19 @@ export function systemdManager(options: {
   const { operations } = options;
   const file = join(options.userHome, ".config/systemd/user", SYSTEMD_UNIT);
 
+  // Restart and disable --now wait for the running daemon's bounded drain.
   const systemctl = (...args: string[]) =>
-    checkedExec(operations, ["systemctl", "--user", ...args]);
+    checkedExec(operations, ["systemctl", "--user", ...args], SERVICE_CONTROL_TIMEOUT_MS);
 
   const stop = Effect.gen(function* () {
-    const { code } = yield* operations.exec([
-      "systemctl",
-      "--user",
-      "disable",
-      "--now",
-      SYSTEMD_UNIT,
-    ]);
+    const { code } = yield* operations.exec(
+      ["systemctl", "--user", "disable", "--now", SYSTEMD_UNIT],
+      SERVICE_CONTROL_TIMEOUT_MS,
+    );
 
     if (code !== 0 && code !== SYSTEMD_NOT_LOADED) {
       return yield* Effect.fail(
-        new DaemonInstallError({
+        new DaemonControlError({
           message: `Cannot disable the daemon. Check systemctl --user status ${SYSTEMD_UNIT} and retry.`,
         }),
       );
@@ -173,5 +205,21 @@ export function systemdManager(options: {
       yield* operations.removeFile(file);
       yield* systemctl("daemon-reload");
     }),
+    installedFor: (home) => installedWith(operations, file, systemdHomeLine(home)),
+    stop: Effect.gen(function* () {
+      const { code } = yield* operations.exec(
+        ["systemctl", "--user", "stop", SYSTEMD_UNIT],
+        SERVICE_CONTROL_TIMEOUT_MS,
+      );
+
+      if (code !== 0 && code !== SYSTEMD_NOT_LOADED) {
+        return yield* Effect.fail(
+          new DaemonControlError({
+            message: `Cannot stop the daemon service. Check systemctl --user status ${SYSTEMD_UNIT} and retry.`,
+          }),
+        );
+      }
+    }),
+    start: systemctl("start", SYSTEMD_UNIT).pipe(Effect.asVoid),
   };
 }

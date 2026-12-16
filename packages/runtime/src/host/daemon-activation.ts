@@ -6,7 +6,7 @@ import {
   type Store,
   withLease,
 } from "@loopy/core";
-import { Cause, Data, Effect } from "effect";
+import { Cause, Data, Deferred, Effect } from "effect";
 import { type ActivationOptions, activate } from "./activation";
 import { causeOnlyInstanceOf, clockIso } from "./helpers";
 
@@ -19,7 +19,7 @@ export type Prepare = (
 type Options = {
   store: Store;
   prepare: Prepare;
-  stopped: () => boolean;
+  stopping: Deferred.Deferred<void>;
   report: (cause: Cause.Cause<unknown>, run: RunRecord) => Effect.Effect<void>;
 };
 
@@ -43,7 +43,7 @@ export function activateRun(options: Options, run: RunRecord) {
   const report = (cause: Cause.Cause<unknown>) => options.report(cause, run);
 
   return Effect.gen(function* () {
-    if (options.stopped()) {
+    if (Deferred.isDoneUnsafe(options.stopping)) {
       return false;
     }
 
@@ -65,7 +65,12 @@ export function activateRun(options: Options, run: RunRecord) {
     );
 
     if (prepared) {
-      yield* activate({ ...prepared, store: options.store, runId: run.id });
+      yield* activate({
+        ...prepared,
+        store: options.store,
+        runId: run.id,
+        stopping: options.stopping,
+      });
     }
 
     return true;

@@ -39,4 +39,9 @@ export class ActivationPool {
       discard: true,
     });
   }
+
+  /** Interrupts every activation and waits for its finalizers, which stop workers and release leases. */
+  interruptAll() {
+    return Fiber.interruptAll([...this.pending.values()]);
+  }
 }

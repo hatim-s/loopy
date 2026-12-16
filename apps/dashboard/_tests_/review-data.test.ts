@@ -26,7 +26,12 @@ async function fixture() {
     token,
     port: 0,
     assets: join(f.root, "assets"),
-    daemon: { pid: process.pid, startedAt: new Date().toISOString(), concurrency: 1 },
+    daemon: {
+      pid: process.pid,
+      version: "0.0.0-test",
+      startedAt: new Date().toISOString(),
+      concurrency: 1,
+    },
   });
 
   onCleanup(() => server.stop());

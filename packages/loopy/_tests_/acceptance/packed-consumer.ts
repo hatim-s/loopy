@@ -15,6 +15,11 @@ const [home, cwd] = Schema.decodeUnknownSync(Schema.Tuple([Schema.String, Schema
 
 const cliPath = join(cwd, "node_modules/@hatimcodes/loopy/dist/cli/src/index.js");
 
+// The packed CLI refuses a daemon that publishes any other version.
+const { version } = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))(
+  await Bun.file(join(cwd, "node_modules/@hatimcodes/loopy/package.json")).json(),
+);
+
 /** Runs the packed CLI against this home and returns its stdout, failing on a nonzero exit. */
 async function packedCli(args: string[], workspace = cwd) {
   const child = Bun.spawn([process.execPath, "--no-env-file", cliPath, "--home", home, ...args], {
@@ -64,6 +69,7 @@ await Effect.runPromise(
         store,
         concurrency: 1,
         port: 0,
+        version,
         assets: join(cwd, "node_modules/@hatimcodes/loopy/dist/dashboard"),
       });
 

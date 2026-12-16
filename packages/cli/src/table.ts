@@ -2,7 +2,14 @@ import type { Command } from "./command";
 import { cancel } from "./commands/cancel";
 import { catalogMigrate, catalogRollback } from "./commands/catalog";
 import { completion, makeCompleteCommand } from "./commands/completion";
-import { daemonInstall, daemonRun, daemonStatus, daemonUninstall } from "./commands/daemon";
+import {
+  daemonInstall,
+  daemonRestart,
+  daemonRun,
+  daemonStatus,
+  daemonStop,
+  daemonUninstall,
+} from "./commands/daemon";
 import { graph } from "./commands/graph";
 import { hook } from "./commands/hook";
 import { inspect } from "./commands/inspect";
@@ -45,6 +52,8 @@ export const COMMANDS: readonly Command[] = [
   daemonInstall,
   daemonUninstall,
   daemonStatus,
+  daemonStop,
+  daemonRestart,
   types,
   secretsSet,
   secretsImport,

@@ -3,14 +3,18 @@ import {
   installDaemon,
   readDaemonFile,
   runLocalDaemon,
+  startServiceDaemon,
+  stopDaemon,
   uninstallDaemon,
 } from "@loopy/runtime/local";
 import { DEFAULT_LEASE_MS } from "@loopy/runtime/store";
 import { Cause, Deferred, Effect } from "effect";
+import { autostartDaemon } from "../client";
 import { defineCommand, type Options } from "../command";
 import type { Context } from "../context";
+import { cliVersion, versionRefusal } from "../daemon-version";
 import { DASHBOARD_ASSETS, installedDaemonCommand } from "../entry";
-import { cliIO, cliSync } from "../errors";
+import { CliError, cliIO, cliSync } from "../errors";
 import { printJson, printLine, report } from "../output";
 
 export function portOption(description: string): {
@@ -88,10 +92,13 @@ export const runForeground = Effect.fn(function* (
           }),
       );
 
+      const version = yield* cliVersion;
+
       yield* Effect.raceFirst(
         runLocalDaemon(
           {
             ...options,
+            version,
             assets: DASHBOARD_ASSETS,
             onError: (cause, run) =>
               report(`${run ? `Run ${run.id}: ` : ""}${Cause.pretty(cause)}`),
@@ -173,6 +180,62 @@ export const daemonStatus = defineCommand({
   positionals: [],
   run: (cli) =>
     Effect.gen(function* () {
-      printJson((yield* cliSync(() => readDaemonFile(cli.home))) ?? { state: "stopped" });
+      const record = yield* cliSync(() => readDaemonFile(cli.home));
+      printJson(record ?? { state: "stopped" });
+
+      const refusal = record && versionRefusal(record, yield* cliVersion);
+
+      if (refusal) {
+        report(refusal);
+      }
+    }),
+});
+
+export const daemonStop = defineCommand({
+  path: ["daemon", "stop"],
+  summary: "Stop the daemon, interrupting steps still running after 30 s",
+  options: {},
+  positionals: [],
+  run: (cli) =>
+    Effect.gen(function* () {
+      const { pid, service } = yield* stopDaemon(cli.home, "loopy daemon stop");
+
+      report(
+        pid === undefined
+          ? "No daemon is running for this home."
+          : `Stopped the daemon (PID ${pid}). Interrupted steps are marked uncertain when the next daemon starts.`,
+      );
+
+      if (service) {
+        report(
+          "The installed service starts it again at your next login. Run loopy daemon restart to start it now.",
+        );
+      }
+    }),
+});
+
+export const daemonRestart = defineCommand({
+  path: ["daemon", "restart"],
+  summary: "Stop the daemon and start one from this Loopy version",
+  options: {},
+  positionals: [],
+  run: (cli) =>
+    Effect.gen(function* () {
+      yield* stopDaemon(cli.home, "loopy daemon restart");
+
+      const service = yield* startServiceDaemon(cli.home);
+      const daemon = service ?? (yield* autostartDaemon({ home: cli.home, cwd: cli.cwd }));
+      const version = yield* cliVersion;
+
+      // The service starts the CLI it was installed from, which may be another installation.
+      if (service !== undefined && service.version !== version) {
+        return yield* new CliError({
+          message: `Restarted the daemon service, but it runs Loopy ${service.version ?? "of an older version"} and this CLI is ${version}. Run loopy daemon install from this Loopy to point the service at it.`,
+        });
+      }
+
+      report(
+        `Restarted the daemon: Loopy ${daemon.version ?? "unknown"}, PID ${daemon.pid}, port ${daemon.port}.`,
+      );
     }),
 });

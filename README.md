@@ -22,7 +22,7 @@ loopy ui
 
 `run` returns a run ID as soon as the daemon accepts the work. Use `loopy run hello --name Ada --wait` to print the finished run, or add `--output-only` for the complete JSON result. Waiting exits nonzero on failure or cancellation. The current directory is the execution workspace. Pass `--cwd /path/to/project` to select another one.
 
-The first save or run starts the daemon if needed and logs it to `<home>/logs/daemon.log`. `loopy --version` prints the installed version. For an always-on machine, `loopy daemon install` registers it with launchd or systemd. A supervised caller can pass `loopy --require-daemon run …` to fail if the service is offline. The [agent skill](skills/using-loopy/SKILL.md) covers authoring, handoff and recovery.
+The first save or run starts the daemon if needed and logs it to `<home>/logs/daemon.log`. `loopy --version` prints the installed version. The daemon publishes its version, and data commands refuse a daemon from another version until you run `loopy daemon restart`. Daemon control commands work across versions. For an always-on machine, `loopy daemon install` registers it with launchd or systemd. A supervised caller can pass `loopy --require-daemon run …` to fail if the service is offline. The [agent skill](skills/using-loopy/SKILL.md) covers authoring, handoff and recovery.
 
 To author a workflow in another TypeScript project, run the `bun add` command the installer prints. Definitions import `@hatimcodes/loopy`, the npm name of the package that installs the `loopy` command. A minimal definition looks like this.
 
@@ -136,7 +136,7 @@ The host persists an execution before dispatch and fences completions by executi
 
 Workers claim an exclusive started receipt and publish a finished receipt atomically. A finished receipt wins during reconciliation. A confirmed-dead worker with only a started receipt becomes `uncertain`; Loopy does not repeat that attempt. An interrupted transport remains an infrastructure failure instead of becoming a retryable business error. An external side effect may have happened before interruption, so inspect uncertain results before starting replacement work.
 
-Local activation owns its worker fibers and joins cleanup before releasing ownership. Graceful daemon stop drains active work. Ownership loss interrupts local workers.
+Local activation owns its worker fibers and joins cleanup before releasing ownership. Ownership loss interrupts local workers. A daemon stop removes discovery first, dispatches nothing new and gives running steps 30 seconds to finish. It then interrupts the rest and releases every lease, so the next daemon reclaims those runs and marks the interrupted attempts `uncertain`. Each daemon runs steps from a copy of the worker it bundles at start under `<home>/workers`, so reinstalling Loopy does not change the code a running daemon executes.
 
 Graph failures are outcome values. Infrastructure errors use tagged Effect error channels. Defects, interruption and cleanup failures retain their Causes where composition needs them; they are not classified by matching message text. Worker wire diagnostics are bounded and do not serialize the entire in-process Cause.
 
@@ -309,7 +309,7 @@ Sandbox mode protects your home directory and the network. It does not protect t
 
 `--home` or `LOOPY_HOME` selects the home containing registry metadata, historical graphs, captured sources, bundles, receipts, secrets and `runs.sqlite`. New saves go to the global catalog for that home. A slug belongs to its canonical source file. Use `save --replace` to transfer ownership. SQLite schema 17 upgrades schemas 13 through 16 and preserves unsupported databases. For existing catalogs and schedules, see the [catalog migration guide](packages/runtime/CATALOG-MIGRATION.md).
 
-`loopy daemon install` installs a user service through launchd or systemd. `daemon status` reads private discovery metadata; `daemon uninstall` removes the service. Pass an absolute `--home` to select isolated state. Logs append to `<home>/logs/daemon.log`. Install first stops a daemon already serving that home, such as one the CLI started, once it answers with its discovery token. It then waits until the service's daemon publishes discovery.
+`loopy daemon install` installs a user service through launchd or systemd. `daemon status` reads private discovery metadata; `daemon uninstall` removes the service. `daemon stop` stops the daemon serving the home, including a service's daemon, which stays stopped until `daemon restart` or the next login. `daemon restart` stops it and starts the service, or autostarts a daemon when no service is installed. Pass an absolute `--home` to select isolated state. Logs append to `<home>/logs/daemon.log`. Install first stops a daemon already serving that home, such as one the CLI started, once it answers with its discovery token. It then waits until the service's daemon publishes discovery.
 
 ## Run on your own server
 

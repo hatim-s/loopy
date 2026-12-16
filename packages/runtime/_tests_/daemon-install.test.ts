@@ -26,6 +26,7 @@ function fixture(platform: "darwin" | "linux", replies: DaemonExecResult[] = [])
       Effect.sync(() => {
         files.delete(path);
       }),
+    readFile: (path) => Effect.sync(() => files.get(path) ?? null),
     exec: (argv) =>
       Effect.sync(() => {
         commands.push(argv);
@@ -64,6 +65,7 @@ test("macOS plist retains absolute argv, environment, working directory and log 
   );
   expect(content).toContain("<key>RunAtLoad</key><true/>");
   expect(content).toContain("<key>KeepAlive</key><true/>");
+  expect(content).toContain("<key>ExitTimeOut</key><integer>75</integer>");
   expect(content).toContain("<key>WorkingDirectory</key><string>/data/hatim &amp; loopy</string>");
   expect(content).toContain("<key>PATH</key><string>/opt/bin:/usr/bin</string>");
 
@@ -93,6 +95,8 @@ test("Linux unit escapes command expansion and supplies environment and persiste
     'ExecStart="/opt/bun" "/opt/cli with spaces.js" "--home" "/data/loopy %% $$HOME"',
   );
   expect(content).toContain("Restart=always");
+  expect(content).toContain("KillMode=mixed");
+  expect(content).toContain("TimeoutStopSec=75");
   expect(content).toContain("WorkingDirectory=/data/loopy %% $HOME");
   expect(content).toContain(
     'Environment="LOOPY_HOME=/data/loopy %% $HOME" "PATH=/opt/bin:/usr/bin"',
@@ -130,6 +134,31 @@ for (const platform of ["darwin", "linux"] as const) {
         : [
             ["systemctl", "--user", "disable", "--now", "loopy-daemon.service"],
             ["systemctl", "--user", "daemon-reload"],
+          ],
+    );
+  });
+}
+
+for (const platform of ["darwin", "linux"] as const) {
+  test(`${platform} stop and start control only the service for the installed home`, async () => {
+    const { manager, spec, commands } = fixture(platform);
+    expect(await Effect.runPromise(manager.installedFor(spec.home))).toBe(false);
+    await Effect.runPromise(manager.install(spec));
+    expect(await Effect.runPromise(manager.installedFor(spec.home))).toBe(true);
+    expect(await Effect.runPromise(manager.installedFor("/data/other"))).toBe(false);
+    commands.splice(0);
+    await Effect.runPromise(manager.stop);
+    await Effect.runPromise(manager.start);
+    expect(commands).toEqual(
+      platform === "darwin"
+        ? [
+            ["launchctl", "bootout", target],
+            ["launchctl", "bootout", target],
+            ["launchctl", "bootstrap", "gui/501", plist],
+          ]
+        : [
+            ["systemctl", "--user", "stop", "loopy-daemon.service"],
+            ["systemctl", "--user", "start", "loopy-daemon.service"],
           ],
     );
   });

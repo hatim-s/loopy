@@ -8,7 +8,12 @@ export { LocalDaemonError, localDaemon, runLocalDaemon } from "./daemon";
 
 export { daemonUrl, readDaemonFile, writeDaemonFile } from "./daemon/file";
 
-export { installDaemon, uninstallDaemon } from "./daemon/install";
+export {
+  installDaemon,
+  startServiceDaemon,
+  stopDaemon,
+  uninstallDaemon,
+} from "./daemon/install";
 
 export { daemonLogPath, openDaemonLog } from "./daemon/log";
 
