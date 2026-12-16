@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { decodeBoundary, nodeIdSchema, runSnapshotViewSchema } from "@loopy/contract";
 import { type Executor, revision, type StoreEffect } from "@loopy/core";
-import { code, finally_, loopy, parallel, sleep, uuid, wait } from "@loopy/sdk";
+import { code, finally_, log, loopy, parallel, sleep, uuid, wait } from "@loopy/sdk";
 import { Deferred, Effect, Exit, Schema, Scope } from "effect";
 import { FakeExecutor, newRun } from "../../core/_tests_/fixtures/run";
 import { activate } from "../src/host";
@@ -260,7 +260,7 @@ test("parallel dispatches run concurrently and sampling completes without an exe
   expect(active).toBe(2);
 });
 
-test("cancelling a suspended approval expires its token and cancels its pending node", async () => {
+test("cancelling a suspended approval expires its token once the host cancels its pending node", async () => {
   const f = await fixture();
   await Effect.runPromise(
     f.store.createRun({ ...newRun(), revision: f.hash, input: {}, workspace: f.home }),
@@ -272,7 +272,14 @@ test("cancelling a suspended approval expires its token and cancels its pending 
     throw new Error("Missing wait.");
   }
 
-  expect((await f.run(f.service.cancelRun("run"))).status).toBe("cancelled");
+  expect((await f.run(f.service.cancelRun("run"))).status).toBe("cancelling");
+  // The run is due again, as a paused run is not, so a host finishes the request at once.
+  expect(
+    await Effect.runPromise(f.store.dueRuns(new Date(f.clock.now()).toISOString(), 10)),
+  ).toMatchObject([{ id: "run", status: "cancelling" }]);
+  expect(await f.run(activate({ ...f, executor: new FakeExecutor(), runId: "run" }))).toEqual({
+    status: "cancelled",
+  });
   expect(await Effect.runPromise(f.store.getNodeRuns("run"))).toMatchObject([
     { status: "cancelled" },
   ]);
@@ -282,7 +289,7 @@ test("cancelling a suspended approval expires its token and cancels its pending 
   });
 });
 
-test("cancellation refuses suspended finally graphs without changing their wait", async () => {
+test("cancelling a suspended run runs its finally cleanup before the run ends", async () => {
   const f = await fixture();
 
   const graph = loopy("cleanup", {
@@ -290,7 +297,7 @@ test("cancellation refuses suspended finally graphs without changing their wait"
     run: () =>
       finally_(
         () => wait("approve", { payload: { kind: "value", type: "boolean" } }),
-        () => null,
+        () => log("cleaned up"),
       ),
   });
 
@@ -300,13 +307,16 @@ test("cancellation refuses suspended finally graphs without changing their wait"
     f.store.createRun({ ...newRun(), revision: hash, input: {}, workspace: f.home }),
   );
   await f.run(activate({ ...f, graph, executor: new FakeExecutor(), runId: "run" }));
-  const before = await Effect.runPromise(f.store.dashboardSnapshot("run"));
-  await expect(f.run(f.service.cancelRun("run"))).rejects.toMatchObject({
-    code: "not_claimable",
-    message:
-      "This run requires finally cleanup. Cancellation with cleanup is not available; resume the run instead.",
-  });
-  expect(await Effect.runPromise(f.store.dashboardSnapshot("run"))).toEqual(before);
+  expect((await f.run(f.service.cancelRun("run"))).status).toBe("cancelling");
+  expect(
+    await f.run(activate({ ...f, graph, executor: new FakeExecutor(), runId: "run" })),
+  ).toEqual({ status: "cancelled" });
+  expect(
+    (await Effect.runPromise(f.store.getNodeRuns("run"))).map((node) => node.status),
+  ).not.toContain("waiting");
+  expect((await Effect.runPromise(f.store.getLogs("run"))).map((log) => log.message)).toEqual([
+    "cleaned up",
+  ]);
 });
 
 test("an indefinite signal advances its branch before a long sibling completes", async () => {

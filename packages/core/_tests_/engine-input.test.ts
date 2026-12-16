@@ -267,9 +267,26 @@ test("cancel and pre-dispatch validation failures retain the previous attempt in
     value: { subject: "saved" },
   });
 
-  const cancelled = step(graph, first.state, { kind: "cancel_requested", at });
-  expect(cancelled.state.nodeRuns[0]).toMatchObject({
+  const requested = step(graph, first.state, { kind: "cancel_requested", at });
+  const key = first.state.nodeRuns[0]!.key;
+
+  const cancelled = step(graph, requested.state, {
+    kind: "execution_failed",
+    executionKey: key,
+    attempt: 1,
+    at,
+    error: { code: "cancelled", message: "Cancelled before the step started." },
+    logs: [],
+  });
+
+  expect(cancelled.state.nodeRuns[0]).toEqual({
+    key,
     status: "cancelled",
+    attempt: 1,
+    maxAttempts: first.state.nodeRuns[0]!.maxAttempts,
+    startedAt: at,
+    endedAt: at,
+    receipt: "finished",
     inputView: first.state.nodeRuns[0]?.inputView,
   });
 

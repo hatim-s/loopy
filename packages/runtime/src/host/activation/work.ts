@@ -1,4 +1,4 @@
-import { ExecutorError, type PublishAttemptLogs } from "@loopy/core";
+import { ExecutionCancelled, ExecutorError, type PublishAttemptLogs } from "@loopy/core";
 import type { EngineEvent } from "@loopy/core/engine";
 import { Cause, Clock, Data, Deferred, Effect, Exit, Queue } from "effect";
 import { clockIso } from "../helpers";
@@ -15,7 +15,7 @@ import type { ActivationOptions } from ".";
 
 type WorkOptions = ActivationOptions & { token: string };
 
-function dispatchResult(options: WorkOptions, work: Dispatch) {
+function dispatchResult(options: WorkOptions, work: Dispatch, cancel: AbortSignal) {
   return Effect.gen(function* () {
     const receipt = yield* options.executor.lookup(work.executionKey, work.attempt);
 
@@ -24,7 +24,8 @@ function dispatchResult(options: WorkOptions, work: Dispatch) {
     }
 
     // A started attempt was admitted before. Execute waits for it instead of running it again.
-    if (receipt.kind === "none") {
+    // A cancelled attempt that never started needs no admission: the executor will not run it.
+    if (receipt.kind === "none" && !cancel.aborted) {
       const denial = yield* admitDispatch({ ...options, dispatch: work, at: yield* clockIso });
 
       if (denial) {
@@ -46,18 +47,18 @@ function dispatchResult(options: WorkOptions, work: Dispatch) {
 
     const result = yield* Effect.scoped(
       Effect.flatMap(Effect.abortSignal, (signal) =>
-        options.executor.execute(work.executionKey, work.attempt, work.spec, signal, onLogs),
+        options.executor.execute(
+          work.executionKey,
+          work.attempt,
+          work.spec,
+          AbortSignal.any([signal, cancel]),
+          onLogs,
+        ),
       ),
     );
 
     return completionEvent(work, result, yield* clockIso);
   });
-}
-
-function perform(options: WorkOptions, work: HostWork) {
-  return work.kind === "dispatch"
-    ? dispatchResult(options, work)
-    : Effect.map(clockIso, (at) => sampleEvent(work, at));
 }
 
 function retryWhenDue(at: string) {
@@ -69,6 +70,8 @@ function retryWhenDue(at: string) {
 }
 
 type WorkError = Effect.Error<ReturnType<typeof dispatchResult>>;
+
+type Started = Exclude<HostWork, { kind: "abort" }>;
 
 export class ActivationWorkCleanupFailed extends Data.TaggedError("ActivationWorkCleanupFailed")<{
   runId: string;
@@ -89,8 +92,11 @@ export const makeActivationWork = (options: WorkOptions) =>
   Effect.gen(function* () {
     const inbox = yield* Queue.unbounded<Message>();
     const pending = new Map<string, Pending>();
+    // One per started dispatch. Aborting it cancels that attempt and nothing else.
+    const cancels = new Map<string, AbortController>();
     let wakeQueued = false;
 
+    // The next turn reads a pause or cancel request from the run's status.
     yield* subscribeStore(options.store, (events) => {
       if (
         !wakeQueued &&
@@ -98,7 +104,8 @@ export const makeActivationWork = (options: WorkOptions) =>
           (event) =>
             event.runId === options.runId &&
             ((event.entity === "hook" && event.kind === "resolved") ||
-              (event.entity === "run" && event.kind === "pause_requested")),
+              (event.entity === "run" &&
+                (event.kind === "pause_requested" || event.kind === "cancel_requested"))),
         )
       ) {
         wakeQueued = true;
@@ -136,6 +143,7 @@ export const makeActivationWork = (options: WorkOptions) =>
         yield* effect.pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => {
+              cancels.delete(id);
               task.exit = exit;
               Queue.offerUnsafe(inbox, { kind: "completion", id, exit });
             }),
@@ -144,10 +152,28 @@ export const makeActivationWork = (options: WorkOptions) =>
         );
       });
 
+    const perform = (id: string, work: Started) => {
+      if (work.kind === "sample") {
+        return Effect.map(clockIso, (at) => sampleEvent(work, at));
+      }
+
+      const cancel = new AbortController();
+      cancels.set(id, cancel);
+
+      return dispatchResult(options, work, cancel.signal);
+    };
+
+    // The reducer emits a rehydrated attempt's dispatch before its abort, so the abort finds it.
     const dispatch = (effects: readonly HostWork[], deadline: string | null) =>
       Effect.gen(function* () {
         for (const work of effects) {
-          yield* start(workId(work), "work", perform(options, work));
+          const id = workId(work);
+
+          if (work.kind === "abort") {
+            cancels.get(id)?.abort(new ExecutionCancelled());
+          } else if (!pending.has(id)) {
+            yield* start(id, "work", perform(id, work));
+          }
         }
 
         if (deadline !== null) {
@@ -155,23 +181,24 @@ export const makeActivationWork = (options: WorkOptions) =>
         }
       });
 
-    const next = Effect.gen(function* () {
-      if (pending.size === 0 && !wakeQueued) {
-        return yield* Effect.die(new Error("Active run has no pending execution."));
-      }
+    const next = (idle: boolean) =>
+      Effect.gen(function* () {
+        if (pending.size === 0 && !wakeQueued && !idle) {
+          return yield* Effect.die(new Error("Active run has no pending execution."));
+        }
 
-      const message = yield* Queue.take(inbox);
+        const message = yield* Queue.take(inbox);
 
-      if (message.kind === "wake") {
-        wakeQueued = false;
+        if (message.kind === "wake") {
+          wakeQueued = false;
 
-        return { kind: "retry_due", at: yield* clockIso } satisfies EngineEvent;
-      }
+          return { kind: "retry_due", at: yield* clockIso } satisfies EngineEvent;
+        }
 
-      pending.delete(message.id);
+        pending.delete(message.id);
 
-      return yield* message.exit;
-    });
+        return yield* message.exit;
+      });
 
     const checkCleanup = (primary: Exit.Exit<unknown, unknown>) =>
       Effect.suspend(() => {

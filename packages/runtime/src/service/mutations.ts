@@ -1,34 +1,11 @@
-import {
-  canPauseRun,
-  cleanupRefusal,
-  isTerminalRun,
-  type Json,
-  runningRefusal,
-} from "@loopy/contract";
-import {
-  cancelledNodeRun,
-  executionKeyString,
-  isPendingWait,
-  type RunRecord,
-  type StoreEffect,
-  withLease,
-} from "@loopy/core";
+import type { Json } from "@loopy/contract";
+import { executionKeyString, isPendingWait, type RunRecord } from "@loopy/core";
 import { Effect } from "effect";
 import type { ServiceContext } from "./context";
 import { requireDefinition } from "./definition";
 import { ServiceError } from "./error";
 import { requireSecrets, validateDefinitionInput } from "./input";
 import type { RunViews } from "./run-views";
-
-function cancelRefusal(run: RunRecord) {
-  if (canPauseRun(run)) {
-    return null;
-  }
-
-  return isTerminalRun(run.status)
-    ? new ServiceError("not_claimable")
-    : new ServiceError("not_claimable", "Resume the run before cancelling it.");
-}
 
 export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
   const { store, now, requireRun } = context;
@@ -61,43 +38,14 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
     return yield* view(run);
   });
 
-  const claim = Effect.fn("mutations.claim")(function* (id: string, token: string) {
-    return yield* store.claim(id, token).pipe(
-      Effect.catchTag("OwnershipError", () =>
-        Effect.gen(function* () {
-          const current = yield* requireRun(id);
-          const owner = current.owner;
-          const error = cancelRefusal(current);
-
-          return yield* Effect.fail(
-            error ??
-              new ServiceError(
-                "owned_elsewhere",
-                owner
-                  ? `Run '${id}' is owned by PID ${owner.pid} on ${owner.host}. Stop its runner before retrying.`
-                  : `Run '${id}' changed ownership. Try cancelling it again.`,
-              ),
-          );
-        }),
-      ),
-      Effect.catchTag("StorageError", (error) =>
-        error.reason === "rejected"
-          ? Effect.gen(function* () {
-              const current = yield* store.getRun(id);
-
-              if (current && isTerminalRun(current.status)) {
-                return yield* Effect.fail(new ServiceError("not_claimable"));
-              }
-
-              return yield* Effect.fail(error);
-            })
-          : Effect.fail(error),
-      ),
-    );
-  });
-
   const resumeRun = Effect.fn("mutations.resumeRun")(function* (id: string) {
     const code = yield* store.wakeRun(id, yield* now);
+
+    if (code === "not_claimable" && (yield* requireRun(id)).status === "cancelling") {
+      return yield* Effect.fail(
+        new ServiceError(code, `Run '${id}' is cancelling and cannot be resumed.`),
+      );
+    }
 
     if (code === "owned_elsewhere" && (yield* requireRun(id)).status === "pausing") {
       return yield* Effect.fail(
@@ -119,8 +67,15 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
     const code = yield* store.pauseRun(id);
 
     if (code === "not_claimable") {
+      const cancelling = (yield* requireRun(id)).status === "cancelling";
+
       return yield* Effect.fail(
-        new ServiceError(code, `Run '${id}' has finished and cannot be stopped.`),
+        new ServiceError(
+          code,
+          cancelling
+            ? `Run '${id}' is cancelling and cannot be paused.`
+            : `Run '${id}' has finished and cannot be stopped.`,
+        ),
       );
     }
 
@@ -131,53 +86,18 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
     return yield* view(yield* requireRun(id));
   });
 
-  const cancellableNodes = Effect.fn("mutations.cancellableNodes")(function* (id: string) {
-    const nodes = yield* store.getNodeRuns(id);
-
-    // An unstarted run has nothing to clean up, so its graph is never read.
-    const refusal =
-      runningRefusal(nodes) ??
-      (nodes.length === 0 ? null : cleanupRefusal((yield* context.runGraph(id)).graph));
-
-    if (refusal !== null) {
-      return yield* Effect.fail(new ServiceError("not_claimable", refusal));
-    }
-
-    return nodes;
-  });
-
   const cancelRun = Effect.fn("mutations.cancelRun")(function* (id: string) {
-    const refusal = cancelRefusal(yield* requireRun(id));
+    // Reports a missing run with the same guidance as every other run command.
+    yield* requireRun(id);
+    const request = yield* store.requestCancel(id);
 
-    if (refusal) {
-      return yield* Effect.fail(refusal);
+    if (request.kind === "rejected") {
+      return yield* Effect.fail(
+        request.code === "not_claimable"
+          ? new ServiceError(request.code, `Run '${id}' has finished and cannot be cancelled.`)
+          : new ServiceError(request.code),
+      );
     }
-
-    yield* cancellableNodes(id);
-    yield* withLease(
-      { claim, release: (runId, token) => store.release(runId, token) },
-      id,
-      (token) =>
-        Effect.gen(function* () {
-          const nodes = yield* cancellableNodes(id);
-          const at = yield* now;
-
-          const effects: StoreEffect[] = nodes.flatMap((node) => {
-            const nodeRun = cancelledNodeRun(node, at);
-
-            return nodeRun === null ? [] : [{ kind: "write_node_run", nodeRun }];
-          });
-
-          effects.push({ kind: "finish_run", outcome: { status: "cancelled" }, at });
-          const result = yield* store.apply({ runId: id, token, effects, settleCount: 0 });
-
-          if (result === "pausing") {
-            return yield* Effect.fail(
-              new ServiceError("not_claimable", "The run is pausing. Resume it before cancelling."),
-            );
-          }
-        }),
-    );
 
     return yield* view(yield* requireRun(id));
   });

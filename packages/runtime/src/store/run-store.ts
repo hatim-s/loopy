@@ -50,7 +50,7 @@ import {
 } from "./query/runs";
 import { acquireRateLimit } from "./rate-limits";
 import { rowToRun } from "./rows";
-import { pauseRun, recoverPauses, stalePauses } from "./run-pauses";
+import { pauseRun, recoverPauses, requestCancel, stalePauses } from "./run-pauses";
 import {
   claimRun,
   heartbeatRun,
@@ -196,6 +196,10 @@ export class SqlRunStore implements Store, DashboardReader {
 
   pauseRun(runId: string) {
     return this.write("pauseRun", (write) => pauseRun(write, runId));
+  }
+
+  requestCancel(runId: string) {
+    return this.write("requestCancel", (write) => requestCancel(write, runId));
   }
 
   recoverPauses() {

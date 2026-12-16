@@ -14,6 +14,7 @@ export const RUN_STATUSES = [
   "suspended",
   "pausing",
   "paused",
+  "cancelling",
   "succeeded",
   "failed",
   "cancelled",
@@ -54,6 +55,7 @@ const runRecordSchema = Schema.Union([
   struct({ ...runBaseSchema.fields, status: Schema.Literal("running") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("pausing") }),
   struct({ ...runBaseSchema.fields, status: Schema.Literal("paused") }),
+  struct({ ...runBaseSchema.fields, status: Schema.Literal("cancelling") }),
   struct({
     ...runBaseSchema.fields,
     status: Schema.Literal("suspended"),
@@ -155,6 +157,7 @@ export const runtimeEventMembers = {
       "suspended",
       "pause_requested",
       "paused",
+      "cancel_requested",
       "woken",
       "released",
       "finished",

@@ -24,6 +24,7 @@ const RANK = {
   paused: 1,
   running: 2,
   pausing: 2,
+  cancelling: 2,
   queued: 2,
   cancelled: 3,
   succeeded: 4,

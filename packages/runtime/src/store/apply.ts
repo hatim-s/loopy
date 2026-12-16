@@ -65,16 +65,23 @@ function applyEffect(write: SqlWrite, runId: string, token: string, effect: Stor
 
 export function applyBatch(
   write: SqlWrite,
-  { runId, token, effects, settleCount }: Parameters<Store["apply"]>[0],
+  { runId, token, effects, settleCount, cancelling = false }: Parameters<Store["apply"]>[0],
 ) {
   const row = requireOwner(write, runId, token);
-  const pausing = row.status === "pausing";
 
-  if (pausing && settleCount === undefined) {
+  // A turn built before a pause or cancel request landed commits only its settlement.
+  const fenced =
+    row.status === "pausing"
+      ? "pausing"
+      : row.status === "cancelling" && !cancelling
+        ? "cancelling"
+        : null;
+
+  if (fenced !== null && settleCount === undefined) {
     throw new OwnershipError(runId);
   }
 
-  if (!pausing && row.status !== "running") {
+  if (fenced === null && row.status !== "running" && row.status !== "cancelling") {
     throw new StoreRejectedError(`Run '${runId}' cannot transition from '${row.status}'.`);
   }
 
@@ -90,13 +97,13 @@ export function applyBatch(
     );
   }
 
-  const selected = pausing ? effects.slice(0, settleCount) : effects;
+  const selected = fenced === null ? effects : effects.slice(0, settleCount);
 
   if (
-    pausing &&
+    fenced !== null &&
     selected.some((effect) => effect.kind === "finish_run" || effect.kind === "suspend_run")
   ) {
-    throw new StoreInvariantError("A pausing settlement cannot finish or suspend the run.");
+    throw new StoreInvariantError(`A ${fenced} settlement cannot finish or suspend the run.`);
   }
 
   if (selected.some((effect) => (effectKey(effect)?.runId ?? runId) !== runId)) {
@@ -114,7 +121,7 @@ export function applyBatch(
     );
   }
 
-  return pausing ? "pausing" : "applied";
+  return fenced ?? "applied";
 }
 
 export function appendAttemptLogs(
@@ -127,7 +134,7 @@ export function appendAttemptLogs(
   const node = readNode(write, runId, key);
 
   if (
-    (row.status !== "running" && row.status !== "pausing") ||
+    (row.status !== "running" && row.status !== "pausing" && row.status !== "cancelling") ||
     node?.status !== "running" ||
     node.attempt !== attempt
   ) {

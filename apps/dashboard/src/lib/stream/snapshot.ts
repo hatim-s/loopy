@@ -109,7 +109,11 @@ export function applyToSnapshot(snapshot: RunSnapshotView, event: ServerEvent): 
   if (event.entity === "run") {
     next.run = newer(snapshot.run, event.record) ? event.record : snapshot.run;
   } else if (event.entity === "node") {
-    if (event.record.status === "failed" && event.record.error.code === "uncertain") {
+    // A step cancelled while running is as uncertain as one whose worker was lost.
+    if (
+      (event.record.status === "failed" || event.record.status === "cancelled") &&
+      event.record.error?.code === "uncertain"
+    ) {
       next.hasUncertainExecutions = true;
     }
 

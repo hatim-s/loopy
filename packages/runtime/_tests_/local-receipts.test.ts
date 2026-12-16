@@ -362,6 +362,43 @@ test("dead unfinished work becomes uncertain and is never repeated", async () =>
   expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject(receipt);
 });
 
+test("a sealed result is a copy, so changing it leaves the seal for later attempts intact", async () => {
+  const f = await fixture();
+  const seal = { code: "uncertain", message: "Sealed." } as const;
+
+  const child = Bun.spawn([process.execPath, "--no-env-file", "-e", "process.exit(0)"], {
+    env: {},
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+
+  await child.exited;
+
+  const sealed = async (attempt: number) => {
+    const path = await Effect.runPromise(receiptPath(f.home, f.key, attempt));
+    await writeFile(
+      path,
+      JSON.stringify({ kind: "started", executionKey: f.key, attempt, pid: child.pid }),
+    );
+
+    return Effect.runPromise(f.receipts.reconcile({ executionKey: f.key, attempt }, seal));
+  };
+
+  const first = await sealed(1);
+
+  if (first.kind !== "finished" || first.receipt.result.kind !== "failed") {
+    throw new Error("Expected a sealed failure.");
+  }
+
+  // A caller, such as a test matcher, may write into the result it receives.
+  Object.assign(first.receipt.result.error, { message: "changed" });
+  expect(seal.message).toBe("Sealed.");
+  expect(await sealed(2)).toMatchObject({
+    kind: "finished",
+    receipt: { result: { error: { code: "uncertain", message: "Sealed." } } },
+  });
+});
+
 test("corrupt receipts fail lookup instead of becoming absence", async () => {
   const f = await fixture();
   const path = await Effect.runPromise(receiptPath(f.home, f.key, 1));

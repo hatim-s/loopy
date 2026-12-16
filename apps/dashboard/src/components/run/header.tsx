@@ -1,4 +1,4 @@
-import { type GraphView, isTerminalRun, type RunSnapshotView } from "@loopy/contract";
+import { isTerminalRun, type RunSnapshotView } from "@loopy/contract";
 import { Link } from "@tanstack/react-router";
 import { elapsed, runElapsed, timestamp } from "../../lib/format";
 import { isWaiting } from "../../lib/waiting";
@@ -8,12 +8,11 @@ import { RunActions, RunPayload, Waiting } from "./header-parts";
 
 export function RunHeader(props: {
   snapshot: RunSnapshotView;
-  graph: GraphView | null;
   olderThanLatest: boolean;
   now: number;
   onShowFailure: (() => void) | null;
 }) {
-  const { snapshot, graph, olderThanLatest, now, onShowFailure } = props;
+  const { snapshot, olderThanLatest, now, onShowFailure } = props;
   const { run } = snapshot;
 
   return (
@@ -68,16 +67,21 @@ export function RunHeader(props: {
             )}
           </p>
         </div>
-        <RunActions snapshot={snapshot} graph={graph} />
+        <RunActions snapshot={snapshot} />
       </div>
       {snapshot.hasUncertainExecutions && (
         <p role="alert" className="text-sm text-attention">
-          A worker stopped without a completion receipt. Check the effects of that step before
-          retrying.
+          A step stopped before it finished, either because the run was cancelled or because its
+          worker was lost. It may have had side effects. Check them before running it again.
         </p>
       )}
       {run.status === "pausing" && (
         <p className="text-sm text-muted">The run will pause after admitted work finishes.</p>
+      )}
+      {run.status === "cancelling" && (
+        <p className="text-sm text-muted">
+          Stopping running steps. Finally cleanup runs before the run ends.
+        </p>
       )}
       {(run.status === "suspended" || run.status === "paused") && isWaiting(run) && (
         <Waiting run={run} now={now} />

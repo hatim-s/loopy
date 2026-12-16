@@ -8,6 +8,8 @@ export type EngineState = {
   runId: string;
   input: Json;
   nodeRuns: NodeRun[];
+  /** Cancellation was requested. Hosts restore it from the run's `cancelling` status. */
+  cancelling: boolean;
   phase: { kind: "active" } | { kind: "finished"; outcome: RunOutcome };
 };
 
@@ -34,8 +36,19 @@ export type EngineEvent = { at: string } & (
   | { kind: "cancel_requested" }
 );
 
-export function initialState(runId: string, input: Json, nodeRuns: NodeRun[] = []): EngineState {
-  return { runId, input, nodeRuns, phase: { kind: "active" } };
+export function initialState(
+  runId: string,
+  input: Json,
+  nodeRuns: NodeRun[] = [],
+  options: { cancelling?: boolean } = {},
+): EngineState {
+  return {
+    runId,
+    input,
+    nodeRuns,
+    cancelling: options.cancelling ?? false,
+    phase: { kind: "active" },
+  };
 }
 
 export function nextDeadline(nodeRuns: readonly NodeRun[]): string | null {

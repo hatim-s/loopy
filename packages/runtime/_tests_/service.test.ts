@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { decodeBoundary, encodeRunCursor, graphView, nodeIdSchema, routes } from "@loopy/contract";
+import { decodeBoundary, encodeRunCursor, graphView, routes } from "@loopy/contract";
 import type { Graph } from "@loopy/core";
 import { loopy } from "@loopy/sdk";
 import { Effect } from "effect";
@@ -117,70 +117,52 @@ test("service resumes queued, suspended and abandoned runs and rejects terminal 
 
   const owned = await onClock(service.startRun("service", { name: "Hatim" }, root));
   await onClock(store.claim(owned.id, "owner"));
-  await expect(onClock(service.cancelRun(owned.id))).rejects.toMatchObject({
-    code: "owned_elsewhere",
-  });
   await expect(onClock(service.resumeRun(owned.id))).rejects.toMatchObject({
     code: "owned_elsewhere",
   });
-  await onClock(store.release(owned.id, "owner"));
-  expect(await onClock(service.cancelRun(owned.id))).toMatchObject({
+});
+
+test("cancel ends an unstarted run at once and leaves a started one cancelling for its host", async () => {
+  const { service, store, root, onClock } = await fixture();
+  const start = () => onClock(service.startRun("service", { name: "Hatim" }, root));
+
+  const unstarted = await start();
+  expect(await onClock(service.cancelRun(unstarted.id))).toMatchObject({
     status: "cancelled",
     owner: null,
   });
+  await expect(onClock(service.cancelRun(unstarted.id))).rejects.toMatchObject({
+    code: "not_claimable",
+    message: `Run '${unstarted.id}' has finished and cannot be cancelled.`,
+  });
+
+  // A held run keeps its owner, which stops its attempts and runs cleanup on its next turn.
+  const owned = await start();
+  await onClock(store.claim(owned.id, "owner"));
+  const cancelling = await onClock(service.cancelRun(owned.id));
+  expect(cancelling).toMatchObject({ status: "cancelling", owner: { pid: expect.any(Number) } });
+  expect(await onClock(service.cancelRun(owned.id))).toMatchObject({ status: "cancelling" });
+  await expect(onClock(service.pauseRun(owned.id))).rejects.toMatchObject({
+    code: "not_claimable",
+    message: `Run '${owned.id}' is cancelling and cannot be paused.`,
+  });
+
+  // Releasing keeps the request, and the run stays due until a host finishes it.
+  await onClock(store.release(owned.id, "owner"));
+  expect(await onClock(store.getRun(owned.id))).toMatchObject({ status: "cancelling" });
+  expect(
+    (await onClock(store.dueRuns(new Date().toISOString(), 10))).map((run) => run.id),
+  ).toContain(owned.id);
+  await expect(onClock(service.resumeRun(owned.id))).rejects.toMatchObject({
+    code: "not_claimable",
+    message: `Run '${owned.id}' is cancelling and cannot be resumed.`,
+  });
+  expect(await onClock(store.claim(owned.id, "next"))).toMatchObject({ status: "cancelling" });
+
   await expect(onClock(service.cancelRun("missing"))).rejects.toMatchObject({
     code: "not_found",
     message: "No run 'missing'. Use loopy runs to list run ids.",
   });
-});
-
-test("cancelling a run cancels its pending nodes and keeps their recorded input", async () => {
-  const { service, store, root, onClock } = await fixture();
-  const run = await onClock(service.startRun("service", { name: "Hatim" }, root));
-  const at = new Date(0).toISOString();
-
-  const node = (nodeId: string) => ({
-    key: { runId: run.id, nodeId: decodeBoundary(nodeIdSchema)(nodeId), scope: [] },
-    attempt: 1,
-    maxAttempts: 2,
-    startedAt: at,
-    receipt: "none" as const,
-    inputView: { state: "available" as const, value: { nodeId } },
-  });
-
-  await onClock(store.claim(run.id, "owner"));
-  await onClock(
-    store.apply({
-      runId: run.id,
-      token: "owner",
-      effects: [
-        { kind: "write_node_run", nodeRun: { ...node("waits"), status: "waiting", wakeAt: null } },
-        { kind: "write_node_run", nodeRun: { ...node("sleeps"), status: "sleeping", wakeAt: at } },
-        {
-          kind: "write_node_run",
-          nodeRun: { ...node("done"), status: "succeeded", output: 1, endedAt: at },
-        },
-      ],
-    }),
-  );
-  await onClock(store.release(run.id, "owner"));
-  await onClock(service.cancelRun(run.id));
-
-  const nodes = await onClock(store.getNodeRuns(run.id));
-  expect(
-    nodes.map((stored) => ({
-      nodeId: String(stored.key.nodeId),
-      status: stored.status,
-      inputView: stored.inputView,
-    })),
-  ).toEqual(
-    ["waits", "sleeps", "done"].map((nodeId) => ({
-      nodeId,
-      status: nodeId === "done" ? "succeeded" : "cancelled",
-      inputView: { state: "available", value: { nodeId } },
-    })),
-  );
-  expect(nodes.find((stored) => stored.key.nodeId === "waits")).not.toHaveProperty("wakeAt");
 });
 
 test("service pages newest runs by createdAt with default and maximum page sizes", async () => {
@@ -607,34 +589,6 @@ test("putLoopy preserves every author option from graph meta", async () => {
   const saved = await onClock(registry.get("metadata"));
   expect(saved).toMatchObject({ version: 3, graph: { meta } });
   expect(saved).not.toHaveProperty("description");
-});
-
-test("service maps completion between requireRun and claim to not_claimable", async () => {
-  const { service, store, root, onClock } = await fixture();
-  const run = await onClock(service.startRun("service", { name: "Hatim" }, root));
-  const claim = store.claim.bind(store);
-  store.claim = (id, token) =>
-    Effect.gen(function* () {
-      yield* claim(id, "finisher");
-      yield* store.apply({
-        runId: id,
-        token: "finisher",
-        effects: [
-          {
-            kind: "finish_run",
-            outcome: { status: "succeeded", output: 1 },
-            at: new Date().toISOString(),
-          },
-        ],
-      });
-      yield* store.release(id, "finisher");
-
-      return yield* claim(id, token);
-    });
-  await expect(onClock(service.cancelRun(run.id))).rejects.toMatchObject({
-    code: "not_claimable",
-    message: "The run cannot be claimed in its current state.",
-  });
 });
 
 test("a global slug has one owner and runs in the requested directory", async () => {

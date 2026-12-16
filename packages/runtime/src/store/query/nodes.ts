@@ -159,7 +159,7 @@ export function readDashboardSnapshot(ctx: SqlContext, id: string) {
   // A rescue can finish successfully after a nested execution lost its receipt.
   const uncertain = ctx.db
     .query<{ found: number }, [string]>(
-      "SELECT 1 AS found FROM node_runs WHERE run_id=? AND status='failed' AND json_extract(error,'$.code')='uncertain' LIMIT 1",
+      "SELECT 1 AS found FROM node_runs WHERE run_id=? AND status IN ('failed','cancelled') AND json_extract(error,'$.code')='uncertain' LIMIT 1",
     )
     .get(id);
 

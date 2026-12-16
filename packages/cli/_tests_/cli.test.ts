@@ -324,17 +324,18 @@ test("a recorded schedule can be retired after its workspace is deleted", async 
   expect(existsSync(workspace)).toBe(false);
 });
 
-test("HTTP cancel refuses an active owner and inspect diagnoses a missing run", async () => {
+test("HTTP cancel leaves an active owner to stop the run and inspect diagnoses a missing run", async () => {
   const f = await graphFixture();
   await Effect.runPromise(
     f.store.createRun({ ...newRun(), id: "owned", slug: "compiled", workspace: f.cwd }),
   );
   await Effect.runPromise(f.store.claim("owned", "active-owner"));
   const cancelled = await cli(f, "cancel", "owned");
-  expect(cancelled.code).toBe(1);
-  expect(cancelled.stderr).toContain("owned");
+  expect(cancelled.code).toBe(0);
+  expect(object(cancelled.stdout)).toMatchObject({ status: "cancelling" });
+  expect(cancelled.stderr).toContain("Cancelling run owned. Running steps get SIGTERM");
   expect(object((await cli(f, "inspect", "owned")).stdout).run).toMatchObject({
-    status: "running",
+    status: "cancelling",
     owner: { host: expect.any(String) },
   });
   const missing = await cli(f, "inspect", "missing-run");

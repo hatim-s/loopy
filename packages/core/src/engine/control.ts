@@ -169,7 +169,9 @@ export function control(
     case "rescue": {
       const body = sequence(traversal, node.body, context);
 
-      if (body.kind !== "failed" || traversal.cancelling) {
+      // While cancelling, the handler is traversed too, so a running handler attempt is stopped
+      // and one that never started is cancelled instead of reporting the body's failure.
+      if (body.kind !== "failed") {
         return body;
       }
 

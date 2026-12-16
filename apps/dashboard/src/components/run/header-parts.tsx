@@ -2,11 +2,8 @@ import {
   canCancelRun,
   canPauseRun,
   canResumeRun,
-  cleanupRefusal,
-  type GraphView,
   type RunSnapshotView,
   type RunView,
-  runningRefusal,
 } from "@loopy/contract";
 import { useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
@@ -59,13 +56,7 @@ function CancelButton(props: {
   );
 }
 
-export function RunActions({
-  snapshot,
-  graph,
-}: {
-  snapshot: RunSnapshotView;
-  graph: GraphView | null;
-}) {
+export function RunActions({ snapshot }: { snapshot: RunSnapshotView }) {
   const { run } = snapshot;
   const navigate = useNavigate();
 
@@ -84,11 +75,6 @@ export function RunActions({
   const pending = control.isPending ? control.variables : again.isPending ? "again" : null;
   const error = control.error ?? again.error;
   const truncated = run.truncatedFields?.input !== undefined;
-
-  // An unstarted run has nothing to clean up, and a loading graph cannot refuse yet.
-  const refusal =
-    runningRefusal(snapshot.nodeRuns) ??
-    (snapshot.nodeRuns.length === 0 || graph === null ? null : cleanupRefusal(graph));
 
   const runControl = (action: ControlAction) => {
     again.reset();
@@ -119,8 +105,8 @@ export function RunActions({
         {canCancelRun(run) && (
           <CancelButton
             pending={pending === "cancel"}
-            disabled={busy || refusal !== null}
-            title={refusal ?? "Cancel this run. It cannot be resumed afterwards."}
+            disabled={busy}
+            title="Stop running steps, run finally cleanup, then end the run. It cannot be resumed afterwards."
             onConfirm={() => runControl("cancel")}
           />
         )}

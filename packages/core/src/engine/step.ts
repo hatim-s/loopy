@@ -1,5 +1,6 @@
 import { errorMessage } from "../errors";
 import type { Graph } from "../graph";
+import { nodeRunBase } from "../graph/node-run";
 import { isExecutable } from "../graph/nodes";
 import { checkOutSchema } from "../record-spec";
 import { outputError } from "./failure";
@@ -43,33 +44,29 @@ function completion(
 
   const error = event.kind === "execution_failed" ? event.error : issue && outputError(issue);
 
-  if (error) {
+  const settled = { ...nodeRunBase(previous), endedAt: event.at, receipt: "finished" as const };
+
+  // A cancelled attempt never retries. One that never started records no error.
+  if (error && previous.cancelRequested) {
+    write(
+      transition,
+      error.code === "cancelled"
+        ? { ...settled, status: "cancelled" }
+        : { ...settled, status: "cancelled", error },
+    );
+  } else if (error) {
     if (previous.attempt < previous.maxAttempts && shouldRetry(error, node.retry)) {
       write(transition, {
-        ...previous,
+        ...settled,
         status: "retrying",
         error,
-        endedAt: event.at,
         nextRetryAt: addMs(event.at, retryDelayMs(previous.attempt)),
-        receipt: "finished",
       });
     } else {
-      write(transition, {
-        ...previous,
-        status: "failed",
-        error,
-        endedAt: event.at,
-        receipt: "finished",
-      });
+      write(transition, { ...settled, status: "failed", error });
     }
   } else if (event.kind === "execution_completed") {
-    write(transition, {
-      ...previous,
-      status: "succeeded",
-      output: event.result.output,
-      endedAt: event.at,
-      receipt: "finished",
-    });
+    write(transition, { ...settled, status: "succeeded", output: event.result.output });
   }
 
   return true;
@@ -91,14 +88,14 @@ function sampled(
   // Hosts supply samples through the public reducer, so a value outside its kind's range fails.
   if (validSample(event.sample)) {
     write(transition, {
-      ...previous,
+      ...nodeRunBase(previous),
       status: "succeeded",
       output: event.sample.value,
       endedAt: event.at,
     });
   } else {
     write(transition, {
-      ...previous,
+      ...nodeRunBase(previous),
       status: "failed",
       endedAt: event.at,
       error: { code: "validation", message: `Invalid ${node.kind} sample.` },
@@ -146,10 +143,15 @@ function settle(graph: Graph, transition: Transition, event: EngineEvent): boole
       const previous = findNodeRun(transition.state.nodeRuns, event.executionKey);
 
       if (previous?.status === "running" && previous.attempt === event.attempt) {
-        write(transition, { ...previous, status: "rate_limited", nextRetryAt: event.retryAt });
+        write(transition, {
+          ...nodeRunBase(previous),
+          status: "rate_limited",
+          nextRetryAt: event.retryAt,
+        });
       }
 
-      return false;
+      // A cancelling run cancels the node in this turn instead of waiting for its retry.
+      return transition.state.cancelling;
     }
 
     case "execution_completed":
@@ -173,6 +175,10 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent) {
     settledEffectCount: 0,
   };
 
+  if (event.kind === "cancel_requested") {
+    transition.state.cancelling = true;
+  }
+
   try {
     const advance = settle(graph, transition, event);
     transition.settledEffectCount = transition.effects.length;
@@ -187,7 +193,7 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent) {
         transition,
         at: event.at,
         rehydrate: event.kind === "run_started",
-        cancelling: event.kind === "cancel_requested",
+        cancelling: transition.state.cancelling,
       },
       graph.entry,
     );
@@ -210,7 +216,11 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent) {
         finish(transition, { status: "cancelled" }, event.at);
         break;
       case "pending":
-        suspend(transition);
+        // A cancelling run keeps its lease so no host loses the request while cleanup waits.
+        if (!transition.state.cancelling) {
+          suspend(transition);
+        }
+
         break;
     }
   } catch (cause) {

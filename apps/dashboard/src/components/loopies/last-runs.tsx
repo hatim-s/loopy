@@ -12,6 +12,7 @@ const FILL = {
   queued: "bg-[var(--chart-live)]",
   suspended: "bg-attention",
   pausing: "bg-active",
+  cancelling: "bg-active",
   paused: "bg-neutral",
 } satisfies Record<RunView["status"], string>;
 

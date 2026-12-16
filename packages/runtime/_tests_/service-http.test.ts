@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
 import { StorageError } from "@loopy/core";
-import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { Registry } from "../src/local/registry";
 import { makeLocalService } from "../src/local/service";
 import { makeService, ServiceError } from "../src/service";
@@ -149,75 +149,6 @@ test("successful cancellation commits and releases ownership", async () => {
   expect((await f.request(`/runs/${run.id}/cancel`, { method: "POST" })).status).toBe(409);
 });
 
-for (const failApply of [false, true]) {
-  test(`cancellation retains release failure with apply failure ${failApply}`, async () => {
-    const f = await fixture();
-    const run = await Effect.runPromise(f.service.startRun("workflow", {}, f.root));
-
-    const releaseError = new StorageError({
-      operation: "release",
-      reason: "unavailable",
-      cause: new Error("private release"),
-    });
-
-    const applyError = new StorageError({
-      operation: "apply",
-      reason: "unavailable",
-      cause: new Error("private apply"),
-    });
-
-    f.store.release = () => Effect.fail(releaseError);
-
-    if (failApply) {
-      f.store.apply = () => Effect.fail(applyError);
-    }
-
-    const response = await f.request(`/runs/${run.id}/cancel`, { method: "POST" });
-    expect(response.status).toBe(500);
-    expect(await response.text()).not.toContain("private");
-    expect(f.causes).toHaveLength(1);
-    const failures = f.causes[0]!.reasons.filter(Cause.isFailReason).map((reason) => reason.error);
-    const released = { _tag: "LeaseReleaseFailed", runId: run.id, cause: releaseError };
-    expect(failures).toMatchObject(failApply ? [applyError, released] : [released]);
-  });
-}
-
-test("interruption after claim releases once after use stops and never persists cancellation", async () => {
-  const f = await fixture();
-  const run = await Effect.runPromise(f.service.startRun("workflow", {}, f.root));
-  let stopped = false;
-  let releases = 0;
-  const release = f.store.release.bind(f.store);
-  await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const entered = yield* Deferred.make<void>();
-        f.store.apply = () =>
-          Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Effect.never),
-            Effect.ensuring(
-              Effect.sync(() => {
-                stopped = true;
-              }),
-            ),
-          );
-        f.store.release = (id, token) =>
-          Effect.sync(() => {
-            expect(stopped).toBe(true);
-            releases++;
-          }).pipe(Effect.andThen(release(id, token)));
-        const fiber = yield* Effect.forkChild(f.service.cancelRun(run.id));
-        yield* Deferred.await(entered);
-        yield* Fiber.interrupt(fiber);
-      }),
-    ),
-  );
-  expect(releases).toBe(1);
-  const persisted = await Effect.runPromise(f.store.getRun(run.id));
-  expect(persisted?.status).not.toBe("cancelled");
-  expect(persisted?.owner).toBeUndefined();
-});
-
 test("response contract defects report full Causes once and remain private", async () => {
   const f = await fixture({ concurrency: NaN });
   const response = await f.request("/daemon");
@@ -237,7 +168,7 @@ test("response contract defects report full Causes once and remain private", asy
   expect(body).not.toContain(f.home);
 });
 
-test("an unfinished execution rejects cancellation before ownership changes", async () => {
+test("HTTP cancel of a run with an unfinished execution leaves it cancelling for the next host", async () => {
   const f = await fixture();
   const run = await Effect.runPromise(f.service.startRun("workflow", {}, f.root));
   await Effect.runPromise(f.store.claim(run.id, "worker"));
@@ -261,12 +192,12 @@ test("an unfinished execution rejects cancellation before ownership changes", as
     }),
   );
   await Effect.runPromise(f.store.release(run.id, "worker"));
-  const before = await Effect.runPromise(f.store.dashboardSnapshot(run.id));
-  await expect(Effect.runPromise(f.service.cancelRun(run.id))).rejects.toMatchObject({
-    code: "not_claimable",
-    message: "This run has an unfinished execution. Resume it before cancelling.",
-  });
-  expect(await Effect.runPromise(f.store.dashboardSnapshot(run.id))).toEqual(before);
+  const response = await f.request(`/runs/${run.id}/cancel`, { method: "POST" });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: "cancelling", owner: null });
+  // The store records the request; the node is left for a host to reconcile and stop.
+  expect((await Effect.runPromise(f.store.getNodeRuns(run.id)))[0]?.status).toBe("running");
+  expect((await f.request(`/runs/${run.id}/pause`, { method: "POST" })).status).toBe(409);
 });
 
 test("service and HTTP secret lists retain the store receiver and expose names only", async () => {

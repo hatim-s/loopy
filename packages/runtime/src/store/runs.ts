@@ -47,7 +47,12 @@ export function requireOwner(ctx: SqlContext, runId: string, token: string): Run
 type HeldBy = { host: string | null; pid: number | null; heartbeatAt: string };
 
 function canLoseOwner(status: RunRecord["status"]) {
-  return status === "running" || status === "suspended" || status === "pausing";
+  return (
+    status === "running" ||
+    status === "suspended" ||
+    status === "pausing" ||
+    status === "cancelling"
+  );
 }
 
 // An owner the policy knows to be live keeps its lease however late its heartbeat, as the daemon
@@ -143,7 +148,8 @@ export function claimRun(write: SqlWrite, runId: string, token: string): RunReco
 
   const claimed = write.db
     .query(
-      "UPDATE runs SET owner_token=?,owner_pid=?,owner_host=?,heartbeat_at=?,updated_at=?,status='running',wake_at=NULL WHERE id=? AND owner_token IS NULL AND status IN ('queued','suspended','running')",
+      // A cancelling run stays cancelling, so its new owner stops the run instead of resuming it.
+      "UPDATE runs SET owner_token=?,owner_pid=?,owner_host=?,heartbeat_at=?,updated_at=?,status=CASE status WHEN 'cancelling' THEN 'cancelling' ELSE 'running' END,wake_at=NULL WHERE id=? AND owner_token IS NULL AND status IN ('queued','suspended','running','cancelling')",
     )
     .run(token, write.owner.identity.pid, write.owner.identity.host, write.at, write.at, runId);
 
@@ -169,6 +175,11 @@ export function wakeRun(write: SqlWrite, runId: string, at: string): WakeError |
 
   if (!row) {
     return "not_found";
+  }
+
+  // A cancelling run is already due. Resuming it would only report a success that cannot happen.
+  if (row.status === "cancelling") {
+    return "not_claimable";
   }
 
   if (row.owner_token !== null) {
@@ -241,7 +252,7 @@ export function finishRun(
 ): void {
   write.db
     .query(
-      "UPDATE runs SET status=?,output_json=?,error=?,wake_at=NULL,updated_at=? WHERE id=? AND owner_token=? AND status='running'",
+      "UPDATE runs SET status=?,output_json=?,error=?,wake_at=NULL,updated_at=? WHERE id=? AND owner_token=? AND status IN ('running','cancelling')",
     )
     .run(
       outcome.status,
@@ -262,14 +273,14 @@ export function readDueRuns(ctx: SqlContext, now: string, limit: number): RunRec
   const unowned = ctx.db
     .query<DueRow, [string, number]>(
       `SELECT rowid AS position,* FROM runs WHERE owner_token IS NULL AND
-    (status IN ('queued','running') OR (status='suspended' AND wake_at<=?))
+    (status IN ('queued','running','cancelling') OR (status='suspended' AND wake_at<=?))
     ORDER BY created_at,rowid LIMIT ?`,
     )
     .all(utc(now), limit);
 
   const stale = ctx.db
     .query<DueRow, []>(
-      "SELECT rowid AS position,* FROM runs WHERE owner_token IS NOT NULL AND status IN ('running','suspended')",
+      "SELECT rowid AS position,* FROM runs WHERE owner_token IS NOT NULL AND status IN ('running','suspended','cancelling')",
     )
     .all()
     .filter((row) => isStale(ctx, row, Date.parse(now)));
@@ -300,7 +311,7 @@ export function readRunningCount(ctx: SqlContext): number {
   return (
     ctx.db
       .query<{ count: number }, []>(
-        "SELECT COUNT(*) AS count FROM runs WHERE status IN ('running','pausing')",
+        "SELECT COUNT(*) AS count FROM runs WHERE status IN ('running','pausing','cancelling')",
       )
       .get()?.count ?? 0
   );

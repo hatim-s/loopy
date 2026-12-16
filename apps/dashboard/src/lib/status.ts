@@ -36,6 +36,7 @@ export const STATUS = {
   sleeping: { tone: "warn", glyph: "hourglass", word: "Sleeping" },
   suspended: { tone: "neutral", glyph: "paused", word: "Suspended" },
   pausing: { tone: "blue", glyph: "running", word: "Pausing" },
+  cancelling: { tone: "blue", glyph: "running", word: "Cancelling" },
   rate_limited: { tone: "warn", glyph: "hourglass", word: "Rate limited" },
   retrying: { tone: "warn", glyph: "retrying", word: "Retrying" },
   active: { tone: "ok", glyph: "active", word: "Active" },
@@ -132,7 +133,7 @@ export function finishedCount(counts: StatusCounts): number {
 }
 
 export function inFlightCount(counts: StatusCounts): number {
-  return counts.queued + counts.running + counts.suspended + counts.pausing;
+  return counts.queued + counts.running + counts.suspended + counts.pausing + counts.cancelling;
 }
 
 export function successRate(counts: StatusCounts): number | null {

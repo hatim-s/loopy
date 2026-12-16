@@ -51,8 +51,41 @@ function dispatch(traversal: Traversal, execution: Execution<ExecutableNode>): T
     run.inputView = inputView;
   }
 
+  // A rehydrated attempt that cancellation targets is dispatched again only to reconcile it.
+  if (traversal.cancelling && previous?.status === "running") {
+    run.cancelRequested = true;
+  }
+
   write(transition, run);
   transition.effects.push({ kind: "dispatch", executionKey: key, attempt: run.attempt, spec });
+
+  return { kind: "pending" };
+}
+
+/**
+ * Asks the host to stop a running attempt. The node stays running until the attempt settles, so
+ * enclosing finally cleanup starts only after the step has stopped.
+ */
+function abort(
+  traversal: Traversal,
+  execution: Execution<ExecutableNode>,
+  previous: Extract<NodeRun, { status: "running" }>,
+): TraversalResult {
+  const { transition } = traversal;
+
+  if (traversal.rehydrate) {
+    dispatch(traversal, execution);
+  } else if (previous.cancelRequested) {
+    return { kind: "pending" };
+  } else {
+    write(transition, { ...previous, cancelRequested: true });
+  }
+
+  transition.effects.push({
+    kind: "abort",
+    executionKey: execution.key,
+    attempt: previous.attempt,
+  });
 
   return { kind: "pending" };
 }
@@ -146,7 +179,9 @@ export function invoke(
   const { transition, at } = traversal;
 
   if (traversal.cancelling) {
-    return { kind: "cancelled" };
+    return (node.kind === "code" || node.kind === "command") && previous?.status === "running"
+      ? abort(traversal, { ...execution, node }, previous)
+      : { kind: "cancelled" };
   }
 
   if (

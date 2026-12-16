@@ -31,6 +31,12 @@ export class OwnershipError extends Data.TaggedError("OwnershipError")<{ readonl
 
 export type WakeError = "not_found" | "owned_elsewhere" | "not_claimable";
 
+/** A cancelled run finished at once. A cancelling run waits for a host to stop its attempts. */
+export type CancelRequest =
+  | { kind: "cancelled" }
+  | { kind: "cancelling" }
+  | { kind: "rejected"; code: WakeError };
+
 export type WaitResolution =
   | { kind: "resolved"; runId: string }
   | { kind: "rejected"; code: "unknown_hook" | "bad_request"; message: string };
@@ -54,6 +60,11 @@ export interface Store {
   }): Effect.Effect<WaitResolution, StorageError>;
   wakeRun(runId: string, at: string): Effect.Effect<WakeError | undefined, StorageError>;
   pauseRun(runId: string): Effect.Effect<WakeError | undefined, StorageError>;
+  /**
+   * Cancels a run that never started, or marks any other unfinished run `cancelling` for a host
+   * to stop its attempts and run finally cleanup. Repeating the request changes nothing.
+   */
+  requestCancel(runId: string): Effect.Effect<CancelRequest, StorageError>;
   recoverPauses(): Effect.Effect<void, StorageError>;
   oldestEventSequence(): Effect.Effect<number | undefined, StorageError>;
   transactionEvents(txn: string, after: number): Effect.Effect<RuntimeEvent[], StorageError>;
@@ -86,9 +97,11 @@ export interface Store {
     runId: string;
     token: string;
     effects: StoreEffect[];
-    /** A local turn may commit only this prefix when a pause wins the write race. */
+    /** A local turn may commit only this prefix when a pause or cancel wins the write race. */
     settleCount?: number;
-  }): Effect.Effect<"applied" | "pausing", StorageError | OwnershipError>;
+    /** The turn saw the run cancelling. A turn that did not commits only its settlement. */
+    cancelling?: boolean;
+  }): Effect.Effect<"applied" | "pausing" | "cancelling", StorageError | OwnershipError>;
   /** Appends a batch to an admitted attempt while its owner still holds the run. */
   appendAttemptLogs(batch: {
     executionKey: ExecutionKey;

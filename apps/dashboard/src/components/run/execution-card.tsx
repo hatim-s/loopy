@@ -47,7 +47,7 @@ export function ExecutionCard(props: {
           {"endedAt" in execution ? "" : " so far"}
         </span>
       </header>
-      {"error" in execution && (
+      {"error" in execution && execution.error !== undefined && (
         <pre
           role="alert"
           className="mx-3 mb-2 max-h-48 overflow-auto rounded-control bg-danger-soft px-2.5 py-2 font-mono text-xs whitespace-pre-wrap text-danger"

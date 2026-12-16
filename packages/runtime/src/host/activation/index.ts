@@ -15,6 +15,21 @@ export type ActivationOptions = {
   stopping?: Deferred.Deferred<void>;
 };
 
+/**
+ * The event to retry after a cancel fenced a turn; the retry reads the cancel from the run's
+ * status. A fenced first turn retries as run_started, so it still dispatches its rehydrated
+ * attempts for reconciliation.
+ */
+function afterCancelFence(fenced: EngineEvent) {
+  return Effect.map(
+    clockIso,
+    (at): EngineEvent =>
+      fenced.kind === "run_started"
+        ? { kind: "run_started", at }
+        : { kind: "cancel_requested", at },
+  );
+}
+
 function drive(options: ActivationOptions, turn: TurnOptions) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -31,10 +46,20 @@ function drive(options: ActivationOptions, turn: TurnOptions) {
           Effect.scoped(
             Effect.gen(function* () {
               while (true) {
-                const { disposition, work: next, deadline } = yield* commitTurn(turn, event);
+                const {
+                  disposition,
+                  work: next,
+                  deadline,
+                  cancelling,
+                } = yield* commitTurn(turn, event);
 
                 if (disposition.kind === "finished") {
                   return disposition.outcome;
+                }
+
+                if (disposition.kind === "cancelling") {
+                  event = yield* afterCancelFence(event);
+                  continue;
                 }
 
                 if (disposition.kind === "suspended") {
@@ -47,6 +72,11 @@ function drive(options: ActivationOptions, turn: TurnOptions) {
                 // A stopping host persists completions but dispatches nothing new. A node this
                 // turn wrote as running is dispatched for the first time by the next host.
                 if (disposition.kind === "pausing" || stopping) {
+                  yield* work.dispatch(
+                    next.filter((item) => item.kind === "abort"),
+                    null,
+                  );
+
                   if (!(yield* work.hasAdmittedWork)) {
                     return {
                       status: disposition.kind === "pausing" ? "paused" : "released",
@@ -56,7 +86,8 @@ function drive(options: ActivationOptions, turn: TurnOptions) {
                   yield* work.dispatch(next, deadline);
                 }
 
-                event = yield* work.next;
+                // A cancelling run never suspends, so it may wait here with nothing in flight.
+                event = yield* work.next(cancelling);
               }
             }),
           ),

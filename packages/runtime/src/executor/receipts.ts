@@ -8,6 +8,7 @@ import {
   LOCAL_MAX_REQUEST_BYTES,
 } from "@loopy/contract";
 import {
+  type ExecutionError,
   type ExecutionKey,
   type ExecutionResult,
   ExecutorError,
@@ -114,6 +115,12 @@ function receiptChange(directory: string) {
 }
 
 /** Only the claiming child finishes live work. A parent confirms death and rereads first. */
+const WORKER_LOST: ExecutionError = {
+  code: "uncertain",
+  message:
+    "Executor stopped with an unfinished receipt. Inspect the workspace before starting a new run.",
+};
+
 export class FilesystemReceipts {
   constructor(private readonly home: string) {}
 
@@ -186,9 +193,11 @@ export class FilesystemReceipts {
     return value;
   });
 
+  /** Seals a started receipt whose worker died with `seal`, by default the uncertain message. */
   reconcile = Effect.fn("FilesystemReceipts.reconcile")(function* (
     this: FilesystemReceipts,
     identity: AttemptIdentity,
+    seal: ExecutionError = WORKER_LOST,
   ) {
     const receipt = yield* this.read(identity);
 
@@ -206,13 +215,10 @@ export class FilesystemReceipts {
       return observed;
     }
 
+    // A copy, so a caller that changes this result cannot change the seal for later attempts.
     const result: ExecutionResult = {
       kind: "failed",
-      error: {
-        code: "uncertain",
-        message:
-          "Executor stopped with an unfinished receipt. Inspect the workspace before starting a new run.",
-      },
+      error: { ...seal },
       exitCode: null,
       logs: [],
     };

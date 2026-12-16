@@ -198,7 +198,9 @@ test("contract routes start, snapshot, resume and cancel without exposing owner 
     await Effect.runPromise(store.claim(String(initial.id), "private-fencing-token"));
     const owned = await (await request(`/runs/${initial.id}`)).text();
     expect(owned).not.toContain("private-fencing-token");
-    expect((await request(`/runs/${initial.id}/cancel`, null)).status).toBe(409);
+    const cancel = await request(`/runs/${initial.id}/cancel`, null);
+    expect(cancel.status).toBe(200);
+    expect(await cancel.text()).not.toContain("private-fencing-token");
   } finally {
     await Effect.runPromise(store.close());
   }

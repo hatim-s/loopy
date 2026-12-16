@@ -1,33 +1,20 @@
-import { dirname } from "node:path";
 import {
-  type AttemptLog,
   attemptBudgetMs,
   type ExecutionKey,
   type ExecutionResult,
   type ExecutionSpec,
   type Executor,
   ExecutorError,
+  isCancelRequest,
   type PublishAttemptLogs,
   specBundles,
 } from "@loopy/core";
-import { type Cause, Duration, Effect, Fiber, Queue } from "effect";
-import {
-  aborted,
-  type CaptureOutput,
-  KILL_GRACE_MS,
-  SecretStore,
-  spawnCaptured,
-  workspaceRefusal,
-} from "../os";
+import { Duration, Effect } from "effect";
+import { aborted, SecretStore, workspaceRefusal } from "../os";
 import { DIAGNOSTIC_TAIL_CHARS } from "./protocol";
 import { FilesystemReceipts } from "./receipts";
-import {
-  MAX_WORKER_OUTPUT_BYTES,
-  type WorkerOptions,
-  type WorkerRequest,
-  workerFailure,
-  workerLog,
-} from "./worker-protocol";
+import { launchWorker, streamWorker } from "./worker-launch";
+import { type WorkerOptions, type WorkerRequest, workerFailure } from "./worker-protocol";
 import { LIVE_WORKER } from "./worker-snapshot";
 
 type Options = Pick<WorkerOptions, "home" | "workspace" | "mode"> & {
@@ -38,8 +25,6 @@ type Options = Pick<WorkerOptions, "home" | "workspace" | "mode"> & {
   worker?: string;
 };
 
-type WorkerLimits = { signal: AbortSignal; timeoutMs: number };
-
 // Retrying cannot fix these, and a retried infrastructure error would hold the run silently.
 const refused = (message: string): ExecutionResult => ({
   kind: "failed",
@@ -47,6 +32,22 @@ const refused = (message: string): ExecutionResult => ({
   exitCode: null,
   logs: [],
 });
+
+// A new object per call, so a caller that changes its result cannot change the next one.
+function notStarted(): ExecutionResult {
+  return {
+    kind: "failed",
+    error: { code: "cancelled", message: "Cancelled before the step started." },
+    exitCode: null,
+    logs: [],
+  };
+}
+
+const CANCELLED_WHILE_RUNNING = {
+  code: "uncertain",
+  message:
+    "Cancelled while running. The step may have had side effects. Inspect the workspace before running it again.",
+} as const;
 
 function waitForAbort(signal: AbortSignal) {
   return Effect.callback<never, ExecutorError>((resume) => {
@@ -63,101 +64,6 @@ function waitForAbort(signal: AbortSignal) {
 
     return Effect.sync(() => signal.removeEventListener("abort", stop));
   });
-}
-
-function launchWorker(
-  worker: string,
-  request: WorkerRequest,
-  limits: WorkerLimits,
-  onOutput?: CaptureOutput,
-) {
-  return spawnCaptured(
-    {
-      program: process.execPath,
-      args: ["--no-env-file", worker],
-      cwd: dirname(worker),
-      env: request.options.mode === "full" ? process.env : { PATH: process.env.PATH },
-      stdin: JSON.stringify(request),
-    },
-    {
-      ...limits,
-      maxOutputBytes: MAX_WORKER_OUTPUT_BYTES,
-      // Let the worker escalate its own process group and persist its receipt first.
-      killGraceMs: KILL_GRACE_MS * 2,
-      onOutput,
-    },
-  ).pipe(
-    Effect.map((output) => ({ kind: "output" as const, output })),
-    Effect.catchTag("CommandExecutionError", (cause) =>
-      Effect.succeed({ kind: "failure" as const, cause, output: cause.output }),
-    ),
-  );
-}
-
-function readWorkerLogs(offer: (log: AttemptLog) => void): CaptureOutput {
-  const decoder = new TextDecoder("utf-8");
-  let pending = "";
-  let stopped = false;
-
-  return (stream, bytes) => {
-    if (stream !== "stdout" || stopped) {
-      return;
-    }
-
-    const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
-
-    pending = lines.pop() ?? "";
-
-    for (const line of lines) {
-      const log = workerLog(line);
-
-      // A terminal error frame or invalid record ends live delivery. The receipt fills any gap.
-      if (!log) {
-        stopped = true;
-        pending = "";
-
-        return;
-      }
-
-      offer(log);
-    }
-  };
-}
-
-function streamWorker(
-  worker: string,
-  request: WorkerRequest,
-  limits: WorkerLimits,
-  publish: PublishAttemptLogs,
-) {
-  return Effect.scoped(
-    Effect.gen(function* () {
-      // The capture limit bounds queued records while the store is slower than the worker pipe.
-      const queue = yield* Queue.unbounded<AttemptLog, Cause.Done>();
-      const read = readWorkerLogs((log) => Queue.offerUnsafe(queue, log));
-
-      const child = yield* launchWorker(worker, request, limits, read).pipe(
-        Effect.ensuring(Queue.end(queue)),
-        Effect.forkScoped,
-      );
-
-      let index = 0;
-
-      yield* Effect.forever(
-        Effect.gen(function* () {
-          const logs = yield* Queue.takeAll(queue);
-          yield* publish(index, logs);
-          index += logs.length;
-        }),
-      ).pipe(
-        Effect.catchTag("Done", () => Effect.void),
-        // Completed receipts remain authoritative if a live store write fails.
-        Effect.catchTag("ExecutorError", () => Effect.void),
-      );
-
-      return yield* Fiber.join(child);
-    }),
-  );
 }
 
 export class LocalExecutor implements Executor {
@@ -192,8 +98,14 @@ export class LocalExecutor implements Executor {
       return previous.result;
     }
 
+    // An attempt started by an earlier daemon is waited for even on cancel: its worker's PID may
+    // have been reused, so it is never signalled from here.
     if (previous.kind === "started") {
       return (yield* this.receipts.settle(identity)).result;
+    }
+
+    if (isCancelRequest(signal)) {
+      return notStarted();
     }
 
     if (signal.aborted) {
@@ -242,12 +154,20 @@ export class LocalExecutor implements Executor {
           Effect.mapError((cause) => new ExecutorError({ operation: "secret", cause })),
           Effect.raceFirst(waitForAbort(signal)),
           Effect.timeoutOrElse({ duration: budget, orElse: expired }),
+          Effect.catchIf(
+            () => isCancelRequest(signal),
+            () => Effect.succeed({ kind: "cancelled" as const }),
+          ),
           Effect.timed,
         )
       : Effect.succeed([Duration.zero, { kind: "resolved" as const, env: {} }] as const);
 
     if (resolved.kind === "missing") {
       return refused(resolved.message);
+    }
+
+    if (resolved.kind === "cancelled") {
+      return notStarted();
     }
 
     const { env } = resolved;
@@ -270,6 +190,19 @@ export class LocalExecutor implements Executor {
     const completed = yield* onLogs
       ? streamWorker(worker, request, { signal, timeoutMs }, onLogs)
       : launchWorker(worker, request, { signal, timeoutMs });
+
+    // The worker group was signalled and has exited. Its receipt says how far the step got.
+    if (isCancelRequest(signal)) {
+      const receipt = yield* this.receipts.reconcile(identity, CANCELLED_WHILE_RUNNING);
+
+      if (receipt.kind === "finished") {
+        return receipt.receipt.result;
+      }
+
+      return receipt.kind === "none"
+        ? notStarted()
+        : (yield* this.receipts.settle(identity)).result;
+    }
 
     const receipt = yield* this.receipts.reconcile(identity);
 

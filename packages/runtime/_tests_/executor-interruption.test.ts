@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ExecutionSpec } from "@loopy/core";
+import { ExecutionCancelled, type ExecutionSpec } from "@loopy/core";
 import { Cause, Effect, Fiber, Schema } from "effect";
 import { ExecutionWorker } from "../src/executor/execution";
 import { FilesystemReceipts } from "../src/executor/receipts";
 import { commandSpec, fixture } from "./fixtures/executor";
+import { heldStep, markedProcesses, waitForMarkedExit } from "./fixtures/held-step";
 import { onCleanup } from "./fixtures/test-scope";
 import { waitForExit, waitForFile } from "./fixtures/wait";
 
@@ -271,4 +272,40 @@ test("aborted command with failed cleanup preserves both causes and never finish
       await rm(scratch, { recursive: true, force: true });
     }
   }
+});
+
+test("a cancel request before launch runs nothing, and one while running seals the attempt once", async () => {
+  const f = await fixture();
+  // Counts its runs, so a replay would show.
+  const held = heldStep('require("node:fs").appendFileSync("runs", "x");');
+  const spec = commandSpec([process.execPath, "-e", held.program]);
+
+  const early = new AbortController();
+  early.abort(new ExecutionCancelled());
+  expect(await Effect.runPromise(f.executor.execute(f.key, 1, spec, early.signal))).toMatchObject({
+    kind: "failed",
+    error: { code: "cancelled" },
+  });
+  expect(await Effect.runPromise(f.receipts.read(f.identity))).toBeNull();
+
+  const controller = new AbortController();
+  const running = Effect.runPromise(f.executor.execute(f.key, 1, spec, controller.signal));
+  await waitForFile(join(f.workspace, "held"));
+  expect(markedProcesses(held.marker)).not.toHaveLength(0);
+  controller.abort(new ExecutionCancelled());
+
+  const result = await running;
+  expect(result).toMatchObject({
+    kind: "failed",
+    error: { code: "uncertain", message: expect.stringContaining("Cancelled while running.") },
+  });
+  await waitForMarkedExit(held.marker);
+
+  // The sealed receipt answers every later call, so the step never runs twice.
+  const again = await Effect.runPromise(
+    f.executor.execute(f.key, 1, spec, new AbortController().signal),
+  );
+
+  expect(again).toEqual(result);
+  expect(await readFile(join(f.workspace, "runs"), "utf8")).toBe("x");
 });

@@ -21,7 +21,12 @@ const base = struct({
 });
 
 export const nodeRunSchema = Schema.Union([
-  struct({ ...base.fields, status: Schema.Literal("running") }),
+  struct({
+    ...base.fields,
+    status: Schema.Literal("running"),
+    // The run is cancelling and the host was asked to stop this attempt.
+    cancelRequested: Schema.optional(Schema.Literal(true)),
+  }),
   struct({
     ...base.fields,
     status: Schema.Literal("succeeded"),
@@ -47,7 +52,13 @@ export const nodeRunSchema = Schema.Union([
     wakeAt: Schema.NullOr(Schema.String),
   }),
   struct({ ...base.fields, status: Schema.Literal("sleeping"), wakeAt: Schema.String }),
-  struct({ ...base.fields, status: Schema.Literal("cancelled"), endedAt: Schema.String }),
+  struct({
+    ...base.fields,
+    status: Schema.Literal("cancelled"),
+    endedAt: Schema.String,
+    // Present when cancellation stopped an attempt that may have run.
+    error: Schema.optional(executionErrorSchema),
+  }),
   struct({ ...base.fields, status: Schema.Literal("queued") }),
   struct({ ...base.fields, status: Schema.Literal("skipped"), endedAt: Schema.String }),
   struct({ ...base.fields, status: Schema.Literal("rate_limited"), nextRetryAt: Schema.String }),
@@ -63,23 +74,7 @@ export const NODE_RUN_STATUSES = nodeRunSchema.members.map(
 
 const BASE_FIELDS = Struct.keys(base.fields);
 
-/**
- * The cancelled form of a node run that is pending, or null for one that is running or already
- * finished. A running execution must settle first, and a finished one keeps its outcome.
- */
-export function cancelledNodeRun(node: NodeRun, at: string): NodeRun | null {
-  switch (node.status) {
-    case "waiting":
-    case "sleeping":
-    case "retrying":
-    case "rate_limited":
-    case "queued":
-      return { ...Struct.pick(node, BASE_FIELDS), status: "cancelled", endedAt: at };
-    case "running":
-    case "succeeded":
-    case "failed":
-    case "cancelled":
-    case "skipped":
-      return null;
-  }
+/** The fields every status shares, for writing a node run in another status. */
+export function nodeRunBase(node: NodeRun): Pick<NodeRun, (typeof BASE_FIELDS)[number]> {
+  return Struct.pick(node, BASE_FIELDS);
 }

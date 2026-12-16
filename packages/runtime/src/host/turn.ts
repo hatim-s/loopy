@@ -19,11 +19,13 @@ import { Effect } from "effect";
 
 export type Dispatch = Extract<EngineEffect, { kind: "dispatch" }>;
 
-export type HostWork = Extract<EngineEffect, { kind: "dispatch" | "sample" }>;
+export type HostWork = Extract<EngineEffect, { kind: "dispatch" | "sample" | "abort" }>;
 
 type TurnDisposition =
   | { kind: "active" }
   | { kind: "pausing" }
+  /** A cancel request landed after this turn read the run, so only its settlement committed. */
+  | { kind: "cancelling" }
   | { kind: "suspended" }
   | { kind: "finished"; outcome: RunOutcome };
 
@@ -39,9 +41,13 @@ export function commitTurn(options: TurnOptions, event: EngineEvent) {
   return Effect.gen(function* () {
     const { store, graph, runId, token, input } = options;
 
+    const run = yield* store.getRun(runId);
+
     const transition = step(
       graph,
-      initialState(runId, input, yield* store.getNodeRuns(runId)),
+      initialState(runId, input, yield* store.getNodeRuns(runId), {
+        cancelling: run?.status === "cancelling",
+      }),
       event,
     );
 
@@ -49,7 +55,7 @@ export function commitTurn(options: TurnOptions, event: EngineEvent) {
     const work: HostWork[] = [];
 
     for (const effect of transition.effects) {
-      if (effect.kind === "dispatch" || effect.kind === "sample") {
+      if (effect.kind === "dispatch" || effect.kind === "sample" || effect.kind === "abort") {
         work.push(effect);
       } else {
         effects.push(effect);
@@ -61,10 +67,16 @@ export function commitTurn(options: TurnOptions, event: EngineEvent) {
       token,
       effects,
       settleCount: transition.settledEffectCount,
+      cancelling: transition.state.cancelling,
     });
 
-    if (applied === "pausing") {
-      return { disposition: { kind: "pausing" }, work: [], deadline: null } as const;
+    if (applied !== "applied") {
+      return {
+        disposition: { kind: applied },
+        work: [],
+        deadline: null,
+        cancelling: false,
+      } as const;
     }
 
     const disposition: TurnDisposition =
@@ -74,12 +86,18 @@ export function commitTurn(options: TurnOptions, event: EngineEvent) {
           ? { kind: "suspended" }
           : { kind: "active" };
 
-    return { disposition, work, deadline: nextDeadline(transition.state.nodeRuns) };
+    return {
+      disposition,
+      work,
+      deadline: nextDeadline(transition.state.nodeRuns),
+      cancelling: transition.state.cancelling,
+    };
   });
 }
 
+/** An abort shares the id of the dispatch it stops. */
 export function workId(work: HostWork): string {
-  return `${executionKeyString(work.executionKey)}/${work.kind === "dispatch" ? work.attempt : "sample"}`;
+  return `${executionKeyString(work.executionKey)}/${work.kind === "sample" ? "sample" : work.attempt}`;
 }
 
 export function sampleEvent(work: Extract<HostWork, { kind: "sample" }>, at: string): EngineEvent {

@@ -27,12 +27,14 @@ type Options = {
 function failPreparation(store: Store, run: RunRecord, preparation: PreparationError) {
   const outcome: RunOutcome = { status: "failed", error: errorMessage(preparation.cause) };
 
-  return withLease(store, run.id, (token) =>
+  return withLease(store, run.id, (token, claimed) =>
     Effect.flatMap(clockIso, (at) =>
       store.apply({
         runId: run.id,
         token,
         effects: [{ kind: "finish_run", outcome, at }],
+        // A cancelling run cannot be stopped without its graph, so it fails with the diagnostic.
+        cancelling: claimed.status === "cancelling",
       }),
     ),
   );

@@ -146,7 +146,6 @@ function Workspace(props: {
     <>
       <RunHeader
         snapshot={snapshot}
-        graph={graph.graph}
         olderThanLatest={latest.state === "ready" && latest.data.revision !== graph.revision}
         now={now}
         onShowFailure={failed ? () => select(failed.id) : null}
@@ -213,13 +212,7 @@ function RunPage() {
           graph.state === "error" ? (
             // A missing revision must not hide the run itself.
             <>
-              <RunHeader
-                snapshot={run}
-                graph={null}
-                olderThanLatest={false}
-                now={now}
-                onShowFailure={null}
-              />
+              <RunHeader snapshot={run} olderThanLatest={false} now={now} onShowFailure={null} />
               <ErrorBanner error={graph.error} />
             </>
           ) : (

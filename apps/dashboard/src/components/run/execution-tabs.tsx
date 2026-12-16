@@ -108,7 +108,7 @@ export function AttemptsTab({
                       {"endedAt" in attempt && `, ${elapsed(nodeElapsed(attempt, now))}`}
                     </span>
                   </span>
-                  {"error" in attempt && (
+                  {"error" in attempt && attempt.error !== undefined && (
                     <p className="mt-1 font-mono whitespace-pre-wrap text-danger">
                       {attempt.error.code}: {attempt.error.message}
                     </p>

@@ -76,7 +76,9 @@ export const makeDaemon = (options: DaemonOptions) =>
       if (
         events.some((event) =>
           event.entity === "run"
-            ? event.kind === "woken" ||
+            ? // An unowned cancelling run is due at once, as a paused run is not.
+              event.kind === "woken" ||
+              event.kind === "cancel_requested" ||
               (event.kind === "created" && event.record.status === "queued")
             : event.entity === "schedule" && event.kind === "saved",
         )

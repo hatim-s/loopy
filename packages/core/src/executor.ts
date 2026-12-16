@@ -55,6 +55,8 @@ const EXECUTION_ERROR_CODES = [
   "validation",
   "output_limit",
   "uncertain",
+  // The run was cancelled before the attempt's worker claimed a receipt, so nothing ran.
+  "cancelled",
 ] as const;
 
 export const executionErrorSchema = struct({
@@ -97,7 +99,12 @@ export const receiptSchema = Schema.Union([
 export type Receipt = Schema.Schema.Type<typeof receiptSchema>;
 
 export interface Executor {
-  /** Idempotent per attempt: returns a finished result and waits for a started attempt to finish. */
+  /**
+   * Idempotent per attempt: returns a finished result and waits for a started attempt to finish.
+   * A cancel request (see isCancelRequest) stops the attempt and resolves with its result: a
+   * receipt the worker finished, an uncertain failure for one it left started, or a `cancelled`
+   * failure when it never started.
+   */
   execute(
     executionKey: ExecutionKey,
     attempt: number,
@@ -106,6 +113,22 @@ export interface Executor {
     onLogs?: PublishAttemptLogs,
   ): Effect.Effect<ExecutionResult, ExecutorError>;
   lookup(executionKey: ExecutionKey, attempt: number): Effect.Effect<Receipt, ExecutorError>;
+}
+
+/**
+ * The abort reason a host gives when a run is cancelled. Any other reason means the host lost the
+ * attempt, as on shutdown or lease loss, and the attempt is left for reconciliation.
+ */
+export class ExecutionCancelled extends Error {
+  constructor() {
+    super("The run was cancelled.");
+    this.name = "ExecutionCancelled";
+  }
+}
+
+/** True when the signal asks the executor to stop the attempt and return its settled result. */
+export function isCancelRequest(signal: AbortSignal): boolean {
+  return signal.aborted && signal.reason instanceof ExecutionCancelled;
 }
 
 export const EXECUTOR_OPERATIONS = ["receipt", "lookup", "execute", "secret"] as const;
