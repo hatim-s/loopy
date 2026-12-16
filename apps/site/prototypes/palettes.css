@@ -1,0 +1,132 @@
+/*
+ * Loopy palettes, written in the dashboard's own token names (apps/dashboard/src/style.css).
+ * Each landing prototype carries an inline copy of the block it uses, and the same block can
+ * replace the dashboard's :root tokens unchanged. Each value is light-dark(light, dark): the system setting picks one, and
+ * data-theme="light" or "dark" on <html> forces it.
+ *
+ * All three keep the same brand blue family and the same status hues (green done, coral failed,
+ * amber held on a person or a clock). They differ in the temperature of the neutrals.
+ *   slate  cool blue-grey. The current dashboard, unchanged.
+ *   dusk   neutrals pulled toward indigo, a softer periwinkle lamp.
+ *   paper  near-neutral grey with a trace of green, a deeper ink blue.
+ */
+:root {
+  color-scheme: light dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root,
+:root[data-palette="slate"] {
+  --page: light-dark(#f7f8fa, #0e1116);
+  --panel: light-dark(#ffffff, #13171d);
+  --sunken: light-dark(#f3f5f8, #0f1318);
+  --raised: light-dark(#eceff3, #1b2129);
+  --hover: light-dark(#f5f7f9, #171c23);
+  --selected: light-dark(rgb(67 96 230 / 0.07), rgb(143 168 255 / 0.08));
+  --ink: light-dark(#14181e, #e8ecf1);
+  --muted: light-dark(#5b6673, #98a2ae);
+  --faint: light-dark(#6a7480, #7d8793);
+  --line: light-dark(#e6e9ee, #222a33);
+  --line-strong: light-dark(#cfd6df, #303a46);
+  --track: light-dark(#838d99, #5a6573);
+  --grid: light-dark(#d3d9e1, #262d36);
+  --active: light-dark(#3653dc, #8fa8ff);
+  --lamp: light-dark(#4360e6, #8fa8ff);
+  --lamp-strong: light-dark(#2f4bd1, #b7c6ff);
+  --success: light-dark(#16774a, #5cd39b);
+  --danger: light-dark(#c43a2f, #f2877e);
+  --attention: light-dark(#8a5d00, #f0c46c);
+  --neutral: light-dark(#5f6975, #8e98a4);
+  --success-soft: light-dark(rgb(22 119 74 / 0.09), rgb(92 211 155 / 0.12));
+  --danger-soft: light-dark(rgb(196 58 47 / 0.08), rgb(242 135 126 / 0.13));
+  --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 196 108 / 0.13));
+  --active-soft: light-dark(rgb(67 96 230 / 0.1), rgb(143 168 255 / 0.13));
+  --neutral-soft: light-dark(rgb(95 105 117 / 0.09), rgb(142 152 164 / 0.14));
+  --chart-ok: light-dark(#7bbf9c, #3f8f6b);
+  --chart-bad: light-dark(#d4483c, #f2877e);
+  --chart-cancel: light-dark(#aab3be, #5d6672);
+  --chart-live: light-dark(#4360e6, #8fa8ff);
+  --shadow: 0 14px 36px -17px light-dark(rgb(21 25 31 / 0.3), rgb(0 0 0 / 0.75));
+  --shadow-pop:
+    0 17px 45px -12px light-dark(rgb(21 25 31 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+    light-dark(rgb(21 25 31 / 0.04), rgb(255 255 255 / 0.02));
+}
+
+:root[data-palette="dusk"] {
+  --page: light-dark(#f6f6fa, #131726);
+  --panel: light-dark(#ffffff, #181d2f);
+  --sunken: light-dark(#f1f1f7, #10131f);
+  --raised: light-dark(#e9eaf3, #222840);
+  --hover: light-dark(#f3f3f9, #1c2135);
+  --selected: light-dark(rgb(84 94 224 / 0.07), rgb(163 173 247 / 0.09));
+  --ink: light-dark(#161a2b, #e7e8f1);
+  --muted: light-dark(#5a5f78, #a0a5bd);
+  --faint: light-dark(#6b7089, #81869f);
+  --line: light-dark(#e5e6ef, #252b42);
+  --line-strong: light-dark(#cdd0e0, #343b57);
+  --track: light-dark(#858aa3, #5d6482);
+  --grid: light-dark(#d5d8e6, #282e47);
+  --active: light-dark(#4b54d6, #a3adf7);
+  --lamp: light-dark(#545ee0, #a3adf7);
+  --lamp-strong: light-dark(#3c45c4, #c5cbfb);
+  --success: light-dark(#1d7a52, #7dd3a6);
+  --danger: light-dark(#c2413a, #f0948a);
+  --attention: light-dark(#8a5c00, #f0c67e);
+  --neutral: light-dark(#61667d, #9298b0);
+  --success-soft: light-dark(rgb(29 122 82 / 0.09), rgb(125 211 166 / 0.12));
+  --danger-soft: light-dark(rgb(194 65 58 / 0.08), rgb(240 148 138 / 0.13));
+  --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 198 126 / 0.13));
+  --active-soft: light-dark(rgb(84 94 224 / 0.1), rgb(163 173 247 / 0.13));
+  --neutral-soft: light-dark(rgb(97 102 125 / 0.09), rgb(146 152 176 / 0.14));
+  --chart-ok: light-dark(#7cc19f, #4f9a78);
+  --chart-bad: light-dark(#d24b42, #f0948a);
+  --chart-cancel: light-dark(#adb1c4, #5f6580);
+  --chart-live: light-dark(#545ee0, #a3adf7);
+  --shadow: 0 14px 36px -17px light-dark(rgb(22 26 43 / 0.3), rgb(0 0 0 / 0.75));
+  --shadow-pop:
+    0 17px 45px -12px light-dark(rgb(22 26 43 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+    light-dark(rgb(22 26 43 / 0.04), rgb(255 255 255 / 0.02));
+}
+
+:root[data-palette="paper"] {
+  --page: light-dark(#eef0ee, #121416);
+  --panel: light-dark(#fafbfa, #171a1d);
+  --sunken: light-dark(#e7e9e6, #0f1113);
+  --raised: light-dark(#e2e5e1, #20242a);
+  --hover: light-dark(#f3f4f2, #1a1e22);
+  --selected: light-dark(rgb(58 85 200 / 0.07), rgb(154 170 240 / 0.08));
+  --ink: light-dark(#191f2b, #e8eae7);
+  --muted: light-dark(#586170, #9ca3aa);
+  --faint: light-dark(#666e7b, #7f868e);
+  --line: light-dark(#dadeda, #23282d);
+  --line-strong: light-dark(#c4c9c4, #323940);
+  --track: light-dark(#868d97, #5c636b);
+  --grid: light-dark(#d0d4cf, #262b30);
+  --active: light-dark(#2f4bbf, #9aaaf0);
+  --lamp: light-dark(#3a55c8, #9aaaf0);
+  --lamp-strong: light-dark(#2a43aa, #bcc7f6);
+  --success: light-dark(#24704b, #6fcf9a);
+  --danger: light-dark(#b9433a, #ee8a80);
+  --attention: light-dark(#855c00, #e9c06f);
+  --neutral: light-dark(#5d6570, #8f969d);
+  --success-soft: light-dark(rgb(36 112 75 / 0.09), rgb(111 207 154 / 0.12));
+  --danger-soft: light-dark(rgb(185 67 58 / 0.08), rgb(238 138 128 / 0.13));
+  --attention-soft: light-dark(rgb(160 112 0 / 0.1), rgb(233 192 111 / 0.13));
+  --active-soft: light-dark(rgb(58 85 200 / 0.1), rgb(154 170 240 / 0.13));
+  --neutral-soft: light-dark(rgb(93 101 112 / 0.09), rgb(143 150 157 / 0.14));
+  --chart-ok: light-dark(#7db89a, #3f8a66);
+  --chart-bad: light-dark(#c9493f, #ee8a80);
+  --chart-cancel: light-dark(#adb3b0, #5c636b);
+  --chart-live: light-dark(#3a55c8, #9aaaf0);
+  --shadow: 0 14px 36px -17px light-dark(rgb(25 31 43 / 0.28), rgb(0 0 0 / 0.75));
+  --shadow-pop:
+    0 17px 45px -12px light-dark(rgb(25 31 43 / 0.2), rgb(0 0 0 / 0.7)), 0 0 0 1px
+    light-dark(rgb(25 31 43 / 0.04), rgb(255 255 255 / 0.02));
+}

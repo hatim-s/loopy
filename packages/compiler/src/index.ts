@@ -1,0 +1,5 @@
+export { compile } from "./compile";
+
+export { CompilationError } from "./errors";
+
+export type { CompilerDiagnostic } from "./types";

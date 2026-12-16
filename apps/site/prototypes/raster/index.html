@@ -1,0 +1,1735 @@
+<!doctype html>
+<html lang="en" data-palette="slate" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy raster</title>
+    <meta
+      name="description"
+      content="Loopy runs TypeScript workflows on your machine and records every step. Swiss grid prototype."
+    />
+    <script>
+      // Theme before first paint: ?theme= wins, then the saved choice, then light.
+      (() => {
+        let theme = new URLSearchParams(location.search).get("theme");
+        if (theme !== "light" && theme !== "dark") {
+          try {
+            theme = localStorage.getItem("loopy-raster-theme");
+          } catch {}
+        }
+        document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@300..900&family=Geist+Mono:wght@400..600&display=swap"
+    />
+    <style id="palette">
+      /* Copied from ../palettes.css so this file opens on its own. */
+      /*
+       * Loopy palettes, written in the dashboard's own token names (apps/dashboard/src/style.css).
+       * Every landing prototype reads these, and the same block can replace the dashboard's :root
+       * tokens unchanged. Each value is light-dark(light, dark): the system setting picks one, and
+       * data-theme="light" or "dark" on <html> forces it.
+       *
+       * All three keep the same brand blue family and the same status hues (green done, coral failed,
+       * amber held on a person or a clock). They differ in the temperature of the neutrals.
+       *   slate  cool blue-grey. The current dashboard, unchanged.
+       *   dusk   neutrals pulled toward indigo, a softer periwinkle lamp.
+       *   paper  near-neutral grey with a trace of green, a deeper ink blue.
+       */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root,
+      :root[data-palette="slate"] {
+        --page: light-dark(#f7f8fa, #0e1116);
+        --panel: light-dark(#ffffff, #13171d);
+        --sunken: light-dark(#f3f5f8, #0f1318);
+        --raised: light-dark(#eceff3, #1b2129);
+        --hover: light-dark(#f5f7f9, #171c23);
+        --selected: light-dark(rgb(67 96 230 / 0.07), rgb(143 168 255 / 0.08));
+        --ink: light-dark(#14181e, #e8ecf1);
+        --muted: light-dark(#5b6673, #98a2ae);
+        --faint: light-dark(#6a7480, #7d8793);
+        --line: light-dark(#e6e9ee, #222a33);
+        --line-strong: light-dark(#cfd6df, #303a46);
+        --track: light-dark(#838d99, #5a6573);
+        --grid: light-dark(#d3d9e1, #262d36);
+        --active: light-dark(#3653dc, #8fa8ff);
+        --lamp: light-dark(#4360e6, #8fa8ff);
+        --lamp-strong: light-dark(#2f4bd1, #b7c6ff);
+        --success: light-dark(#16774a, #5cd39b);
+        --danger: light-dark(#c43a2f, #f2877e);
+        --attention: light-dark(#8a5d00, #f0c46c);
+        --neutral: light-dark(#5f6975, #8e98a4);
+        --success-soft: light-dark(rgb(22 119 74 / 0.09), rgb(92 211 155 / 0.12));
+        --danger-soft: light-dark(rgb(196 58 47 / 0.08), rgb(242 135 126 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 196 108 / 0.13));
+        --active-soft: light-dark(rgb(67 96 230 / 0.1), rgb(143 168 255 / 0.13));
+        --neutral-soft: light-dark(rgb(95 105 117 / 0.09), rgb(142 152 164 / 0.14));
+        --chart-ok: light-dark(#7bbf9c, #3f8f6b);
+        --chart-bad: light-dark(#d4483c, #f2877e);
+        --chart-cancel: light-dark(#aab3be, #5d6672);
+        --chart-live: light-dark(#4360e6, #8fa8ff);
+        --shadow: 0 14px 36px -17px light-dark(rgb(21 25 31 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(21 25 31 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(21 25 31 / 0.04), rgb(255 255 255 / 0.02));
+      }
+
+      :root[data-palette="dusk"] {
+        --page: light-dark(#f6f6fa, #131726);
+        --panel: light-dark(#ffffff, #181d2f);
+        --sunken: light-dark(#f1f1f7, #10131f);
+        --raised: light-dark(#e9eaf3, #222840);
+        --hover: light-dark(#f3f3f9, #1c2135);
+        --selected: light-dark(rgb(84 94 224 / 0.07), rgb(163 173 247 / 0.09));
+        --ink: light-dark(#161a2b, #e7e8f1);
+        --muted: light-dark(#5a5f78, #a0a5bd);
+        --faint: light-dark(#6b7089, #81869f);
+        --line: light-dark(#e5e6ef, #252b42);
+        --line-strong: light-dark(#cdd0e0, #343b57);
+        --track: light-dark(#858aa3, #5d6482);
+        --grid: light-dark(#d5d8e6, #282e47);
+        --active: light-dark(#4b54d6, #a3adf7);
+        --lamp: light-dark(#545ee0, #a3adf7);
+        --lamp-strong: light-dark(#3c45c4, #c5cbfb);
+        --success: light-dark(#1d7a52, #7dd3a6);
+        --danger: light-dark(#c2413a, #f0948a);
+        --attention: light-dark(#8a5c00, #f0c67e);
+        --neutral: light-dark(#61667d, #9298b0);
+        --success-soft: light-dark(rgb(29 122 82 / 0.09), rgb(125 211 166 / 0.12));
+        --danger-soft: light-dark(rgb(194 65 58 / 0.08), rgb(240 148 138 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 198 126 / 0.13));
+        --active-soft: light-dark(rgb(84 94 224 / 0.1), rgb(163 173 247 / 0.13));
+        --neutral-soft: light-dark(rgb(97 102 125 / 0.09), rgb(146 152 176 / 0.14));
+        --chart-ok: light-dark(#7cc19f, #4f9a78);
+        --chart-bad: light-dark(#d24b42, #f0948a);
+        --chart-cancel: light-dark(#adb1c4, #5f6580);
+        --chart-live: light-dark(#545ee0, #a3adf7);
+        --shadow: 0 14px 36px -17px light-dark(rgb(22 26 43 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(22 26 43 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(22 26 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+
+      :root[data-palette="paper"] {
+        --page: light-dark(#eef0ee, #121416);
+        --panel: light-dark(#fafbfa, #171a1d);
+        --sunken: light-dark(#e7e9e6, #0f1113);
+        --raised: light-dark(#e2e5e1, #20242a);
+        --hover: light-dark(#f3f4f2, #1a1e22);
+        --selected: light-dark(rgb(58 85 200 / 0.07), rgb(154 170 240 / 0.08));
+        --ink: light-dark(#191f2b, #e8eae7);
+        --muted: light-dark(#586170, #9ca3aa);
+        --faint: light-dark(#666e7b, #7f868e);
+        --line: light-dark(#dadeda, #23282d);
+        --line-strong: light-dark(#c4c9c4, #323940);
+        --track: light-dark(#868d97, #5c636b);
+        --grid: light-dark(#d0d4cf, #262b30);
+        --active: light-dark(#2f4bbf, #9aaaf0);
+        --lamp: light-dark(#3a55c8, #9aaaf0);
+        --lamp-strong: light-dark(#2a43aa, #bcc7f6);
+        --success: light-dark(#24704b, #6fcf9a);
+        --danger: light-dark(#b9433a, #ee8a80);
+        --attention: light-dark(#855c00, #e9c06f);
+        --neutral: light-dark(#5d6570, #8f969d);
+        --success-soft: light-dark(rgb(36 112 75 / 0.09), rgb(111 207 154 / 0.12));
+        --danger-soft: light-dark(rgb(185 67 58 / 0.08), rgb(238 138 128 / 0.13));
+        --attention-soft: light-dark(rgb(160 112 0 / 0.1), rgb(233 192 111 / 0.13));
+        --active-soft: light-dark(rgb(58 85 200 / 0.1), rgb(154 170 240 / 0.13));
+        --neutral-soft: light-dark(rgb(93 101 112 / 0.09), rgb(143 150 157 / 0.14));
+        --chart-ok: light-dark(#7db89a, #3f8a66);
+        --chart-bad: light-dark(#c9493f, #ee8a80);
+        --chart-cancel: light-dark(#adb3b0, #5c636b);
+        --chart-live: light-dark(#3a55c8, #9aaaf0);
+        --shadow: 0 14px 36px -17px light-dark(rgb(25 31 43 / 0.28), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(25 31 43 / 0.2), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(25 31 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+    <style>
+      :root {
+        --sans: "Geist", "Geist Variable", system-ui, sans-serif;
+        --mono: "Geist Mono", "Geist Mono Variable", ui-monospace, Menlo, monospace;
+        --max: 1600px;
+        --m: 40px;
+        --g: 24px;
+        --cols: 12;
+        --rule: 3px solid var(--ink);
+        --grid-fill: color-mix(in srgb, var(--grid) 22%, transparent);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font: 400 17px / 1.5 var(--sans);
+        -webkit-font-smoothing: antialiased;
+        font-feature-settings: "cv11" 1;
+        overflow-x: hidden;
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      ol,
+      ul,
+      dl,
+      dd,
+      figure {
+        margin: 0;
+      }
+
+      ol,
+      ul {
+        padding: 0;
+        list-style: none;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      code,
+      kbd {
+        font-family: var(--mono);
+        font-size: 0.86em;
+      }
+
+      ::selection {
+        background: var(--active-soft);
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--lamp);
+        outline-offset: 3px;
+        border-radius: 2px;
+      }
+
+      .skip {
+        position: absolute;
+        left: -9999px;
+      }
+
+      .skip:focus {
+        left: var(--m);
+        top: 12px;
+        z-index: 20;
+        background: var(--panel);
+        padding: 8px 12px;
+      }
+
+      /* The grid every element sits on, shown behind the page until switched off. */
+      .wrap {
+        position: relative;
+        z-index: 1;
+        max-width: var(--max);
+        margin: 0 auto;
+        padding: 0 var(--m);
+      }
+
+      .g {
+        display: grid;
+        grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+        column-gap: var(--g);
+      }
+
+      .raster {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        transition: opacity 0.25s;
+      }
+
+      .raster .wrap {
+        height: 100%;
+      }
+
+      .raster .g {
+        height: 100%;
+      }
+
+      .raster span {
+        background: var(--grid-fill);
+        border-inline: 1px solid color-mix(in srgb, var(--grid) 70%, transparent);
+      }
+
+      .raster span:nth-child(n + 13) {
+        display: none;
+      }
+
+      :root[data-grid="off"] .raster {
+        opacity: 0;
+      }
+
+      /* Top bar */
+      .top {
+        align-items: center;
+        height: 72px;
+        font-size: 14px;
+      }
+
+      .brand {
+        grid-column: 1 / span 3;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 700;
+        font-size: 18px;
+        letter-spacing: -0.03em;
+        text-decoration: none;
+      }
+
+      .brand svg {
+        width: 26px;
+        height: 26px;
+        color: var(--lamp);
+      }
+
+      .nav {
+        grid-column: 5 / span 5;
+        display: flex;
+        gap: 28px;
+      }
+
+      .nav a {
+        text-decoration: none;
+        color: var(--muted);
+      }
+
+      .nav a:hover {
+        color: var(--ink);
+      }
+
+      .controls {
+        grid-column: 10 / span 3;
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 18px;
+      }
+
+      .switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0;
+        border: 0;
+        background: none;
+        font: inherit;
+        color: var(--muted);
+        cursor: pointer;
+      }
+
+      .switch i {
+        position: relative;
+        width: 26px;
+        height: 14px;
+        border: 1.5px solid var(--ink);
+        border-radius: 2px;
+      }
+
+      .switch i::after {
+        content: "";
+        position: absolute;
+        top: 1.5px;
+        left: 1.5px;
+        width: 8px;
+        height: 8px;
+        background: var(--ink);
+        transition: transform 0.15s;
+      }
+
+      .switch[aria-checked="true"] i::after {
+        transform: translateX(12px);
+        background: var(--lamp);
+      }
+
+      .seg {
+        display: inline-flex;
+        border: 1.5px solid var(--ink);
+        border-radius: 2px;
+      }
+
+      .seg button {
+        border: 0;
+        background: none;
+        font: 500 12px / 1 var(--sans);
+        color: var(--muted);
+        padding: 5px 8px;
+        cursor: pointer;
+      }
+
+      .seg button[aria-pressed="true"] {
+        background: var(--ink);
+        color: var(--page);
+      }
+
+      /* Hero */
+      .hero {
+        padding-top: 56px;
+        row-gap: 40px;
+        align-items: start;
+      }
+
+      .hero-copy {
+        grid-column: 1 / span 5;
+        padding-top: 8px;
+      }
+
+      h1 {
+        font-size: clamp(44px, 5.2vw, 84px);
+        line-height: 0.96;
+        font-weight: 700;
+        letter-spacing: -0.042em;
+      }
+
+      .lede {
+        margin-top: 32px;
+        max-width: 30em;
+        font-size: 19px;
+        line-height: 1.45;
+        color: var(--muted);
+      }
+
+      .lede code {
+        color: var(--ink);
+      }
+
+      .install {
+        display: flex;
+        align-items: stretch;
+        margin-top: 36px;
+        max-width: 420px;
+        border: 1.5px solid var(--ink);
+        border-radius: 2px;
+        background: var(--panel);
+      }
+
+      .install code {
+        flex: 1;
+        padding: 13px 16px;
+        font-size: 15px;
+        white-space: nowrap;
+      }
+
+      .install code b {
+        font-weight: 400;
+        color: var(--faint);
+      }
+
+      .copy {
+        border: 0;
+        border-left: 1.5px solid var(--ink);
+        background: none;
+        font: 600 13px / 1 var(--sans);
+        padding: 0 18px;
+        color: var(--ink);
+        cursor: pointer;
+      }
+
+      .copy:hover {
+        background: var(--ink);
+        color: var(--page);
+      }
+
+      .install-note {
+        margin-top: 12px;
+        font-size: 13px;
+        color: var(--faint);
+      }
+
+      /* The mark as a construction drawing */
+      .construct {
+        grid-column: 7 / span 6;
+        justify-self: end;
+        width: 100%;
+        max-width: 720px;
+      }
+
+      .construct svg {
+        display: block;
+        width: 100%;
+        height: auto;
+        overflow: visible;
+      }
+
+      .construct figcaption {
+        margin-top: 10px;
+        font: 400 12px / 1.4 var(--mono);
+        color: var(--faint);
+      }
+
+      .cl {
+        fill: none;
+        stroke: var(--track);
+        stroke-width: 0.075;
+      }
+
+      .cl.soft {
+        stroke: color-mix(in srgb, var(--track) 55%, transparent);
+      }
+
+      .mk {
+        fill: none;
+        stroke: var(--lamp);
+        stroke-width: 3.5;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+      }
+
+      .pt {
+        fill: var(--page);
+        stroke: var(--ink);
+        stroke-width: 0.12;
+      }
+
+      .lb {
+        font: 400 1.05px var(--mono);
+        fill: var(--muted);
+      }
+
+      .lb.ink {
+        fill: var(--ink);
+      }
+
+      .draw {
+        stroke-dasharray: 1;
+        stroke-dashoffset: 1;
+        animation: draw 0.9s cubic-bezier(0.6, 0, 0.2, 1) forwards;
+        animation-delay: calc(var(--d, 0) * 1ms);
+      }
+
+      .mk.draw {
+        animation-duration: 1.5s;
+      }
+
+      .fade {
+        opacity: 0;
+        animation: fade 0.5s ease forwards;
+        animation-delay: calc(var(--d, 0) * 1ms);
+      }
+
+      @keyframes draw {
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+
+      @keyframes fade {
+        to {
+          opacity: 1;
+        }
+      }
+
+      /* The wordmark band */
+      .wordmark {
+        margin-top: 32px;
+        font-weight: 800;
+        font-size: 31vw;
+        line-height: 0.74;
+        letter-spacing: -0.075em;
+        white-space: nowrap;
+        width: max-content;
+        margin-left: -0.04em;
+        padding-bottom: 0.08em;
+        user-select: none;
+      }
+
+      /* Sections */
+      section.block {
+        padding-top: 128px;
+      }
+
+      .block-head {
+        border-top: var(--rule);
+        padding-top: 18px;
+        row-gap: 24px;
+      }
+
+      .block-head h2 {
+        grid-column: 1 / span 4;
+        font-size: clamp(28px, 2.6vw, 40px);
+        line-height: 1.05;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+
+      .block-head p {
+        grid-column: 6 / span 5;
+        font-size: 19px;
+        line-height: 1.45;
+        color: var(--muted);
+        padding-top: 4px;
+      }
+
+      /* 1 2 3 */
+      .steps {
+        margin-top: 72px;
+        row-gap: 56px;
+      }
+
+      .step {
+        grid-column: span 4;
+      }
+
+      .step .n {
+        display: block;
+        font-weight: 800;
+        font-size: clamp(120px, 15vw, 240px);
+        line-height: 0.74;
+        letter-spacing: -0.07em;
+        margin-left: -0.05em;
+      }
+
+      .step h3 {
+        margin-top: 36px;
+        font-size: 30px;
+        line-height: 1.1;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+      }
+
+      .step .cmd {
+        display: inline-block;
+        margin-top: 14px;
+        font-size: 14px;
+        padding: 4px 8px;
+        background: var(--panel);
+        border: 1px solid var(--line-strong);
+        border-radius: 2px;
+      }
+
+      .step p {
+        margin-top: 16px;
+        max-width: 26em;
+        color: var(--muted);
+      }
+
+      /* A run, measured */
+      .gantt {
+        margin-top: 64px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .gantt-cap {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px 24px;
+        padding-bottom: 14px;
+        font: 400 13px / 1.4 var(--mono);
+        color: var(--faint);
+      }
+
+      .gantt-cap b {
+        font-weight: 500;
+        color: var(--ink);
+      }
+
+      .row {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: subgrid;
+        align-items: center;
+        min-height: 54px;
+        border-top: 1px solid var(--line-strong);
+      }
+
+      .row .step-name {
+        grid-column: 1 / span 2;
+        font-weight: 600;
+        font-size: 18px;
+        letter-spacing: -0.015em;
+      }
+
+      .row .step-name small {
+        font-weight: 400;
+        font-size: 14px;
+        color: var(--faint);
+        margin-left: 6px;
+        letter-spacing: 0;
+      }
+
+      .row .kind {
+        grid-column: 3;
+        font: 400 13px var(--mono);
+        color: var(--muted);
+      }
+
+      .row .dur {
+        grid-column: 4 / span 2;
+        justify-self: end;
+        font-size: 18px;
+        font-weight: 500;
+      }
+
+      .row .dur.bad {
+        color: var(--danger);
+      }
+
+      .row .dur.wait {
+        color: var(--attention);
+      }
+
+      .track {
+        grid-column: 6 / -1;
+        position: relative;
+        height: 54px;
+      }
+
+      .track .tick {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+        background: var(--grid);
+      }
+
+      .track .bar {
+        position: absolute;
+        top: 50%;
+        height: 16px;
+        margin-top: -8px;
+        background: var(--ink);
+        min-width: 3px;
+      }
+
+      .track .bar.bad {
+        background: var(--danger);
+      }
+
+      .track .bar.wait {
+        background: repeating-linear-gradient(
+          -45deg,
+          var(--attention) 0 3px,
+          transparent 3px 7px
+        );
+        box-shadow: inset 0 0 0 1.5px var(--attention);
+      }
+
+      .track .gap {
+        position: absolute;
+        top: 50%;
+        border-top: 1.5px dotted var(--muted);
+      }
+
+      .track .note {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        background: var(--page);
+        font: 400 12px var(--mono);
+        color: var(--muted);
+        white-space: nowrap;
+        padding-left: 10px;
+      }
+
+      .track .note.before {
+        transform: translate(-100%, -50%);
+        padding: 0 10px 0 0;
+      }
+
+      .track .cut {
+        position: absolute;
+        top: 8px;
+        bottom: 8px;
+        background: var(--page);
+      }
+
+      .track .cut::before,
+      .track .cut::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 1.5px;
+        background: var(--ink);
+        transform: skewX(-18deg);
+      }
+
+      .track .cut::before {
+        left: 25%;
+      }
+
+      .track .cut::after {
+        right: 25%;
+      }
+
+      .row.axis {
+        min-height: 40px;
+        border-top: var(--rule);
+      }
+
+      .row.axis .track {
+        height: 40px;
+      }
+
+      .row.axis .label {
+        grid-column: 1 / span 5;
+        font: 400 13px var(--mono);
+        color: var(--faint);
+      }
+
+      .row.axis .t {
+        position: absolute;
+        top: 10px;
+        transform: translateX(-50%);
+        font: 400 12px var(--mono);
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .row.axis .t.end {
+        transform: translateX(-100%);
+      }
+
+      .row.axis .t.start {
+        transform: none;
+      }
+
+      .row.total {
+        border-top: 1px solid var(--line-strong);
+      }
+
+      .row.total .step-name,
+      .row.total .dur {
+        font-weight: 700;
+      }
+
+      /* Command index */
+      .index {
+        margin-top: 64px;
+      }
+
+      .group {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: subgrid;
+        border-top: 1px solid var(--line-strong);
+        padding: 18px 0 22px;
+      }
+
+      .group h3 {
+        grid-column: 1 / span 3;
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+      }
+
+      .group dl {
+        grid-column: 4 / -1;
+        display: grid;
+        grid-template-columns: subgrid;
+        row-gap: 10px;
+      }
+
+      .group dt {
+        grid-column: 1 / span 5;
+        font: 400 15px / 1.5 var(--mono);
+      }
+
+      .group dt b {
+        font-weight: 400;
+        color: var(--faint);
+      }
+
+      .group dd {
+        grid-column: 6 / -1;
+        color: var(--muted);
+      }
+
+      /* Facts */
+      .facts {
+        margin-top: 64px;
+        row-gap: 48px;
+      }
+
+      .fact {
+        grid-column: span 3;
+        border-top: 1.5px solid var(--ink);
+        padding-top: 16px;
+      }
+
+      .fact h3 {
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+
+      .fact p {
+        margin-top: 12px;
+        color: var(--muted);
+        font-size: 16px;
+      }
+
+      .fact ul {
+        margin-top: 16px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .fact li code {
+        display: inline-block;
+        padding: 3px 7px;
+        border: 1px solid var(--line-strong);
+        background: var(--panel);
+        border-radius: 2px;
+        font-size: 13px;
+      }
+
+      /* Closing */
+      .closing {
+        padding-top: 160px;
+      }
+
+      .closing .g {
+        border-top: var(--rule);
+        padding-top: 18px;
+        row-gap: 32px;
+        align-items: end;
+      }
+
+      .closing h2 {
+        grid-column: 1 / span 7;
+        font-family: var(--mono);
+        font-weight: 500;
+        font-size: clamp(36px, 6.4vw, 104px);
+        line-height: 1;
+        letter-spacing: -0.05em;
+        white-space: nowrap;
+      }
+
+      .closing .side {
+        grid-column: 9 / span 4;
+        color: var(--muted);
+      }
+
+      .copy.big {
+        display: block;
+        margin-bottom: 16px;
+        padding: 14px 28px;
+        border: 1.5px solid var(--ink);
+        border-radius: 2px;
+        font-size: 15px;
+      }
+
+      footer.wrap {
+        padding-top: 120px;
+        padding-bottom: 64px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+
+      footer .g {
+        row-gap: 20px;
+        border-top: 1px solid var(--line-strong);
+        padding-top: 18px;
+      }
+
+      footer .col {
+        grid-column: span 3;
+      }
+
+      footer .col b {
+        display: block;
+        color: var(--ink);
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+
+      footer .brand {
+        grid-column: span 3;
+        align-self: start;
+      }
+
+      .proto-back {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        z-index: 10;
+        padding: 7px 11px;
+        font-size: 12px;
+        font-weight: 500;
+        text-decoration: none;
+        color: var(--muted);
+        background: var(--panel);
+        border: 1px solid var(--line-strong);
+        border-radius: 2px;
+      }
+
+      .proto-back:hover {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+
+      @media (max-width: 1100px) {
+        .nav {
+          display: none;
+        }
+
+        .brand {
+          grid-column: 1 / span 6;
+        }
+
+        .controls {
+          grid-column: 7 / span 6;
+        }
+
+        .hero-copy {
+          grid-column: 1 / span 6;
+        }
+
+        .construct {
+          grid-column: 7 / span 6;
+        }
+
+        .fact {
+          grid-column: span 6;
+        }
+
+        .closing h2 {
+          grid-column: 1 / -1;
+        }
+
+        .closing .side {
+          grid-column: 1 / span 8;
+        }
+      }
+
+      @media (max-width: 760px) {
+        :root {
+          --m: 20px;
+          --g: 12px;
+          --cols: 4;
+        }
+
+        body {
+          font-size: 16px;
+        }
+
+        .raster span:nth-child(n + 5) {
+          display: none;
+        }
+
+        .top {
+          height: 60px;
+        }
+
+        .brand {
+          grid-column: 1 / span 2;
+        }
+
+        .controls {
+          grid-column: 3 / span 2;
+          gap: 12px;
+        }
+
+        .switch span {
+          display: none;
+        }
+
+        .hero {
+          padding-top: 28px;
+        }
+
+        .hero-copy,
+        .construct {
+          grid-column: 1 / -1;
+        }
+
+        .lede {
+          font-size: 17px;
+          margin-top: 20px;
+        }
+
+        .install {
+          margin-top: 24px;
+        }
+
+        .cl {
+          stroke-width: 0.14;
+        }
+
+        .lb {
+          font-size: 1.7px;
+        }
+
+        .lb.small-hide {
+          display: none;
+        }
+
+        section.block {
+          padding-top: 88px;
+        }
+
+        .block-head h2,
+        .block-head p {
+          grid-column: 1 / -1;
+        }
+
+        .block-head p {
+          font-size: 17px;
+        }
+
+        .steps {
+          margin-top: 40px;
+          row-gap: 48px;
+        }
+
+        .step {
+          grid-column: 1 / -1;
+        }
+
+        .step h3 {
+          margin-top: 20px;
+        }
+
+        .row {
+          grid-template-columns: 1fr auto;
+          column-gap: 12px;
+          padding-top: 12px;
+        }
+
+        .row .step-name {
+          grid-column: 1;
+          font-size: 16px;
+        }
+
+        .row .kind {
+          display: none;
+        }
+
+        .row .dur {
+          grid-column: 2;
+          font-size: 16px;
+        }
+
+        .track,
+        .row.axis .track {
+          grid-column: 1 / -1;
+          height: 34px;
+        }
+
+        .row.axis .label {
+          grid-column: 1 / -1;
+        }
+
+        .track .note,
+        .row.axis .t.minor {
+          display: none;
+        }
+
+        .row.total .track {
+          display: none;
+        }
+
+        .row.total {
+          padding-bottom: 12px;
+        }
+
+        .group h3,
+        .group dl {
+          grid-column: 1 / -1;
+        }
+
+        .group dl {
+          margin-top: 12px;
+          grid-template-columns: 1fr;
+          row-gap: 2px;
+        }
+
+        .group dt,
+        .group dd {
+          grid-column: 1;
+        }
+
+        .group dt {
+          font-size: 14px;
+        }
+
+        .group dd {
+          margin-bottom: 10px;
+          font-size: 15px;
+        }
+
+        .fact {
+          grid-column: 1 / -1;
+        }
+
+        .closing {
+          padding-top: 104px;
+        }
+
+        .closing h2 {
+          font-size: 10.4vw;
+        }
+
+        .closing .side {
+          grid-column: 1 / -1;
+        }
+
+        footer .col,
+        footer .brand {
+          grid-column: 1 / -1;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .draw {
+          animation: none;
+          stroke-dashoffset: 0;
+        }
+
+        .fade {
+          animation: none;
+          opacity: 1;
+        }
+
+        .raster,
+        .switch i::after {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <div class="raster" aria-hidden="true">
+      <div class="wrap">
+        <div class="g">
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+    </div>
+
+    <header class="wrap g top">
+      <a class="brand" href="#top" aria-label="Loopy home">
+        <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <path
+            d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+            stroke="currentColor"
+            stroke-width="3.5"
+            stroke-linejoin="round"
+          />
+        </svg>
+        loopy
+      </a>
+      <nav class="nav" aria-label="Sections">
+        <a href="#steps">How it works</a>
+        <a href="#run">A run</a>
+        <a href="#commands">Commands</a>
+        <a href="https://github.com/hatim-s/loopy">GitHub</a>
+      </nav>
+      <div class="controls">
+        <button class="switch" type="button" role="switch" aria-checked="true" id="grid-switch">
+          <i aria-hidden="true"></i><span>Grid</span>
+        </button>
+        <div class="seg" role="group" aria-label="Theme">
+          <button type="button" data-set-theme="light">Light</button>
+          <button type="button" data-set-theme="dark">Dark</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="wrap g hero" id="top">
+        <div class="hero-copy">
+          <h1>Scripts, saved.<br />Runs, recorded.</h1>
+          <p class="lede">
+            Loopy runs TypeScript workflows on your machine. Save a <code>.loopy.ts</code> file
+            once, run it by name from any directory, and read every step in the local dashboard.
+          </p>
+          <div class="install">
+            <code><b>$ </b>bun add -g loopy</code>
+            <button class="copy" type="button" data-copy="bun add -g loopy">Copy</button>
+          </div>
+          <p class="install-note">Needs Bun 1.4 or newer. Linux also needs bubblewrap.</p>
+        </div>
+
+        <figure class="construct">
+          <svg
+            viewBox="-11 -6 59 47"
+            role="img"
+            aria-label="Construction drawing of the Loopy mark: two rounded lobes on a 40 unit square that cross at the centre at 57 degrees, drawn with a 3.5 unit stroke."
+          >
+            <!-- 40 unit square and its dimension -->
+            <rect class="cl soft draw" x="0" y="0" width="40" height="40" pathLength="1" style="--d: 0" />
+            <path class="cl draw" d="M0 -3.4H40M0 -4.2V-2.6M40 -4.2V-2.6" pathLength="1" style="--d: 120" />
+            <text class="lb fade" x="20" y="-4.3" text-anchor="middle" style="--d: 900">40</text>
+
+            <!-- centre lines -->
+            <path class="cl draw" d="M-3 20H43" pathLength="1" style="--d: 200" />
+            <path class="cl draw" d="M20 -1.5V41.5" pathLength="1" style="--d: 260" />
+
+            <!-- corner ellipses: each lobe corner is a quarter of rx 5.5, ry 6.5 -->
+            <ellipse class="cl draw" cx="8.5" cy="16.5" rx="5.5" ry="6.5" pathLength="1" style="--d: 380" />
+            <ellipse class="cl draw" cx="8.5" cy="23.5" rx="5.5" ry="6.5" pathLength="1" style="--d: 440" />
+            <ellipse class="cl draw" cx="31.5" cy="16.5" rx="5.5" ry="6.5" pathLength="1" style="--d: 500" />
+            <ellipse class="cl draw" cx="31.5" cy="23.5" rx="5.5" ry="6.5" pathLength="1" style="--d: 560" />
+            <path class="cl soft draw" d="M8.5 8V32M31.5 8V32" pathLength="1" style="--d: 600" />
+
+            <!-- tangents through the crossing -->
+            <path class="cl draw" d="M12.35 8.05 27.65 31.95" pathLength="1" style="--d: 660" />
+            <path class="cl draw" d="M12.35 31.95 27.65 8.05" pathLength="1" style="--d: 720" />
+            <path class="cl draw" d="M25 20A5 5 0 0 0 22.7 15.8" pathLength="1" style="--d: 820" />
+            <text class="lb ink fade" x="25.7" y="16.9" style="--d: 1500">57°</text>
+
+            <!-- the mark -->
+            <path
+              class="mk draw"
+              d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+              pathLength="1"
+              style="--d: 950"
+            />
+
+            <!-- anchor points -->
+            <g class="fade" style="--d: 1700">
+              <circle class="pt" cx="20" cy="20" r="0.55" />
+              <circle class="pt" cx="8.5" cy="10" r="0.45" />
+              <circle class="pt" cx="3" cy="16.5" r="0.45" />
+              <circle class="pt" cx="3" cy="23.5" r="0.45" />
+              <circle class="pt" cx="8.5" cy="30" r="0.45" />
+              <circle class="pt" cx="31.5" cy="10" r="0.45" />
+              <circle class="pt" cx="37" cy="16.5" r="0.45" />
+              <circle class="pt" cx="37" cy="23.5" r="0.45" />
+              <circle class="pt" cx="31.5" cy="30" r="0.45" />
+            </g>
+
+            <!-- mark width and height -->
+            <path class="cl draw" d="M3 35H37M3 34.2V35.8M37 34.2V35.8" pathLength="1" style="--d: 1200" />
+            <text class="lb fade" x="20" y="37.3" text-anchor="middle" style="--d: 1800">34</text>
+            <path class="cl draw" d="M43 10V30M42.2 10H43.8M42.2 30H43.8" pathLength="1" style="--d: 1260" />
+            <text class="lb fade" x="44.4" y="20.4" style="--d: 1800">20</text>
+
+            <!-- leaders -->
+            <path class="cl draw" d="M8.5 16.5 1 6" pathLength="1" style="--d: 1320" />
+            <text class="lb fade" x="1" y="5.2" text-anchor="middle" style="--d: 1900">rx 5.5, ry 6.5</text>
+            <path class="cl draw" d="M2 27.5-4.5 31" pathLength="1" style="--d: 1380" />
+            <text class="lb ink fade" x="-4.8" y="32.6" text-anchor="middle" style="--d: 1900">stroke 3.5</text>
+            <text class="lb fade small-hide" x="20.6" y="8.9" style="--d: 2000">20, 20</text>
+            <text class="lb fade small-hide" x="-1" y="39.2" text-anchor="end" style="--d: 2000">join round</text>
+          </svg>
+          <figcaption>The mark, 40 by 40 units. Two lobes, one stroke.</figcaption>
+        </figure>
+      </section>
+
+      <div class="wrap">
+        <p class="wordmark" aria-hidden="true">loopy</p>
+      </div>
+
+      <section class="block wrap" id="steps" aria-labelledby="steps-h">
+        <div class="g block-head">
+          <h2 id="steps-h">Three commands.</h2>
+          <p>
+            Write the task as commands, code, branches and approvals in one file. Loopy owns the
+            order, the retries and the record.
+          </p>
+        </div>
+        <ol class="g steps">
+          <li class="step">
+            <span class="n" aria-hidden="true">1</span>
+            <h3>Save</h3>
+            <code class="cmd">loopy save release.loopy.ts</code>
+            <p>
+              Compiles the file into a graph and stores it under its name. Runs already in progress
+              keep the graph they started with.
+            </p>
+          </li>
+          <li class="step">
+            <span class="n" aria-hidden="true">2</span>
+            <h3>Run</h3>
+            <code class="cmd">loopy run release --wait</code>
+            <p>
+              Runs it by name from any directory. The local daemon writes every step to SQLite and
+              retries failures within your limits.
+            </p>
+          </li>
+          <li class="step">
+            <span class="n" aria-hidden="true">3</span>
+            <h3>Watch</h3>
+            <code class="cmd">loopy ui</code>
+            <p>
+              Opens the dashboard with the source, graph, attempts and logs of every run, updated
+              while it runs.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="block wrap" id="run" aria-labelledby="run-h">
+        <div class="g block-head">
+          <h2 id="run-h">A run, measured.</h2>
+          <p>
+            Every attempt keeps its start, its end and its exit. A failed test retries, an approval
+            holds the run for as long as it takes, and the record shows both.
+          </p>
+        </div>
+        <div class="g gantt" id="gantt" role="table" aria-label="Example run of release, step by step">
+          <p class="gantt-cap">
+            <span>Example run of <b>release</b>, revision 3f9c2a1</span>
+            <span>Axis broken between 40 s and 280 s</span>
+          </p>
+        </div>
+      </section>
+
+      <section class="block wrap" id="commands" aria-labelledby="commands-h">
+        <div class="g block-head">
+          <h2 id="commands-h">Command index.</h2>
+          <p>
+            Every data command talks to the daemon over authenticated local HTTP. Completion for
+            saved names and their input flags comes with <code>loopy completion zsh</code>.
+          </p>
+        </div>
+        <div class="g index">
+          <div class="group">
+            <h3>Author</h3>
+            <dl>
+              <dt>loopy save <b>&lt;file&gt;</b></dt>
+              <dd>Compile a workflow and save it under its name.</dd>
+              <dt>loopy graph <b>&lt;name&gt;</b></dt>
+              <dd>Print the compiled nodes and edges before anything runs.</dd>
+              <dt>loopy list</dt>
+              <dd>List saved workflows.</dd>
+            </dl>
+          </div>
+          <div class="group">
+            <h3>Run</h3>
+            <dl>
+              <dt>loopy run <b>&lt;name&gt; --wait</b></dt>
+              <dd>Queue a run and wait for its result.</dd>
+              <dt>loopy runs <b>&lt;name&gt;</b></dt>
+              <dd>List its runs.</dd>
+              <dt>loopy inspect <b>&lt;run&gt;</b></dt>
+              <dd>Show status, pinned revision and result.</dd>
+              <dt>loopy logs <b>&lt;run&gt; --follow</b></dt>
+              <dd>Stream stdout and stderr while a step runs.</dd>
+            </dl>
+          </div>
+          <div class="group">
+            <h3>Control</h3>
+            <dl>
+              <dt>loopy stop <b>&lt;run&gt;</b></dt>
+              <dd>Pause once admitted work finishes. The pause survives a restart.</dd>
+              <dt>loopy resume <b>&lt;run&gt;</b></dt>
+              <dd>Continue the same run on the same revision.</dd>
+              <dt>loopy hook <b>&lt;run&gt; approve</b></dt>
+              <dd>Answer a step that waits for a person.</dd>
+              <dt>loopy cancel <b>&lt;run&gt;</b></dt>
+              <dd>Cancel a claimable run.</dd>
+            </dl>
+          </div>
+          <div class="group">
+            <h3>Schedule</h3>
+            <dl>
+              <dt>loopy schedule <b>&lt;name&gt; --cron '0 9 * * 1-5' --tz Asia/Kolkata</b></dt>
+              <dd>Put a workflow on cron in a time zone.</dd>
+              <dt>loopy schedules <b>--all</b></dt>
+              <dd>Next slots and failures across every workspace.</dd>
+            </dl>
+          </div>
+          <div class="group">
+            <h3>Machine</h3>
+            <dl>
+              <dt>loopy secrets set <b>&lt;name&gt;</b></dt>
+              <dd>Store a secret in the daemon's vault.</dd>
+              <dt>loopy daemon install</dt>
+              <dd>Keep the daemon running under launchd or systemd.</dd>
+              <dt>loopy ui</dt>
+              <dd>Print the dashboard address, starting the daemon if needed.</dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="block wrap" id="facts" aria-labelledby="facts-h">
+        <div class="g block-head">
+          <h2 id="facts-h">On your machine.</h2>
+          <p>No hosted compute. The daemon, the record and the agents all live where the work is.</p>
+        </div>
+        <div class="g facts">
+          <div class="fact">
+            <h3>Durable</h3>
+            <p>
+              Loopy writes each step to SQLite before it starts and when it finishes. After a crash
+              the daemon reconciles receipts and marks a lost step uncertain instead of running it
+              twice.
+            </p>
+          </div>
+          <div class="fact">
+            <h3>Contained</h3>
+            <p>
+              Sandbox mode is the default. A workflow gets only the secrets it declares, from the
+              daemon's vault, and logs mask their values.
+            </p>
+          </div>
+          <div class="fact">
+            <h3>On time</h3>
+            <p>
+              Cron with a time zone. A slot up to a minute late fires once. Older slots are skipped
+              and show up as missed.
+            </p>
+          </div>
+          <div class="fact">
+            <h3>Your agents</h3>
+            <p>Command steps call the CLIs already installed, with your login and your settings.</p>
+            <ul>
+              <li><code>codex</code></li>
+              <li><code>claude</code></li>
+              <li><code>opencode</code></li>
+              <li><code>pi</code></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="closing wrap" aria-labelledby="closing-h">
+        <div class="g">
+          <h2 id="closing-h">bun add -g loopy</h2>
+          <div class="side">
+            <button class="copy big" type="button" data-copy="bun add -g loopy">Copy</button>
+            <p>
+              Needs Bun 1.4 or newer. Then <code>loopy save</code> one task you repeat every week
+              and open the address <code>loopy ui</code> prints.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <div class="g">
+        <a class="brand" href="#top" aria-label="Loopy home">
+          <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <path
+              d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+              stroke="currentColor"
+              stroke-width="3.5"
+              stroke-linejoin="round"
+            />
+          </svg>
+          loopy
+        </a>
+        <p class="col"><b>Type</b>Set in Geist and Geist Mono, the faces of the dashboard.</p>
+        <p class="col"><b>Colour</b>Palette slate. The same tokens as the dashboard, light and dark.</p>
+        <p class="col">
+          <b>Licence</b>Apache-2.0.
+          <a href="https://github.com/hatim-s/loopy">Source on GitHub</a>.
+        </p>
+      </div>
+    </footer>
+
+    <a class="proto-back" href="../index.html">All directions</a>
+
+    <script>
+      // The wordmark spans the grid: measure once at 100px and scale to the column width.
+      const wordmark = document.querySelector(".wordmark");
+      const fitWordmark = () => {
+        wordmark.style.fontSize = "100px";
+        const width = wordmark.scrollWidth;
+        const box = getComputedStyle(wordmark.parentElement);
+        const room =
+          wordmark.parentElement.clientWidth -
+          Number.parseFloat(box.paddingLeft) -
+          Number.parseFloat(box.paddingRight);
+        wordmark.style.fontSize = `${(99 * room) / width}px`;
+      };
+      fitWordmark();
+      document.fonts.ready.then(fitWordmark);
+      addEventListener("resize", fitWordmark);
+
+      // Theme and grid switches.
+      const root = document.documentElement;
+      const themeButtons = document.querySelectorAll("[data-set-theme]");
+      const syncTheme = () => {
+        for (const b of themeButtons) {
+          b.setAttribute("aria-pressed", String(b.dataset.setTheme === root.dataset.theme));
+        }
+      };
+      for (const b of themeButtons) {
+        b.addEventListener("click", () => {
+          root.dataset.theme = b.dataset.setTheme;
+          try {
+            localStorage.setItem("loopy-raster-theme", b.dataset.setTheme);
+          } catch {}
+          syncTheme();
+        });
+      }
+      syncTheme();
+
+      const gridSwitch = document.getElementById("grid-switch");
+      gridSwitch.addEventListener("click", () => {
+        const on = gridSwitch.getAttribute("aria-checked") !== "true";
+        gridSwitch.setAttribute("aria-checked", String(on));
+        root.dataset.grid = on ? "on" : "off";
+      });
+
+      // Copy buttons.
+      for (const button of document.querySelectorAll("[data-copy]")) {
+        button.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(button.dataset.copy);
+            button.textContent = "Copied";
+          } catch {
+            button.textContent = "Select and copy";
+          }
+          setTimeout(() => {
+            button.textContent = "Copy";
+          }, 1600);
+        });
+      }
+
+      // The example run. Times are seconds from the start of the run.
+      const STEPS = [
+        { name: "checkout", kind: "git", from: 0, to: 0.4 },
+        { name: "install", kind: "sh", from: 0.4, to: 6.5 },
+        { name: "test", attempt: 1, kind: "sh", from: 6.5, to: 18.8, tone: "bad", note: "exit 1" },
+        { name: "test", attempt: 2, kind: "sh", from: 20.8, to: 32.6, gapFrom: 18.8, note: "retried after 2 s", before: true },
+        { name: "approve", kind: "wait", from: 32.6, to: 284.6, tone: "wait", note: "held for a person", before: true },
+        { name: "publish", kind: "sh", from: 284.6, to: 286.8 },
+      ];
+
+      // A broken axis: 0 to 40 s takes 76% of the track, 280 to 290 s takes the last 20%.
+      const A = { to: 40, end: 76 };
+      const B = { from: 280, to: 290, start: 80 };
+      const x = (t) =>
+        t <= A.to ? (t / A.to) * A.end : B.start + ((t - B.from) / (B.to - B.from)) * (100 - B.start);
+      const TICKS = [0, 10, 20, 30, 40, 280, 290];
+
+      const fmt = (s) => {
+        if (s < 60) {
+          return `${s.toFixed(1)} s`;
+        }
+        const m = Math.floor(s / 60);
+        const rest = Math.round((s - m * 60) * 10) / 10;
+        return `${m} min ${Number.isInteger(rest) ? rest : rest.toFixed(1)} s`;
+      };
+
+      const el = (tag, cls, text) => {
+        const n = document.createElement(tag);
+        if (cls) {
+          n.className = cls;
+        }
+        if (text !== undefined) {
+          n.textContent = text;
+        }
+        return n;
+      };
+
+      const ticks = (track) => {
+        for (const t of TICKS) {
+          const tick = el("i", "tick");
+          tick.style.left = `${x(t)}%`;
+          track.append(tick);
+        }
+        const cut = el("i", "cut");
+        cut.style.left = `${A.end}%`;
+        cut.style.width = `${B.start - A.end}%`;
+        track.append(cut);
+      };
+
+      const bar = (track, from, to, tone) => {
+        const pieces =
+          from < A.to && to > B.from
+            ? [
+                [from, A.to],
+                [B.from, to],
+              ]
+            : [[from, to]];
+        for (const [a, b] of pieces) {
+          const n = el("i", `bar ${tone ?? ""}`);
+          n.style.left = `${x(a)}%`;
+          n.style.width = `${x(b) - x(a)}%`;
+          track.append(n);
+        }
+      };
+
+      const gantt = document.getElementById("gantt");
+      for (const s of STEPS) {
+        const row = el("div", "row");
+        row.setAttribute("role", "row");
+        const name = el("span", "step-name", s.name);
+        name.setAttribute("role", "rowheader");
+        if (s.attempt) {
+          name.append(el("small", "", `attempt ${s.attempt}`));
+        }
+        const kind = el("span", "kind", s.kind);
+        kind.setAttribute("role", "cell");
+        const dur = el("span", `dur ${s.tone ?? ""}`, fmt(s.to - s.from));
+        dur.setAttribute("role", "cell");
+        const track = el("div", "track");
+        track.setAttribute("aria-hidden", "true");
+        ticks(track);
+        if (s.gapFrom !== undefined) {
+          const gap = el("i", "gap");
+          gap.style.left = `${x(s.gapFrom)}%`;
+          gap.style.width = `${x(s.from) - x(s.gapFrom)}%`;
+          track.append(gap);
+        }
+        bar(track, s.from, s.to, s.tone);
+        if (s.note) {
+          const note = el("span", s.before ? "note before" : "note", s.note);
+          note.style.left = `${x(s.before ? (s.gapFrom ?? s.from) : s.to)}%`;
+          track.append(note);
+        }
+        row.append(name, kind, dur, track);
+        gantt.append(row);
+      }
+
+      const total = el("div", "row total");
+      total.setAttribute("role", "row");
+      const totalName = el("span", "step-name", "Run finished");
+      totalName.setAttribute("role", "rowheader");
+      const totalKind = el("span", "kind", "");
+      const totalDur = el("span", "dur", fmt(286.8));
+      totalDur.setAttribute("role", "cell");
+      const totalTrack = el("div", "track");
+      totalTrack.setAttribute("aria-hidden", "true");
+      ticks(totalTrack);
+      total.append(totalName, totalKind, totalDur, totalTrack);
+      gantt.append(total);
+
+      const axis = el("div", "row axis");
+      axis.setAttribute("aria-hidden", "true");
+      axis.append(el("span", "label", "Seconds from start"));
+      const axisTrack = el("div", "track");
+      for (const t of TICKS) {
+        const edge = t === A.to || t === B.to ? " end" : t === B.from ? " start" : "";
+        const minor = t === 10 || t === 30 || t === B.from ? " minor" : "";
+        const label = el("span", `t${edge}${minor}`, t === B.to ? "290 s" : String(t));
+        label.style.left = `${x(t)}%`;
+        axisTrack.append(label);
+      }
+      axis.append(axisTrack);
+      gantt.append(axis);
+    </script>
+  </body>
+</html>

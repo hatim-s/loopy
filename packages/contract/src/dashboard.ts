@@ -1,0 +1,252 @@
+import {
+  counter,
+  executionKeySchema,
+  LOG_LEVELS,
+  logRecordSchema,
+  NODE_RUN_STATUSES,
+  nodeRunSchema,
+  positiveInt,
+  RUNTIME_EVENT_ENTITIES,
+  runStatusSchema,
+  struct,
+} from "@loopy/core";
+import { Effect, Schema, SchemaGetter, SchemaIssue } from "effect";
+import { decodeBoundary, isoDateTime, pageLimit, queryCounter, queryNumber } from "./codec";
+import { DEFAULT_PAGE_SIZE } from "./limits";
+
+const limit = pageLimit(DEFAULT_PAGE_SIZE);
+
+const numericCursor = Schema.optional(queryCounter);
+
+export const runFilterFields = {
+  slug: Schema.optional(Schema.String),
+  workspace: Schema.optional(Schema.String),
+  status: Schema.optional(runStatusSchema),
+  from: Schema.optional(isoDateTime),
+  to: Schema.optional(isoDateTime),
+};
+
+export const statusCountsSchema = Schema.Record(runStatusSchema, Schema.mutableKey(counter));
+
+const nodeCountsSchema = Schema.Record(
+  Schema.Literals(NODE_RUN_STATUSES),
+  Schema.mutableKey(Schema.optionalKey(counter)),
+);
+
+export const scopeCountsSchema = struct({
+  nodeId: Schema.String,
+  parentScope: executionKeySchema.fields.scope,
+  total: counter,
+  totalKind: Schema.optional(Schema.Literal("materialized")),
+  counts: nodeCountsSchema,
+});
+
+const scope = Schema.String.pipe(
+  Schema.withDecodingDefault(Effect.succeed("[]")),
+  Schema.decodeTo(Schema.String, {
+    decode: SchemaGetter.transformEffect((value) =>
+      Effect.try({
+        try: () =>
+          JSON.stringify(decodeBoundary(executionKeySchema.fields.scope)(JSON.parse(value))),
+        catch: () =>
+          new SchemaIssue.InvalidValue({
+            message: "Scope must be a JSON array of {nodeId,index} tuples.",
+          }),
+      }),
+    ),
+    encode: SchemaGetter.passthrough(),
+  }),
+);
+
+export const executionQuerySchema = struct({
+  scope,
+  nodeId: Schema.optional(Schema.String),
+  status: Schema.optional(Schema.Literals(NODE_RUN_STATUSES)),
+  after: Schema.optional(Schema.String),
+  limit,
+});
+
+export const executionDetailQuerySchema = struct({
+  key: Schema.String,
+  attemptsAfter: numericCursor,
+});
+
+export const executionPageSchema = struct({
+  items: Schema.Array(nodeRunSchema).pipe(Schema.mutable),
+  next: Schema.NullOr(Schema.String),
+  truncatedOutputs: Schema.Record(Schema.String, Schema.mutableKey(counter)),
+});
+
+export const executionDetailSchema = struct({
+  node: nodeRunSchema,
+  attempts: Schema.Array(nodeRunSchema).pipe(Schema.mutable),
+  attemptsNext: Schema.NullOr(positiveInt),
+  truncatedAttempts: Schema.optional(Schema.Record(Schema.String, Schema.mutableKey(counter))),
+});
+
+export const scopeItemsQuerySchema = struct({
+  nodeId: Schema.String,
+  parentScope: scope,
+  after: numericCursor,
+  limit,
+  status: Schema.optional(Schema.Literals(NODE_RUN_STATUSES)),
+});
+
+export const scopeItemsPageSchema = struct({
+  items: Schema.Array(struct({ index: counter, counts: nodeCountsSchema })).pipe(Schema.mutable),
+  next: Schema.NullOr(counter),
+});
+
+const MAX_OVERVIEW_BUCKETS = 744;
+
+export function overviewBucketCount(window: { from: string; to: string; bucketSeconds: number }) {
+  return Math.ceil(
+    (Date.parse(window.to) - Date.parse(window.from)) / (window.bucketSeconds * 1000),
+  );
+}
+
+export const overviewQuerySchema = struct({
+  ...runFilterFields,
+  from: isoDateTime,
+  to: isoDateTime,
+  bucketSeconds: queryNumber
+    .check(Schema.isInt())
+    .check(Schema.isGreaterThanOrEqualTo(60))
+    .pipe(Schema.withDecodingDefault(Effect.succeed(3600))),
+}).check(
+  Schema.makeFilter(
+    (query) => {
+      const count = overviewBucketCount(query);
+
+      return count >= 1 && count <= MAX_OVERVIEW_BUCKETS;
+    },
+    { message: `Window must contain between 1 and ${MAX_OVERVIEW_BUCKETS} buckets.` },
+  ),
+);
+
+export const overviewSchema = struct({
+  from: isoDateTime,
+  to: isoDateTime,
+  bucketSeconds: Schema.Finite,
+  counts: statusCountsSchema,
+  buckets: Schema.Array(struct({ at: isoDateTime, counts: statusCountsSchema })).pipe(
+    Schema.mutable,
+  ),
+});
+
+const feedFilterFields = {
+  ...runFilterFields,
+  before: numericCursor,
+  after: numericCursor,
+  limit,
+  runId: Schema.optional(Schema.String),
+  nodeId: Schema.optional(Schema.String),
+};
+
+const exclusiveCursorFilter = Schema.makeFilter(
+  (query: { readonly before?: number; readonly after?: number }) =>
+    query.before === undefined || query.after === undefined,
+  { message: "Use before or after, not both." },
+);
+
+export const globalLogsQuerySchema = struct({
+  ...feedFilterFields,
+  level: Schema.optional(Schema.Literals(LOG_LEVELS)),
+  text: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+  executionKey: Schema.optional(Schema.String),
+}).check(exclusiveCursorFilter);
+
+export const eventHistoryQuerySchema = struct({
+  ...feedFilterFields,
+  entity: Schema.optional(Schema.Literals(RUNTIME_EVENT_ENTITIES)),
+  kind: Schema.optional(Schema.String),
+  txn: Schema.optional(Schema.String),
+}).check(exclusiveCursorFilter);
+
+const logSummarySchema = struct({
+  id: positiveInt,
+  runId: Schema.String,
+  slug: Schema.String,
+  seq: positiveInt,
+  at: Schema.String,
+  nodeId: Schema.String,
+  executionKey: Schema.String,
+  attempt: positiveInt,
+  level: Schema.Literals(LOG_LEVELS),
+  message: Schema.String,
+  textPreview: Schema.optional(Schema.String),
+  dataBytes: counter,
+});
+
+const eventSummarySchema = struct({
+  sequence: positiveInt,
+  at: Schema.String,
+  txn: Schema.String,
+  runId: Schema.NullOr(Schema.String),
+  slug: Schema.NullOr(Schema.String),
+  nodeId: Schema.NullOr(Schema.String),
+  entity: Schema.Literals(RUNTIME_EVENT_ENTITIES),
+  kind: Schema.String,
+});
+
+const feedCursorFields = {
+  oldestAt: Schema.optional(Schema.NullOr(Schema.String)),
+  newestAt: Schema.optional(Schema.NullOr(Schema.String)),
+  scannedToAt: Schema.optional(Schema.NullOr(Schema.String)),
+  next: Schema.NullOr(counter),
+  scanned: counter,
+  hasMore: Schema.Boolean,
+  oldest: Schema.NullOr(Schema.Int),
+  newest: Schema.NullOr(Schema.Int),
+};
+
+export const globalLogsPageSchema = struct({
+  ...feedCursorFields,
+  items: Schema.Array(logSummarySchema).pipe(Schema.mutable),
+});
+
+export const eventHistoryPageSchema = struct({
+  ...feedCursorFields,
+  items: Schema.Array(eventSummarySchema).pipe(Schema.mutable),
+});
+
+export const logDetailSchema = struct({
+  id: positiveInt,
+  log: logRecordSchema,
+});
+
+export type OverviewView = Schema.Schema.Type<typeof overviewSchema>;
+
+export type ScopeCountsView = Schema.Schema.Type<typeof scopeCountsSchema>;
+
+export type ExecutionPage = Schema.Schema.Type<typeof executionPageSchema>;
+
+export type ExecutionDetail = Schema.Schema.Type<typeof executionDetailSchema>;
+
+export type ScopeItemsPage = Schema.Schema.Type<typeof scopeItemsPageSchema>;
+
+export type GlobalLogsPage = Schema.Schema.Type<typeof globalLogsPageSchema>;
+
+export type EventHistoryPage = Schema.Schema.Type<typeof eventHistoryPageSchema>;
+
+export type LogSummaryView = Schema.Schema.Type<typeof logSummarySchema>;
+
+export type EventSummaryView = Schema.Schema.Type<typeof eventSummarySchema>;
+
+const scheduleSummarySchema = struct({
+  workspace: Schema.String,
+  slug: Schema.String,
+  cron: Schema.String,
+  tz: Schema.String,
+  nextFireAt: isoDateTime,
+});
+
+export const scheduleOverviewSchema = struct({
+  workspaces: Schema.Array(Schema.String).pipe(Schema.mutable),
+  active: counter,
+  next: Schema.Array(scheduleSummarySchema).pipe(Schema.mutable).check(Schema.isMaxLength(10)),
+});
+
+export type ScheduleOverviewView = Schema.Schema.Type<typeof scheduleOverviewSchema>;
+
+export const scopesQuerySchema = struct({ parentScope: scope });

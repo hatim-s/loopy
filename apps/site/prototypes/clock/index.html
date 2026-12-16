@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy</title>
+    <meta
+      name="description"
+      content="Loopy runs your saved scripts on a schedule on your own machine and records every step of every run."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&family=Geist+Mono:wght@400..500&display=swap"
+    />
+    <style id="palette">
+      /* Copied from ../palettes.css (slate, today's dashboard) so this file opens on its own. */
+      :root {
+        --page: light-dark(#f7f8fa, #0e1116);
+        --panel: light-dark(#ffffff, #13171d);
+        --sunken: light-dark(#f3f5f8, #0f1318);
+        --raised: light-dark(#eceff3, #1b2129);
+        --hover: light-dark(#f5f7f9, #171c23);
+        --selected: light-dark(rgb(67 96 230 / 0.07), rgb(143 168 255 / 0.08));
+        --ink: light-dark(#14181e, #e8ecf1);
+        --muted: light-dark(#5b6673, #98a2ae);
+        --faint: light-dark(#6a7480, #7d8793);
+        --line: light-dark(#e6e9ee, #222a33);
+        --line-strong: light-dark(#cfd6df, #303a46);
+        --track: light-dark(#838d99, #5a6573);
+        --grid: light-dark(#d3d9e1, #262d36);
+        --active: light-dark(#3653dc, #8fa8ff);
+        --lamp: light-dark(#4360e6, #8fa8ff);
+        --lamp-strong: light-dark(#2f4bd1, #b7c6ff);
+        --success: light-dark(#16774a, #5cd39b);
+        --danger: light-dark(#c43a2f, #f2877e);
+        --attention: light-dark(#8a5d00, #f0c46c);
+        --neutral: light-dark(#5f6975, #8e98a4);
+      }
+    </style>
+    <style>
+      :root {
+        color-scheme: dark;
+        --pad: clamp(22px, 5.5vw, 110px);
+        --mono: "Geist Mono", ui-monospace, Menlo, monospace;
+        background: var(--page);
+        color: var(--ink);
+        font: 1.0625rem/1.55 Geist, system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -webkit-text-size-adjust: 100%;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      p {
+        margin: 0;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 0.21em;
+        text-decoration-thickness: 1px;
+      }
+      button {
+        border: 0;
+        padding: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 3px solid var(--lamp);
+        outline-offset: 0.28rem;
+      }
+
+      .night-room {
+        position: relative;
+        isolation: isolate;
+        display: grid;
+        grid-template-rows: auto 1fr;
+        min-height: max(100svh, 700px);
+        overflow: hidden;
+        background: radial-gradient(
+          ellipse at 50% 56%,
+          color-mix(in oklab, var(--page), var(--lamp) 9%) 0,
+          var(--page) 48%,
+          color-mix(in oklab, var(--page), black 35%) 130%
+        );
+      }
+      .bar,
+      .wordmark,
+      .access {
+        display: flex;
+        align-items: center;
+      }
+      .bar {
+        justify-content: space-between;
+        gap: 1rem;
+        min-height: 96px;
+        padding: 0 var(--pad);
+      }
+      .wordmark {
+        gap: 10px;
+        font-size: 26px;
+        font-weight: 590;
+        letter-spacing: -0.062em;
+      }
+      .wordmark svg {
+        width: 31px;
+        height: 31px;
+        color: var(--lamp);
+      }
+      .bar a {
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: -0.021em;
+        text-decoration: none;
+      }
+      .bar a:hover {
+        text-decoration: underline;
+      }
+
+      /* Words, the clock, then the night's record: three columns with the clock between. */
+      .stage {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        align-items: center;
+        column-gap: clamp(20px, 3.4vw, 64px);
+        width: min(100% - var(--pad) * 2, 1320px);
+        margin: auto;
+        padding-bottom: clamp(40px, 5vw, 80px);
+      }
+      h1 {
+        font: 565 clamp(46px, 5vw, 84px) / 1.02 Geist, system-ui, sans-serif;
+        letter-spacing: -0.052em;
+        text-wrap: balance;
+      }
+      .subtitle {
+        max-width: 30ch;
+        margin-top: 22px;
+        color: var(--muted);
+        font-size: clamp(17px, 1.35vw, 22px);
+        line-height: 1.48;
+        letter-spacing: -0.026em;
+        text-wrap: pretty;
+      }
+      .get {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px 22px;
+        margin-top: clamp(26px, 2.6vw, 40px);
+      }
+      .access {
+        gap: 14px;
+        padding: 15px 22px 15px 26px;
+        border-radius: 50px;
+        background: var(--ink);
+        color: var(--page);
+        font: 500 15px/1.38 var(--mono);
+        letter-spacing: -0.01em;
+      }
+      .access:hover {
+        background: color-mix(in oklab, var(--ink), white 60%);
+      }
+      .access .copy {
+        display: grid;
+        padding-left: 14px;
+        border-left: 1px solid color-mix(in srgb, currentColor, transparent 78%);
+        font: 560 15px/1.38 Geist, system-ui, sans-serif;
+        letter-spacing: -0.018em;
+      }
+      /* Both labels share one cell so the pill keeps its width when the label changes. */
+      .access .copy span {
+        grid-area: 1 / 1;
+      }
+      .access .done,
+      .access[data-copied] .todo {
+        visibility: hidden;
+      }
+      .access[data-copied] .done {
+        visibility: visible;
+      }
+      .get p {
+        max-width: 22ch;
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.4;
+      }
+
+      /* The render has an empty dial. The hands are drawn over it and turn about the pin,
+         whose place in the picture is --cx and --cy. --r is the dial's radius. */
+      .clock {
+        --cx: 50%;
+        --cy: 55.8%;
+        --r: 22.6%;
+        --size: clamp(380px, 52vw, 800px);
+        position: relative;
+        width: var(--size);
+        aspect-ratio: 1;
+        /* The picture has empty margins around the clock. Negative margins let the words
+           sit beside the brass, and only the dial takes the pointer. */
+        margin: calc(var(--size) * -0.07) calc(var(--size) * -0.19) calc(var(--size) * -0.05);
+        user-select: none;
+        pointer-events: none;
+        container-type: inline-size;
+      }
+      .clock.plain {
+        --cy: 46.25%;
+        --r: 23.2%;
+      }
+      .clock img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        mix-blend-mode: screen;
+        pointer-events: none;
+      }
+      .dial {
+        position: absolute;
+        left: var(--cx);
+        top: var(--cy);
+        width: calc(var(--r) * 2.16);
+        aspect-ratio: 1;
+        translate: -50% -50%;
+        border-radius: 50%;
+        cursor: grab;
+        touch-action: none;
+        pointer-events: auto;
+      }
+      .dial:active {
+        cursor: grabbing;
+      }
+      .hand {
+        position: absolute;
+        left: 50%;
+        bottom: 50%;
+        border-radius: 99px;
+        background: var(--page);
+        transform-origin: 50% 100%;
+        translate: -50% 0;
+        rotate: var(--turn);
+        filter: drop-shadow(0 0.5cqw 0.5cqw rgb(10 14 30 / 0.4));
+        pointer-events: none;
+      }
+      .hour {
+        --turn: calc(var(--minutes) * 0.5deg);
+        width: 2.2cqw;
+        height: 27%;
+      }
+      .minute {
+        --turn: calc(var(--minutes) * 6deg);
+        width: 1.3cqw;
+        height: 39%;
+      }
+      /* The grip sits on the hour hand's tip so people see where to hold it. */
+      .hour::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 0;
+        width: 4.4cqw;
+        aspect-ratio: 1;
+        translate: -50% -42%;
+        border: 0.6cqw solid var(--page);
+        border-radius: 50%;
+        background: var(--lamp-strong);
+      }
+      .cap {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 3.6cqw;
+        aspect-ratio: 1;
+        translate: -50% -50%;
+        border-radius: 50%;
+        background: radial-gradient(circle at 36% 32%, #f6e6b4, #b88f48 55%, #6a4d20);
+        pointer-events: none;
+      }
+      .hint {
+        position: absolute;
+        left: 50%;
+        top: calc(var(--cy) + var(--r) * 1.42);
+        translate: -50% 0;
+        color: var(--muted);
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: -0.015em;
+        white-space: nowrap;
+      }
+      .clock.plain .hint {
+        top: calc(var(--cy) + var(--r) * 1.62);
+      }
+      .ringing img {
+        animation: ring 0.9s linear;
+        transform-origin: 50% 80%;
+      }
+      @keyframes ring {
+        0%,
+        100% {
+          rotate: 0deg;
+        }
+        10%,
+        30%,
+        50%,
+        70%,
+        90% {
+          rotate: -1.4deg;
+        }
+        20%,
+        40%,
+        60%,
+        80% {
+          rotate: 1.4deg;
+        }
+      }
+
+      /* The night's record. A line stays dark until the clock reaches its time. */
+      .now {
+        display: block;
+        color: var(--lamp-strong);
+        font: 500 clamp(40px, 4.4vw, 72px) / 1 Geist, system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.04em;
+      }
+      .record {
+        margin-top: clamp(18px, 2vw, 30px);
+        padding-top: clamp(16px, 1.6vw, 24px);
+        border-top: 1px solid color-mix(in srgb, var(--ink), transparent 88%);
+        font-size: clamp(16px, 1.3vw, 20px);
+        line-height: 1.36;
+        letter-spacing: -0.028em;
+      }
+      .record p {
+        display: grid;
+        grid-template-columns: 3.6em 1fr;
+        padding-block: 0.4em;
+        color: color-mix(in oklab, var(--page), var(--ink) 15%);
+      }
+      .record time {
+        font-variant-numeric: tabular-nums;
+      }
+      .record b {
+        font-weight: 590;
+      }
+      .record .past {
+        color: var(--ink);
+      }
+      .record .past time {
+        color: var(--muted);
+      }
+      .past .finished {
+        color: var(--success);
+      }
+      .past .failed {
+        color: var(--danger);
+      }
+      .past .waiting {
+        color: var(--attention);
+      }
+      .sample {
+        margin-top: 14px;
+        color: var(--faint);
+        font-size: 13px;
+      }
+      footer {
+        color-scheme: light;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px 24px;
+        padding: 22px var(--pad) 28px;
+        background: var(--page);
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .study {
+        display: flex;
+        gap: 6px 14px;
+      }
+      .study span {
+        color: var(--faint);
+      }
+      .study [aria-current] {
+        color: var(--ink);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .record p {
+          transition: color 0.5s;
+        }
+        .gliding .hand {
+          transition: rotate 0.35s ease-out;
+        }
+      }
+      @media (max-width: 1000px) {
+        .stage {
+          grid-template-columns: 1fr;
+          justify-items: start;
+          row-gap: 30px;
+          max-width: 564px;
+          padding-top: 26px;
+        }
+        .words {
+          display: contents;
+        }
+        .intro {
+          order: 0;
+        }
+        .clock {
+          --size: min(118vw, 560px);
+          order: 1;
+          justify-self: center;
+        }
+        .night {
+          order: 2;
+          width: 100%;
+        }
+        .get {
+          order: 3;
+          margin-top: 0;
+        }
+        .bar {
+          min-height: 79px;
+        }
+        .get p {
+          max-width: none;
+        }
+      }
+      @media (max-width: 620px) {
+        .wordmark {
+          font-size: 23px;
+        }
+        .wordmark svg {
+          width: 28px;
+        }
+        h1 {
+          font-size: clamp(46px, 13vw, 66px);
+        }
+        .access {
+          padding: 14px 20px 14px 23px;
+          font-size: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="content">
+      <section class="night-room" aria-labelledby="title">
+        <header class="bar">
+          <div class="wordmark">
+            <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+              <path
+                d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+                stroke="currentColor"
+                stroke-width="3.5"
+                stroke-linejoin="round"
+              />
+            </svg>
+            loopy
+          </div>
+          <a href="https://github.com/hatim-s/loopy">GitHub</a>
+        </header>
+        <div class="stage">
+          <div class="words">
+            <div class="intro">
+              <h1 id="title">It ran at 3&nbsp;a.m.</h1>
+              <p class="subtitle">
+                You were asleep. Loopy runs your scripts on a schedule on your own machine and
+                records every step.
+              </p>
+            </div>
+            <div class="get">
+              <button class="access" type="button" data-copy="bun add -g loopy">
+                bun add -g loopy
+                <span class="copy" aria-live="polite"
+                  ><span class="todo">Copy</span><span class="done">Copied</span></span
+                >
+              </button>
+              <p>Needs Bun 1.4 or newer. Linux also needs bubblewrap.</p>
+            </div>
+          </div>
+          <div class="clock" id="clock" style="--minutes: 0">
+            <img
+              id="art"
+              src="clock.jpg"
+              width="1254"
+              height="1254"
+              fetchpriority="high"
+              alt="A brass alarm clock with two bells and a blue dial"
+              draggable="false"
+            />
+            <div
+              class="dial"
+              id="dial"
+              role="slider"
+              tabindex="0"
+              aria-label="Time of night"
+              aria-valuemin="0"
+              aria-valuemax="420"
+              aria-valuenow="0"
+              aria-valuetext="00:00"
+            >
+              <i class="hand minute"></i>
+              <i class="hand hour"></i>
+              <i class="cap"></i>
+            </div>
+            <p class="hint" aria-hidden="true">Drag the hand through the night</p>
+          </div>
+          <div class="night">
+            <time class="now" id="now">00:00</time>
+            <div class="record" aria-live="polite">
+              <p data-at="60">
+                <time>01:00</time
+                ><span><b>nightly-backup</b> <span class="finished">finished</span> in 42 seconds.</span>
+              </p>
+              <p data-at="180">
+                <time>03:00</time
+                ><span
+                  ><b>deps-audit</b> <span class="failed">failed</span> twice, then
+                  <span class="finished">finished</span>.</span
+                >
+              </p>
+              <p data-at="330">
+                <time>05:30</time
+                ><span><b>inbox-digest</b> is <span class="waiting">waiting</span> for your approval.</span>
+              </p>
+            </div>
+            <p class="sample">A sample night. The workflows and times are made up.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span>Loopy, Apache-2.0</span>
+      <nav class="study" aria-label="Study options">
+        <span>Clock</span>
+        <a href="?" data-art="bells">Two bells</a>
+        <a href="?art=plain" data-art="plain">Plain</a>
+      </nav>
+      <a href="../index.html">All directions</a>
+    </footer>
+
+    <script>
+      const params = new URLSearchParams(location.search);
+      const clock = document.getElementById("clock");
+      const dial = document.getElementById("dial");
+      const now = document.getElementById("now");
+      const lines = [...document.querySelectorAll("[data-at]")];
+      const plain = params.get("art") === "plain";
+      if (plain) {
+        const art = document.getElementById("art");
+        art.src = "clock-plain.jpg";
+        art.alt = "A round brass desk clock with a blue dial";
+        clock.classList.add("plain");
+      }
+      for (const link of document.querySelectorAll("[data-art]")) {
+        link.toggleAttribute("aria-current", (link.dataset.art === "plain") === plain);
+      }
+
+      // The night runs from midnight to seven, which is the first 210 degrees of the dial.
+      const END = 420;
+      const RING_AT = 330;
+      let minutes = 0;
+      function setTime(value) {
+        const next = Math.min(END, Math.max(0, value));
+        if (minutes < RING_AT && next >= RING_AT && !plain) {
+          clock.classList.remove("ringing");
+          void clock.offsetWidth;
+          clock.classList.add("ringing");
+        }
+        minutes = next;
+        const shown = Math.round(minutes);
+        const label = `${String(Math.floor(shown / 60)).padStart(2, "0")}:${String(shown % 60).padStart(2, "0")}`;
+        clock.style.setProperty("--minutes", minutes);
+        now.textContent = label;
+        dial.setAttribute("aria-valuenow", shown);
+        dial.setAttribute("aria-valuetext", label);
+        for (const line of lines) {
+          line.classList.toggle("past", minutes >= Number(line.dataset.at));
+        }
+      }
+
+      function follow(event) {
+        const box = dial.getBoundingClientRect();
+        const dx = event.clientX - (box.left + box.width / 2);
+        const dy = event.clientY - (box.top + box.height / 2);
+        let angle = (Math.atan2(dx, -dy) * 180) / Math.PI;
+        if (angle < 0) {
+          angle += 360;
+        }
+        // Past seven the hand stops at whichever end of the night is nearer.
+        if (angle > 210) {
+          angle = angle > 285 ? 0 : 210;
+        }
+        setTime(angle * 2);
+      }
+      // Capture keeps the drag alive when the pointer leaves the dial. The drag itself is
+      // tracked here, so it still works over the dial if capture is refused.
+      let dragging = false;
+      dial.addEventListener("pointerdown", (event) => {
+        cancelAnimationFrame(sweep);
+        clock.classList.remove("gliding");
+        dragging = true;
+        follow(event);
+        dial.setPointerCapture(event.pointerId);
+      });
+      dial.addEventListener("pointermove", (event) => {
+        if (dragging) {
+          follow(event);
+        }
+      });
+      for (const end of ["pointerup", "pointercancel"]) {
+        dial.addEventListener(end, () => (dragging = false));
+      }
+      dial.addEventListener("keydown", (event) => {
+        const steps = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5, PageUp: 30, PageDown: -30 };
+        let next = minutes + (steps[event.key] ?? 0);
+        if (event.key === "Home") {
+          next = 0;
+        } else if (event.key === "End") {
+          next = END;
+        } else if (!(event.key in steps)) {
+          return;
+        }
+        event.preventDefault();
+        cancelAnimationFrame(sweep);
+        clock.classList.add("gliding");
+        setTime(next);
+      });
+
+      // The clock starts by running to the first job on its own, so the page shows what
+      // dragging does. ?at=180 starts at a given minute instead.
+      let sweep = 0;
+      const startAt = Number(params.get("at"));
+      if (params.has("at") && Number.isFinite(startAt)) {
+        setTime(startAt);
+      } else if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        setTime(60);
+      } else {
+        const began = performance.now();
+        const run = (time) => {
+          const share = Math.min(1, (time - began - 500) / 2200);
+          if (share > 0) {
+            setTime(62 * (1 - (1 - share) ** 3));
+          }
+          if (share < 1) {
+            sweep = requestAnimationFrame(run);
+          }
+        };
+        sweep = requestAnimationFrame(run);
+      }
+
+      const access = document.querySelector(".access");
+      access.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(access.dataset.copy);
+          access.dataset.copied = "";
+          setTimeout(() => delete access.dataset.copied, 1800);
+        } catch {
+          // Clipboard access can be refused. The command is still on screen to select.
+        }
+      });
+    </script>
+  </body>
+</html>

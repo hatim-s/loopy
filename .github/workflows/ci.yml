@@ -1,0 +1,26 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  checks:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Install Linux sandbox and completion shell
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap zsh
+      - name: Check Linux namespace support
+        run: bwrap --unshare-all --ro-bind / / -- /bin/true
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+  # Most pilots run macOS, where commands go through sandbox-exec instead of bubblewrap.
+  checks-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run check

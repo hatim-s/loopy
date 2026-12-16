@@ -1,0 +1,1325 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy</title>
+    <meta
+      name="description"
+      content="Loopy runs your saved scripts on your own machine and records every step of every run."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&family=Geist+Mono:wght@400..500&display=swap"
+    />
+    <style id="palette">
+      /* Copied from ../palettes.css (slate, today's dashboard) so this file opens on its own. */
+      :root {
+        --page: light-dark(#f7f8fa, #0e1116);
+        --panel: light-dark(#ffffff, #13171d);
+        --sunken: light-dark(#f3f5f8, #0f1318);
+        --raised: light-dark(#eceff3, #1b2129);
+        --hover: light-dark(#f5f7f9, #171c23);
+        --selected: light-dark(rgb(67 96 230 / 0.07), rgb(143 168 255 / 0.08));
+        --ink: light-dark(#14181e, #e8ecf1);
+        --muted: light-dark(#5b6673, #98a2ae);
+        --faint: light-dark(#6a7480, #7d8793);
+        --line: light-dark(#e6e9ee, #222a33);
+        --line-strong: light-dark(#cfd6df, #303a46);
+        --track: light-dark(#838d99, #5a6573);
+        --grid: light-dark(#d3d9e1, #262d36);
+        --active: light-dark(#3653dc, #8fa8ff);
+        --lamp: light-dark(#4360e6, #8fa8ff);
+        --lamp-strong: light-dark(#2f4bd1, #b7c6ff);
+        --success: light-dark(#16774a, #5cd39b);
+        --danger: light-dark(#c43a2f, #f2877e);
+        --attention: light-dark(#8a5d00, #f0c46c);
+        --neutral: light-dark(#5f6975, #8e98a4);
+      }
+    </style>
+    <style>
+      /* The room is the dashboard's dark theme. The two sections below it are its light theme. */
+      :root {
+        color-scheme: dark;
+        --pad: clamp(22px, 5.5vw, 124px);
+        --mono: "Geist Mono", ui-monospace, Menlo, monospace;
+        background: var(--page);
+        color: var(--ink);
+        font: 1.0625rem/1.55 Geist, system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -webkit-text-size-adjust: 100%;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      p,
+      figure,
+      blockquote,
+      pre {
+        margin: 0;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 0.21em;
+        text-decoration-thickness: 1px;
+      }
+      button {
+        border: 0;
+        padding: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      code {
+        font: 0.9em/1.5 var(--mono);
+      }
+      :focus-visible {
+        outline: 3px solid var(--lamp);
+        outline-offset: 0.28rem;
+      }
+      h1,
+      h2 {
+        font: 565 clamp(54px, 6vw, 104px) / 1.02 Geist, system-ui, sans-serif;
+        letter-spacing: -0.052em;
+        text-wrap: balance;
+      }
+
+      .room {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        background: radial-gradient(
+          ellipse at 72% 44%,
+          color-mix(in oklab, var(--page), var(--lamp) 5%) 3%,
+          var(--page) 57%,
+          color-mix(in oklab, var(--page), black 35%) 140%
+        );
+      }
+      /* Faint bands of window light across the dark room. */
+      .room::after {
+        content: "";
+        position: absolute;
+        inset: -25%;
+        z-index: -1;
+        background: linear-gradient(
+          118deg,
+          transparent 4%,
+          color-mix(in srgb, var(--lamp) 5%, transparent) 19%,
+          color-mix(in srgb, var(--lamp) 7%, transparent) 22%,
+          transparent 23.8%,
+          transparent 28%,
+          color-mix(in srgb, var(--lamp) 4%, transparent) 29%,
+          transparent 34%,
+          transparent 73%,
+          color-mix(in srgb, var(--lamp) 8%, transparent) 74%,
+          transparent 84%
+        );
+        filter: blur(30px);
+        pointer-events: none;
+      }
+      .bar,
+      .wordmark,
+      .access {
+        display: flex;
+        align-items: center;
+      }
+      .bar {
+        justify-content: space-between;
+        gap: 1rem;
+        min-height: 96px;
+        padding: 0 var(--pad);
+      }
+      .wordmark {
+        gap: 10px;
+        font-size: 26px;
+        font-weight: 590;
+        letter-spacing: -0.062em;
+      }
+      .wordmark svg {
+        width: 31px;
+        height: 31px;
+        color: var(--lamp);
+      }
+      .bar a {
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: -0.021em;
+        text-decoration: none;
+      }
+      .bar a:hover {
+        text-decoration: underline;
+      }
+
+      .deck {
+        display: grid;
+        grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+        align-items: center;
+        /* Columns only. A percentage row gap has no height to measure against, so the
+           stacked layout would overflow by the gaps. */
+        column-gap: 4%;
+        width: min(100% - var(--pad) * 2, 1290px);
+        margin: auto;
+        padding: clamp(10px, 1.5vw, 28px) 0 clamp(54px, 5.4vw, 92px);
+      }
+      .subtitle {
+        max-width: 31ch;
+        margin-top: 24px;
+        color: var(--muted);
+        font-size: clamp(18px, 1.45vw, 25px);
+        line-height: 1.48;
+        letter-spacing: -0.028em;
+        text-wrap: balance;
+      }
+
+      /* The night's record sits in the dark until the lamp is on. */
+      .night {
+        margin-top: clamp(30px, 3.2vw, 54px);
+        padding-top: clamp(20px, 2vw, 30px);
+        border-top: 1px solid color-mix(in srgb, var(--ink), transparent 88%);
+        font-size: clamp(16px, 1.42vw, 22px);
+        line-height: 1.36;
+        letter-spacing: -0.03em;
+      }
+      .night p {
+        display: grid;
+        grid-template-columns: 3.6em 1fr;
+        padding-block: 0.34em;
+        color: color-mix(in oklab, var(--page), var(--ink) 13%);
+      }
+      .night time {
+        font-variant-numeric: tabular-nums;
+      }
+      .night b {
+        font-weight: 590;
+      }
+      .night .sample {
+        display: block;
+        padding-top: 1em;
+        font-size: 13px;
+        letter-spacing: -0.01em;
+      }
+      .lit .night p {
+        color: var(--ink);
+      }
+      .lit .night time,
+      .lit .night .sample {
+        color: var(--muted);
+      }
+      .lit .night .finished {
+        color: var(--success);
+      }
+      .lit .night .failed {
+        color: var(--danger);
+      }
+      .lit .night .waiting {
+        color: var(--attention);
+      }
+
+      .get {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px 22px;
+        margin-top: clamp(30px, 3vw, 48px);
+      }
+      .access {
+        gap: 14px;
+        padding: 16px 22px 16px 26px;
+        border-radius: 50px;
+        background: var(--ink);
+        color: var(--page);
+        font: 500 15px/1.38 var(--mono);
+        letter-spacing: -0.01em;
+      }
+      .access:hover {
+        background: color-mix(in oklab, var(--ink), white 60%);
+      }
+      .access .copy {
+        display: grid;
+        padding-left: 14px;
+        border-left: 1px solid color-mix(in srgb, currentColor, transparent 78%);
+        font: 560 15px/1.38 Geist, system-ui, sans-serif;
+        letter-spacing: -0.018em;
+      }
+      /* Both labels share one cell so the pill keeps its width when the label changes. */
+      .access .copy span {
+        grid-area: 1 / 1;
+      }
+      .access .done,
+      .access[data-copied] .todo {
+        visibility: hidden;
+      }
+      .access[data-copied] .done {
+        visibility: visible;
+      }
+      .get p {
+        max-width: 22ch;
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.4;
+      }
+
+      /* One render, drawn twice. The first copy leaves a hole where the chain hangs and the
+         second shows only the chain, so the chain can move when it is pulled. Screen drops
+         the render's black ground. */
+      .lamp {
+        position: relative;
+        justify-self: center;
+        width: clamp(300px, 31vw, 470px);
+        aspect-ratio: 2 / 3;
+        user-select: none;
+      }
+      .lamp img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        mix-blend-mode: screen;
+        pointer-events: none;
+      }
+      .body {
+        clip-path: polygon(
+          evenodd,
+          0 0,
+          100% 0,
+          100% 100%,
+          0 100%,
+          0 0,
+          29.1% 33.1%,
+          29.1% 67.6%,
+          34.4% 67.6%,
+          34.4% 33.1%,
+          29.1% 33.1%
+        );
+        filter: brightness(0.3) saturate(0.4);
+      }
+      .chain {
+        clip-path: inset(33.1% 65.6% 32.4% 29.1%);
+        transform-origin: 50% 33.1%;
+        filter: brightness(0.62);
+      }
+      .lit .body,
+      .lit .chain {
+        filter: none;
+      }
+      .bloom,
+      .pool {
+        position: absolute;
+        z-index: -1;
+        opacity: 0;
+        mix-blend-mode: screen;
+        pointer-events: none;
+      }
+      .bloom {
+        left: 35%;
+        top: 24%;
+        width: 250%;
+        aspect-ratio: 1;
+        translate: -50% -50%;
+        background: radial-gradient(
+          closest-side,
+          color-mix(in srgb, var(--lamp) 34%, transparent),
+          color-mix(in srgb, var(--lamp) 11%, transparent) 38%,
+          transparent 72%
+        );
+      }
+      /* A wide wash under the shade that reaches the record on the left. It fades to nothing
+         inside its own box, so no edge of the box shows. */
+      .pool {
+        left: -200%;
+        top: -12%;
+        width: 440%;
+        height: 128%;
+        background: radial-gradient(
+          closest-side,
+          color-mix(in srgb, var(--lamp-strong) 15%, transparent),
+          color-mix(in srgb, var(--lamp) 7%, transparent) 46%,
+          transparent
+        );
+      }
+      .lit .bloom,
+      .lit .pool {
+        opacity: 1;
+      }
+      /* The same lamp drawn by hand, for ?art=vector and ?art=pixel. Its colours are mixed
+         from the dashboard tokens: brass from --attention, glass from --lamp. --dim pulls
+         every tone toward the page while the lamp is off. */
+      .drawn,
+      .px {
+        position: absolute;
+        display: none;
+        pointer-events: none;
+      }
+      .drawn {
+        --dim: 64%;
+        --b0: color-mix(in oklab, var(--attention), var(--page) 80%);
+        --b1: color-mix(in oklab, var(--attention), var(--page) 56%);
+        --b2: color-mix(in oklab, var(--attention), var(--page) 26%);
+        --b3: var(--attention);
+        --b4: color-mix(in oklab, var(--attention), white 58%);
+        --g0: color-mix(in oklab, var(--lamp), var(--page) 30%);
+        --g1: var(--lamp);
+        --g2: var(--lamp-strong);
+        --g3: color-mix(in oklab, var(--lamp-strong), white 62%);
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+      }
+      .lit .drawn {
+        --dim: 0%;
+      }
+      /* The chain stays brighter in the dark so people can find it. */
+      .links {
+        --dim: 34%;
+        transform-box: view-box;
+        transform-origin: 50% 33.1%;
+      }
+      .lit .links {
+        --dim: 0%;
+      }
+      .b0 { fill: color-mix(in oklab, var(--b0), var(--page) var(--dim)); }
+      .b1 { fill: color-mix(in oklab, var(--b1), var(--page) var(--dim)); }
+      .b2 { fill: color-mix(in oklab, var(--b2), var(--page) var(--dim)); }
+      .b3 { fill: color-mix(in oklab, var(--b3), var(--page) var(--dim)); }
+      .b4 { fill: color-mix(in oklab, var(--b4), var(--page) var(--dim)); }
+      .g0 { fill: color-mix(in oklab, var(--g0), var(--page) var(--dim)); }
+      .g1 { fill: color-mix(in oklab, var(--g1), var(--page) var(--dim)); }
+      .g2 { fill: color-mix(in oklab, var(--g2), var(--page) var(--dim)); }
+      .g3 { fill: color-mix(in oklab, var(--g3), var(--page) var(--dim)); }
+      .s1, .s2, .s3, .s4, .bead { fill: none; }
+      .s1 { stroke: color-mix(in oklab, var(--b1), var(--page) var(--dim)); stroke-width: 48; }
+      .s2 { stroke: color-mix(in oklab, var(--b2), var(--page) var(--dim)); stroke-width: 32; }
+      .s3 { stroke: color-mix(in oklab, var(--b3), var(--page) var(--dim)); stroke-width: 16; }
+      .s4 { stroke: color-mix(in oklab, var(--b4), var(--page) var(--dim)); stroke-width: 4; }
+      .bead {
+        stroke: color-mix(in oklab, var(--b3), var(--page) var(--dim));
+        stroke-width: 14;
+        stroke-linecap: round;
+        stroke-dasharray: 0 32;
+      }
+      .bead.dark {
+        stroke: color-mix(in oklab, var(--b1), var(--page) var(--dim));
+      }
+      #fall {
+        color: var(--lamp);
+      }
+      .glow {
+        fill: url(#fall);
+        opacity: 0;
+      }
+      .lit .glow {
+        opacity: 1;
+      }
+      .drawn [data-only="pixel"] {
+        display: none;
+      }
+      [data-art="vector"] .drawn {
+        display: block;
+      }
+      :is([data-art="vector"], [data-art="pixel"]) .lamp img {
+        display: none;
+      }
+      .pulling .links,
+      .lamp:has(.pull:active) .links {
+        transform: scaleY(1.022);
+      }
+      /* Pixel art: the drawing is kept in the page, unseen, so its shapes and colours can
+         be cut into a 64 by 96 grid. The sheets run a quarter wider to the left for the light. */
+      [data-art="pixel"] .drawn {
+        display: block;
+        visibility: hidden;
+      }
+      [data-art="pixel"] .px {
+        display: block;
+        left: -25%;
+        top: 0;
+        width: 125%;
+        height: 100%;
+        image-rendering: pixelated;
+      }
+      .px.light {
+        opacity: 0;
+      }
+      .lit .px.light {
+        opacity: 0.5;
+      }
+      /* One art pixel is 1/96 of the sheet's height. */
+      .pulling .px.cord,
+      .lamp:has(.pull:active) .px.cord {
+        transform: translateY(1.0417%);
+      }
+      [data-art="pixel"] :is(.bloom, .pool) {
+        display: none;
+      }
+      /* The label sits on the dithered light, so it gets a plain ground to stay readable. */
+      [data-art="pixel"] .tag {
+        margin-right: 8px;
+        padding: 5px 9px;
+        background: var(--page);
+      }
+      .pull {
+        position: absolute;
+        left: 22%;
+        top: 33.1%;
+        width: 19%;
+        height: 36%;
+        border-radius: 12px;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      .tag {
+        position: absolute;
+        right: 100%;
+        bottom: 2%;
+        display: flex;
+        align-items: center;
+        gap: 0.57em;
+        padding-right: 0.3em;
+        font: 560 clamp(14px, 1.2vw, 18px) / 1.1 Geist, sans-serif;
+        letter-spacing: -0.025em;
+        white-space: nowrap;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: color-mix(in oklab, var(--lamp), var(--page) 45%);
+      }
+      .lit .dot {
+        background: var(--lamp-strong);
+        box-shadow: 0 0 9px var(--lamp);
+      }
+      .off,
+      .lit .on {
+        display: none;
+      }
+      .lit .off {
+        display: inline;
+      }
+      .pull:active ~ .chain,
+      .pulling .chain {
+        transform: scaleY(1.022);
+      }
+      @media (hover: hover) {
+        .pull:hover:not(:active) ~ .chain {
+          transform: scaleY(1.006);
+        }
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        html {
+          scroll-behavior: smooth;
+        }
+        .chain {
+          transition: transform 0.16s ease-out;
+        }
+        .body,
+        .chain {
+          transition-property: transform, filter;
+          transition-duration: 0.16s, 0.5s;
+        }
+        .bloom,
+        .pool {
+          transition: opacity 0.5s;
+        }
+        [data-art="vector"] .drawn path {
+          transition: fill 0.5s, stroke 0.5s, opacity 0.5s;
+        }
+        .links {
+          transition: transform 0.16s ease-out;
+        }
+        .lit .bloom {
+          animation: warm 0.55s both;
+        }
+        .night p {
+          transition: color 0.7s;
+        }
+        .night p:nth-child(2) {
+          transition-delay: 0.14s;
+        }
+        .night p:nth-child(3) {
+          transition-delay: 0.28s;
+        }
+        .night p:nth-child(4) {
+          transition-delay: 0.42s;
+        }
+      }
+      /* A bulb catches, dips and settles. */
+      @keyframes warm {
+        0% {
+          opacity: 0;
+        }
+        22% {
+          opacity: 0.85;
+        }
+        40% {
+          opacity: 0.5;
+        }
+        100% {
+          opacity: 1;
+        }
+      }
+
+      .attempts,
+      .setup {
+        color-scheme: light;
+        color: var(--muted);
+      }
+      .attempts {
+        background: var(--raised);
+      }
+      .setup {
+        background: var(--page);
+      }
+      .spread {
+        display: grid;
+        grid-template-columns: 0.9fr 1.1fr;
+        align-items: center;
+        column-gap: 8%;
+        width: min(100% - var(--pad) * 2, 1210px);
+        margin: auto;
+        padding-block: clamp(76px, 9vw, 148px);
+      }
+      h2 {
+        color: var(--ink);
+        font-size: clamp(44px, 4.8vw, 68px);
+        font-weight: 530;
+        line-height: 1.03;
+      }
+      .copy p {
+        max-width: 36ch;
+        margin-top: 1.1em;
+        text-wrap: pretty;
+      }
+      .note {
+        min-width: 0;
+        padding: clamp(24px, 3vw, 44px);
+        border-radius: 18px;
+        background: var(--page);
+        box-shadow: 0 15px 45px -25px color-mix(in srgb, var(--ink), transparent 60%);
+      }
+      .switch {
+        position: relative;
+        isolation: isolate;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        width: fit-content;
+        margin-inline: auto;
+        padding: 4px;
+        border-radius: 28px;
+        background: var(--raised);
+        font-size: 0.85rem;
+        font-weight: 520;
+      }
+      .switch::before {
+        content: "";
+        position: absolute;
+        inset: 4px 50% 4px 4px;
+        z-index: -1;
+        border-radius: inherit;
+        background: var(--ink);
+      }
+      .switch:has([value="second"]:checked)::before {
+        transform: translateX(100%);
+      }
+      .switch label {
+        position: relative;
+        display: grid;
+        place-items: center;
+        min-height: 40px;
+        padding: 0.5em 1.05em;
+        border-radius: inherit;
+        /* Each letter stays legible as the thumb passes under it. */
+        color: #fff;
+        mix-blend-mode: difference;
+        text-align: center;
+        cursor: pointer;
+      }
+      .switch input {
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        opacity: 0;
+        cursor: pointer;
+      }
+      .switch label:has(:focus-visible) {
+        outline: 3px solid #fff;
+        outline-offset: -2px;
+      }
+      @media (forced-colors: active) {
+        .switch label {
+          color: ButtonText;
+          mix-blend-mode: normal;
+        }
+        .switch label:has(:checked) {
+          outline: 2px solid Highlight;
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .switch::before {
+          transition: transform 0.42s cubic-bezier(0.22, 0.75, 0.2, 1);
+        }
+      }
+      /* Both attempts stay in the grid so the longer one reserves the height. */
+      .note blockquote {
+        display: grid;
+        margin-top: 1.12em;
+        color: var(--ink);
+        font-size: clamp(26px, 2.57vw, 38px);
+        font-weight: 465;
+        line-height: 1.24;
+        letter-spacing: -0.04em;
+        text-wrap: balance;
+      }
+      .note blockquote > span {
+        grid-area: 1 / 1;
+      }
+      .note em {
+        font-style: normal;
+      }
+      .first em {
+        color: var(--danger);
+      }
+      .second em {
+        color: var(--success);
+      }
+      .note:has([value="first"]:checked) .second,
+      .note:has([value="second"]:checked) .first {
+        visibility: hidden;
+      }
+      .note small {
+        display: block;
+        margin-top: 1.4em;
+        color: var(--faint);
+        font-size: 13px;
+      }
+
+      .setup .spread {
+        align-items: start;
+      }
+      .setup h2 {
+        max-width: 8ch;
+      }
+      .steps details {
+        border-top: 1px solid var(--line-strong);
+      }
+      .steps details:last-child {
+        border-bottom: 1px solid var(--line-strong);
+      }
+      .steps summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 1.15rem 0;
+        color: var(--ink);
+        font-size: 1.1rem;
+        font-weight: 570;
+        line-height: 1.35;
+        letter-spacing: -0.025em;
+        list-style: none;
+        cursor: pointer;
+      }
+      .steps summary::-webkit-details-marker {
+        display: none;
+      }
+      .steps summary::after {
+        content: "";
+        flex: none;
+        width: 16px;
+        height: 16px;
+        background:
+          linear-gradient(currentColor 0 0) center / 100% 1.5px no-repeat,
+          linear-gradient(currentColor 0 0) center / 1.5px 100% no-repeat;
+      }
+      .steps details[open] summary::after {
+        background-size:
+          100% 1.5px,
+          0 0;
+      }
+      .steps summary:hover {
+        color: var(--lamp);
+      }
+      .steps p {
+        margin: -0.3rem 1.8rem 1.25rem 0;
+        font-size: 1rem;
+        line-height: 1.65;
+        text-wrap: pretty;
+      }
+      .steps code {
+        color: var(--ink);
+      }
+      .steps pre {
+        margin: 0 0 1.25rem;
+        padding: 14px 16px;
+        overflow-x: auto;
+        border-radius: 10px;
+        background: var(--raised);
+        color: var(--ink);
+        font: 0.8125rem/1.6 var(--mono);
+      }
+      footer {
+        color-scheme: light;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px 24px;
+        padding: 26px var(--pad) 34px;
+        background: var(--page);
+        color: var(--muted);
+        font-size: 13px;
+      }
+      footer div {
+        display: flex;
+        gap: 22px;
+      }
+      .study {
+        display: flex;
+        gap: 6px 14px;
+      }
+      .study span {
+        color: var(--faint);
+      }
+      .study [aria-current] {
+        color: var(--ink);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      @media (max-width: 900px) {
+        .deck {
+          grid-template-columns: 1fr;
+          max-width: 564px;
+          padding-top: 34px;
+        }
+        .words {
+          display: contents;
+        }
+        .intro {
+          order: 0;
+        }
+        .lamp {
+          order: 1;
+          width: min(74vw, 380px);
+          margin-top: 30px;
+        }
+        .night {
+          order: 2;
+          margin-top: 8px;
+        }
+        .get {
+          order: 3;
+        }
+        .bar {
+          min-height: 79px;
+        }
+        .pool {
+          left: -100%;
+          top: 12%;
+          width: 300%;
+          height: 170%;
+        }
+        .spread {
+          grid-template-columns: 1fr;
+          row-gap: 42px;
+          max-width: 564px;
+        }
+        .setup h2 {
+          max-width: none;
+        }
+      }
+      @media (max-width: 620px) {
+        .wordmark {
+          font-size: 23px;
+        }
+        .wordmark svg {
+          width: 28px;
+        }
+        h1 {
+          font-size: clamp(50px, 13.6vw, 73px);
+          line-height: 1.01;
+        }
+        .subtitle {
+          max-width: 29ch;
+          margin-top: 22px;
+          font-size: 17px;
+        }
+        .night {
+          font-size: 16px;
+        }
+        .night p {
+          grid-template-columns: 3.4em 1fr;
+        }
+        .access {
+          padding: 15px 20px 15px 23px;
+          font-size: 14px;
+        }
+        .get p {
+          max-width: none;
+          font-size: 13px;
+        }
+        .steps p {
+          margin-right: 0;
+        }
+      }
+      @media (max-width: 420px) {
+        .note {
+          padding: 22px;
+        }
+        .switch label {
+          padding-inline: 0.68em;
+        }
+        .note blockquote {
+          font-size: clamp(23px, 6.5vw, 27px);
+        }
+        .tag {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="content">
+      <section class="room" id="room" aria-labelledby="title">
+        <header class="bar">
+          <div class="wordmark">
+            <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+              <path
+                d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+                stroke="currentColor"
+                stroke-width="3.5"
+                stroke-linejoin="round"
+              />
+            </svg>
+            loopy
+          </div>
+          <a href="https://github.com/hatim-s/loopy">GitHub</a>
+        </header>
+        <div class="deck">
+          <div class="words">
+            <div class="intro">
+              <h1 id="title">See what ran last night.</h1>
+              <p class="subtitle">
+                Loopy runs your scripts on your own machine and records every step. Pull the chain.
+              </p>
+            </div>
+            <div class="night" aria-label="A sample night">
+              <p>
+                <time>01:00</time
+                ><span><b>nightly-backup</b> <span class="finished">finished</span> in 42 seconds.</span>
+              </p>
+              <p>
+                <time>03:00</time
+                ><span
+                  ><b>deps-audit</b> <span class="failed">failed</span> twice, then
+                  <span class="finished">finished</span>.</span
+                >
+              </p>
+              <p>
+                <time>05:30</time
+                ><span
+                  ><b>inbox-digest</b> is <span class="waiting">waiting</span> for your approval.</span
+                >
+              </p>
+              <p class="sample">A sample night. The workflows and times are made up.</p>
+            </div>
+            <div class="get">
+              <button class="access" type="button" data-copy="bun add -g loopy">
+                bun add -g loopy
+                <span class="copy" aria-live="polite"
+                  ><span class="todo">Copy</span><span class="done">Copied</span></span
+                >
+              </button>
+              <p>Needs Bun 1.4 or newer. Linux also needs bubblewrap.</p>
+            </div>
+          </div>
+          <div class="lamp">
+            <span class="bloom"></span>
+            <span class="pool"></span>
+            <img
+              class="body"
+              src="lamp.jpg"
+              width="1024"
+              height="1536"
+              fetchpriority="high"
+              alt="A brass desk lamp with a blue glass shade and a pull chain"
+              draggable="false"
+            />
+            <button class="pull" id="pull" type="button" role="switch" aria-checked="false" aria-label="Lamp">
+              <span class="tag" aria-hidden="true"
+                ><i class="dot"></i><span class="on">Pull the chain</span
+                ><span class="off">Switch off</span></span
+              >
+            </button>
+            <img class="chain" src="lamp.jpg" width="1024" height="1536" alt="" draggable="false" />
+            <svg class="drawn" id="drawn" viewBox="0 0 1024 1536" aria-hidden="true">
+              <clipPath id="cut-shade"><path d="M112 472C116 352 250 236 456 226C548 222 592 262 592 336V472Q592 496 568 496H136Q110 496 112 472Z" /></clipPath>
+              <clipPath id="cut-foot"><path d="M522 944L514.7 948L512.5 952L511.3 956L511 960L511.3 964L512.5 968L514.7 972L522 976L582 976L589.3 972L591.5 968L592.7 964L593 960L592.7 956L591.5 952L589.3 948L582 944ZM527 976L525.3 992L520.3 1008L512 1024L592 1024L583.7 1008L578.7 992L577 976ZM507 1024L499.1 1028L496.6 1032L495.4 1036L495 1040L495.4 1044L496.6 1048L499.1 1052L507 1056L597 1056L604.9 1052L607.4 1048L608.6 1044L609 1040L608.6 1036L607.4 1032L604.9 1028L597 1024ZM512 1056L511.7 1064L510.9 1072L509.5 1080L507.4 1088L504.7 1096L501.3 1104L497 1112L491.6 1120L484.9 1128L476.2 1136L464 1144L432 1152L672 1152L640 1144L627.8 1136L619.1 1128L612.4 1120L607 1112L602.7 1104L599.3 1096L596.6 1088L594.5 1080L593.1 1072L592.3 1064L592 1056ZM426 1152L418.7 1156L416.5 1160L415.3 1164L415 1168L415.3 1172L416.5 1176L418.7 1180L426 1184L678 1184L685.3 1180L687.5 1176L688.7 1172L689 1168L688.7 1164L687.5 1160L685.3 1156L678 1152ZM368 1184L329.3 1192L315.1 1200L305.6 1208L298.7 1216L293.8 1224L290.5 1232L288.6 1240L288 1248L816 1248L815.4 1240L813.5 1232L810.2 1224L805.3 1216L798.4 1208L788.9 1200L774.7 1192L736 1184ZM288 1248L288 1320L288.3 1324L289.4 1328L291.2 1332L294.1 1336L298.7 1340L312 1344L792 1344L805.3 1340L809.9 1336L812.8 1332L814.6 1328L815.7 1324L816 1320L816 1248Z" /></clipPath>
+              <linearGradient id="fall" gradientUnits="userSpaceOnUse" x1="0" y1="496" x2="0" y2="1344">
+                <stop offset="0" stop-color="currentColor" stop-opacity="0.15" />
+                <stop offset="1" stop-color="currentColor" stop-opacity="0" />
+              </linearGradient>
+              <!-- Light under the shade. It shows only while the lamp is lit. -->
+              <g class="beam">
+                <path class="glow" data-fade="496,1344,0.42,0.03" d="M128 496H576L912 1344H-256Z" />
+                <path class="glow" data-fade="496,1344,0.5,0.1" d="M192 496H528L672 1344H16Z" />
+              </g>
+              <!-- Arm: a collar, then one tube drawn four times, each pass narrower and nearer the light. -->
+              <path class="b2" d="M576 352H624V432H576Z" />
+              <path class="b3" d="M576 368H624V384H576Z" />
+              <path class="b4" d="M576 372H624V377H576Z" />
+              <path class="b1" d="M576 416H624V432H576Z" />
+              <path class="s1" d="M624 392C742 392 808 448 808 540C808 646 700 716 630 782C584 826 552 880 552 960" />
+              <path class="s2" d="M624 388C738 388 804 444 804 536C804 642 696 712 626 778C580 822 548 876 548 960" />
+              <path class="s3" d="M624 381C731 381 797 437 797 529C797 635 689 705 619 771C573 815 541 869 541 960" />
+              <path class="s4" d="M624 379C729 379 795 435 795 527C795 633 687 703 617 769C571 813 539 867 539 960" />
+              <!-- Glass shade. -->
+              <g clip-path="url(#cut-shade)">
+                <path class="g1" d="M96 208H608V512H96Z" />
+                <path class="g0" d="M96 208H608V310H592C562 272 524 252 456 256C268 266 150 374 142 478L96 480Z" />
+                <path class="g2" data-soft="0,16" d="M96 464H608V512H96Z" />
+                <path class="g3" d="M200 344C250 290 340 258 448 250C490 247 520 250 544 260C510 264 474 268 444 272C352 286 270 304 200 344Z" />
+              </g>
+              <!-- Pivot. The pixel version keeps three tones, because five rings do not fit in five pixels. -->
+              <path class="b1" d="M496 392a40 40 0 1 0 80 0a40 40 0 1 0 -80 0Z" />
+              <path class="b2" data-only="vector" d="M500 389a33 33 0 1 0 66 0a33 33 0 1 0 -66 0Z" />
+              <path class="b1" data-only="vector" d="M516 392a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z" />
+              <path class="b3" data-only="vector" d="M519 391a16 16 0 1 0 32 0a16 16 0 1 0 -32 0Z" />
+              <path class="b4" data-only="vector" d="M524 386a6 6 0 1 0 12 0a6 6 0 1 0 -12 0Z" />
+              <path class="b2" data-only="pixel" d="M512 368H560V416H512Z" />
+              <path class="b4" data-only="pixel" d="M528 384H544V400H528Z" />
+              <!-- Turned foot. Each part carries the same bands of light. -->
+              <path class="b2" d="M522 944L514.7 948L512.5 952L511.3 956L511 960L511.3 964L512.5 968L514.7 972L522 976L582 976L589.3 972L591.5 968L592.7 964L593 960L592.7 956L591.5 952L589.3 948L582 944Z" />
+              <path class="b3" d="M532.2 944L527.4 948L525.9 952L525.2 956L524.9 960L525.2 964L525.9 968L527.4 972L532.2 976L543 976L540.8 972L540.1 968L539.8 964L539.7 960L539.8 956L540.1 952L540.8 948L543 944Z" />
+              <path class="b4" d="M536.1 944L532.2 948L531.1 952L530.5 956L530.3 960L530.5 964L531.1 968L532.2 972L536.1 976L539.1 976L536 972L535 968L534.5 964L534.4 960L534.5 956L535 952L536 948L539.1 944Z" />
+              <path class="b1" d="M564 944L566.9 948L567.8 952L568.3 956L568.4 960L568.3 964L567.8 968L566.9 972L564 976L582 976L589.3 972L591.5 968L592.7 964L593 960L592.7 956L591.5 952L589.3 948L582 944Z" />
+              <path class="b0" d="M575.4 944L581.1 948L582.8 952L583.7 956L584 960L583.7 964L582.8 968L581.1 972L575.4 976L582 976L589.3 972L591.5 968L592.7 964L593 960L592.7 956L591.5 952L589.3 948L582 944Z" />
+              <path class="b2" d="M527 976L525.3 992L520.3 1008L512 1024L592 1024L583.7 1008L578.7 992L577 976Z" />
+              <path class="b3" d="M535.5 976L534.4 992L531.1 1008L525.6 1024L540 1024L542.5 1008L544 992L544.5 976Z" />
+              <path class="b4" d="M538.8 976L537.9 992L535.2 1008L530.8 1024L534.8 1024L538.4 1008L540.5 992L541.2 976Z" />
+              <path class="b1" d="M562 976L562.7 992L564.7 1008L568 1024L592 1024L583.7 1008L578.7 992L577 976Z" />
+              <path class="b0" d="M571.5 976L572.8 992L576.7 1008L583.2 1024L592 1024L583.7 1008L578.7 992L577 976Z" />
+              <path class="b2" d="M507 1024L499.1 1028L496.6 1032L495.4 1036L495 1040L495.4 1044L496.6 1048L499.1 1052L507 1056L597 1056L604.9 1052L607.4 1048L608.6 1044L609 1040L608.6 1036L607.4 1032L604.9 1028L597 1024Z" />
+              <path class="b3" d="M522.3 1024L517.1 1028L515.4 1032L514.6 1036L514.4 1040L514.6 1044L515.4 1048L517.1 1052L522.3 1056L538.5 1056L536.1 1052L535.4 1048L535 1044L534.9 1040L535 1036L535.4 1032L536.1 1028L538.5 1024Z" />
+              <path class="b4" d="M528.1 1024L523.9 1028L522.6 1032L522 1036L521.8 1040L522 1044L522.6 1048L523.9 1052L528.1 1056L532.6 1056L529.2 1052L528.2 1048L527.7 1044L527.5 1040L527.7 1036L528.2 1032L529.2 1028L532.6 1024Z" />
+              <path class="b1" d="M570 1024L573.2 1028L574.2 1032L574.6 1036L574.8 1040L574.6 1044L574.2 1048L573.2 1052L570 1056L597 1056L604.9 1052L607.4 1048L608.6 1044L609 1040L608.6 1036L607.4 1032L604.9 1028L597 1024Z" />
+              <path class="b0" d="M587.1 1024L593.3 1028L595.2 1032L596.2 1036L596.5 1040L596.2 1044L595.2 1048L593.3 1052L587.1 1056L597 1056L604.9 1052L607.4 1048L608.6 1044L609 1040L608.6 1036L607.4 1032L604.9 1028L597 1024Z" />
+              <path class="b2" d="M512 1056L511.7 1064L510.9 1072L509.5 1080L507.4 1088L504.7 1096L501.3 1104L497 1112L491.6 1120L484.9 1128L476.2 1136L464 1144L432 1152L672 1152L640 1144L627.8 1136L619.1 1128L612.4 1120L607 1112L602.7 1104L599.3 1096L596.6 1088L594.5 1080L593.1 1072L592.3 1064L592 1056Z" />
+              <path class="b3" d="M525.6 1056L525.4 1064L524.9 1072L523.9 1080L522.6 1088L520.8 1096L518.5 1104L515.7 1112L512.2 1120L507.7 1128L502 1136L493.9 1144L472.8 1152L516 1152L525.6 1144L529.3 1136L531.9 1128L533.9 1120L535.5 1112L536.8 1104L537.8 1096L538.6 1088L539.2 1080L539.7 1072L539.9 1064L540 1056Z" />
+              <path class="b4" d="M530.8 1056L530.7 1064L530.2 1072L529.5 1080L528.4 1088L526.9 1096L525.1 1104L522.8 1112L520 1120L516.4 1128L511.8 1136L505.3 1144L488.4 1152L500.4 1152L514.1 1144L519.4 1136L523.2 1128L526 1120L528.3 1112L530.2 1104L531.7 1096L532.8 1088L533.7 1080L534.3 1072L534.7 1064L534.8 1056Z" />
+              <path class="b1" d="M568 1056L568.1 1064L568.4 1072L569 1080L569.8 1088L570.9 1096L572.3 1104L574 1112L576.1 1120L578.8 1128L582.3 1136L587.2 1144L600 1152L672 1152L640 1144L627.8 1136L619.1 1128L612.4 1120L607 1112L602.7 1104L599.3 1096L596.6 1088L594.5 1080L593.1 1072L592.3 1064L592 1056Z" />
+              <path class="b0" d="M583.2 1056L583.4 1064L584.1 1072L585.2 1080L586.8 1088L588.9 1096L591.6 1104L594.9 1112L599.1 1120L604.3 1128L611.1 1136L620.7 1144L645.6 1152L672 1152L640 1144L627.8 1136L619.1 1128L612.4 1120L607 1112L602.7 1104L599.3 1096L596.6 1088L594.5 1080L593.1 1072L592.3 1064L592 1056Z" />
+              <path class="b2" d="M426 1152L418.7 1156L416.5 1160L415.3 1164L415 1168L415.3 1172L416.5 1176L418.7 1180L426 1184L678 1184L685.3 1180L687.5 1176L688.7 1172L689 1168L688.7 1164L687.5 1160L685.3 1156L678 1152Z" />
+              <path class="b3" d="M468.8 1152L464 1156L462.6 1160L461.8 1164L461.6 1168L461.8 1172L462.6 1176L464 1180L468.8 1184L514.2 1184L512 1180L511.3 1176L511 1172L510.9 1168L511 1164L511.3 1160L512 1156L514.2 1152Z" />
+              <path class="b4" d="M485.2 1152L481.4 1156L480.2 1160L479.6 1164L479.4 1168L479.6 1172L480.2 1176L481.4 1180L485.2 1184L497.8 1184L494.7 1180L493.7 1176L493.2 1172L493.1 1168L493.2 1164L493.7 1160L494.7 1156L497.8 1152Z" />
+              <path class="b1" d="M602.4 1152L605.3 1156L606.2 1160L606.7 1164L606.8 1168L606.7 1172L606.2 1176L605.3 1180L602.4 1184L678 1184L685.3 1180L687.5 1176L688.7 1172L689 1168L688.7 1164L687.5 1160L685.3 1156L678 1152Z" />
+              <path class="b0" d="M650.3 1152L656 1156L657.7 1160L658.6 1164L658.9 1168L658.6 1172L657.7 1176L656 1180L650.3 1184L678 1184L685.3 1180L687.5 1176L688.7 1172L689 1168L688.7 1164L687.5 1160L685.3 1156L678 1152Z" />
+              <path class="b2" d="M368 1184L329.3 1192L315.1 1200L305.6 1208L298.7 1216L293.8 1224L290.5 1232L288.6 1240L288 1248L816 1248L815.4 1240L813.5 1232L810.2 1224L805.3 1216L798.4 1208L788.9 1200L774.7 1192L736 1184Z" />
+              <path class="b3" d="M430.6 1184L405 1192L395.6 1200L389.3 1208L384.8 1216L381.6 1224L379.4 1232L378.2 1240L377.8 1248L472.8 1248L473 1240L473.6 1232L474.6 1224L476 1216L478.1 1208L480.9 1200L485.2 1192L496.8 1184Z" />
+              <path class="b4" d="M454.5 1184L434 1192L426.4 1200L421.4 1208L417.8 1216L415.2 1224L413.4 1232L412.4 1240L412.1 1248L438.5 1248L438.7 1240L439.6 1232L441 1224L443.1 1216L446 1208L450.1 1200L456.2 1192L472.9 1184Z" />
+              <path class="b1" d="M625.6 1184L641.1 1192L646.8 1200L650.6 1208L653.3 1216L655.3 1224L656.6 1232L657.3 1240L657.6 1248L816 1248L815.4 1240L813.5 1232L810.2 1224L805.3 1216L798.4 1208L788.9 1200L774.7 1192L736 1184Z" />
+              <path class="b0" d="M695.5 1184L725.7 1192L736.8 1200L744.2 1208L749.6 1216L753.4 1224L755.9 1232L757.4 1240L757.9 1248L816 1248L815.4 1240L813.5 1232L810.2 1224L805.3 1216L798.4 1208L788.9 1200L774.7 1192L736 1184Z" />
+              <path class="b2" d="M288 1248L288 1320L288.3 1324L289.4 1328L291.2 1332L294.1 1336L298.7 1340L312 1344L792 1344L805.3 1340L809.9 1336L812.8 1332L814.6 1328L815.7 1324L816 1320L816 1248Z" />
+              <path class="b3" d="M377.8 1248L377.8 1320L378 1324L378.7 1328L379.9 1332L381.8 1336L384.8 1340L393.6 1344L480 1344L476 1340L474.6 1336L473.8 1332L473.2 1328L472.9 1324L472.8 1320L472.8 1248Z" />
+              <path class="b4" d="M412.1 1248L412.1 1320L412.3 1324L412.8 1328L413.8 1332L415.3 1336L417.8 1340L424.8 1344L448.8 1344L443.1 1340L441.1 1336L439.9 1332L439.1 1328L438.6 1324L438.5 1320L438.5 1248Z" />
+              <path class="b1" d="M657.6 1248L657.6 1320L657.5 1324L657.1 1328L656.3 1332L655.2 1336L653.3 1340L648 1344L792 1344L805.3 1340L809.9 1336L812.8 1332L814.6 1328L815.7 1324L816 1320L816 1248Z" />
+              <path class="b0" d="M757.9 1248L757.9 1320L757.7 1324L756.8 1328L755.4 1332L753.2 1336L749.5 1340L739.2 1344L792 1344L805.3 1340L809.9 1336L812.8 1332L814.6 1328L815.7 1324L816 1320L816 1248Z" />
+              <!-- A line of shade under each ring. -->
+              <g clip-path="url(#cut-foot)">
+                <path class="b0" data-only="vector" d="M280 976H824V982H280Z" />
+                <path class="b0" data-only="pixel" d="M280 976H824V992H280Z" />
+                <path class="b0" data-only="vector" d="M280 1056H824V1062H280Z" />
+                <path class="b0" data-only="pixel" d="M280 1056H824V1072H280Z" />
+                <path class="b0" data-only="vector" d="M280 1184H824V1190H280Z" />
+                <path class="b0" data-only="pixel" d="M280 1184H824V1200H280Z" />
+              </g>
+              <!-- Pull chain. Light and dark beads alternate. -->
+              <path class="b2" d="M320 496H336V512H320Z" />
+              <g class="links">
+                <path class="bead dark" d="M328 536V985" />
+                <path class="bead" d="M328 520V969" />
+                <path class="b2" d="M306 1016a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z" />
+                <path class="b1" d="M312 1031a22 22 0 0 0 37-9a26 26 0 0 1-37 9Z" />
+                <path class="b4" d="M316 1008a5 5 0 1 0 10 0a5 5 0 1 0 -10 0Z" />
+              </g>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section class="attempts" aria-labelledby="attempts-title">
+        <div class="spread">
+          <div class="copy">
+            <h2 id="attempts-title">Keep the attempt that failed.</h2>
+            <p>
+              A failed step retries with backoff, up to the limit you set. Each attempt keeps its
+              own output, so the first one is still there to read after the second one passes.
+            </p>
+          </div>
+          <figure class="note" aria-label="Two attempts of one step">
+            <div class="switch" role="radiogroup" aria-label="Show attempt">
+              <label><input type="radio" name="attempt" value="first" checked />Attempt 1</label>
+              <label><input type="radio" name="attempt" value="second" />Attempt 2</label>
+            </div>
+            <blockquote aria-live="polite" aria-atomic="true">
+              <span class="first">fetch <em>failed</em> after 0.9 seconds. Could not resolve host: github.com</span>
+              <span class="second">fetch <em>finished</em> in 1.3 seconds, one second after the first try.</span>
+            </blockquote>
+            <small>Sample output from one step of a sample run.</small>
+          </figure>
+        </div>
+      </section>
+
+      <section class="setup" id="install" aria-labelledby="setup-title">
+        <div class="spread">
+          <h2 id="setup-title">Your first run.</h2>
+          <div class="steps">
+            <details open>
+              <summary>How do I install it?</summary>
+              <p>
+                Run <code>bun add -g loopy</code>. Loopy needs Bun 1.4 or newer. Linux also needs
+                bubblewrap.
+              </p>
+            </details>
+            <details>
+              <summary>What does a script look like?</summary>
+              <p>
+                A workflow is a TypeScript file whose name ends in <code>.loopy.ts</code>. This one
+                copies a folder every night and asks before it deletes old copies.
+              </p>
+              <pre>
+import { branch, eq, log, loopy, sh, wait } from "loopy";
+
+export default loopy("nightly-backup", {
+  description: "Copy notes, then ask before pruning old copies.",
+  schedule: { cron: "0 1 * * *", tz: "Asia/Kolkata" },
+  input: {},
+  run: () => {
+    sh(["rsync", "-a", "notes/", "backup/notes/"], {
+      label: "copy-notes",
+      retry: { attempts: 3 },
+      timeout: "10m",
+    });
+
+    const answer = wait("prune", {
+      payload: { kind: "record", fields: { ok: "boolean" } },
+      timeout: "8h",
+    });
+
+    return branch(eq(answer.get("ok"), true), {
+      yes: () => {
+        sh(["find", "backup", "-mtime", "+30", "-delete"], {
+          label: "prune-old",
+        });
+
+        return { pruned: true };
+      },
+      no: () => {
+        log("Kept every snapshot.");
+
+        return { pruned: false };
+      },
+    });
+  },
+});</pre
+              >
+              <p>
+                Save it once with <code>loopy save nightly-backup.loopy.ts</code>. After that,
+                <code>loopy run nightly-backup</code> works from any folder.
+              </p>
+            </details>
+            <details>
+              <summary>How do I run it on a schedule?</summary>
+              <p>
+                Run <code>loopy schedule nightly-backup --cron '0 1 * * *' --tz Asia/Kolkata</code>.
+                A slot that comes up to a minute late still fires once. Older slots are skipped, so
+                a laptop that slept through the night does not wake up to a backlog.
+              </p>
+            </details>
+            <details>
+              <summary>Where is the record kept?</summary>
+              <p>
+                In SQLite on your machine. <code>loopy logs &lt;run&gt; --follow</code> streams a
+                step's output while it runs. <code>loopy ui</code> prints the address of the
+                dashboard, which shows the source, the graph and every run, attempt and log.
+              </p>
+            </details>
+            <details>
+              <summary>What if my machine stops in the middle of a step?</summary>
+              <p>
+                The daemon writes a receipt when a step starts and another when it finishes. After a
+                restart it reads them back. A step whose result was lost is marked uncertain, and
+                Loopy does not run it a second time.
+              </p>
+            </details>
+            <details>
+              <summary>What can a script reach?</summary>
+              <p>
+                Workflows run in a sandbox by default. Each one gets only the secrets it declares,
+                from the daemon's vault, and the logs mask their values.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span>Loopy, Apache-2.0</span>
+      <nav class="study" aria-label="Lamp artwork">
+        <span>Lamp</span>
+        <a href="?" data-art-link="render">Render</a>
+        <a href="?art=vector" data-art-link="vector">Vector</a>
+        <a href="?art=pixel" data-art-link="pixel">Pixel</a>
+      </nav>
+      <div>
+        <a href="../index.html">All directions</a>
+        <a href="https://github.com/hatim-s/loopy">GitHub</a>
+      </div>
+    </footer>
+
+    <script>
+      const room = document.getElementById("room");
+      const pull = document.getElementById("pull");
+      const params = new URLSearchParams(location.search);
+      const art = ["vector", "pixel"].includes(params.get("art")) ? params.get("art") : "render";
+      room.dataset.art = art;
+      for (const link of document.querySelectorAll("[data-art-link]")) {
+        const lit = params.get("lit") === "1" ? "lit=1" : "";
+        const query = [link.dataset.artLink === "render" ? "" : `art=${link.dataset.artLink}`, lit];
+        link.href = `?${query.filter(Boolean).join("&")}`;
+        link.toggleAttribute("aria-current", link.dataset.artLink === art);
+      }
+
+      // Pixel art is cut from the drawing: each shape is painted alone on a 64 by 96 grid,
+      // a pixel is kept when the shape covers more than half of it, and soft edges and the
+      // light are broken up with an ordered dither.
+      const COLUMNS = 64;
+      const ROWS = 96;
+      const MARGIN = 16;
+      const UNIT = COLUMNS / 1024;
+      const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+      const sheets = {};
+      function sheet(name) {
+        const canvas = document.createElement("canvas");
+        canvas.width = COLUMNS + MARGIN;
+        canvas.height = ROWS;
+        canvas.className = `px ${name}`;
+        pull.before(canvas);
+        sheets[name] = canvas.getContext("2d");
+      }
+      function cutPixels() {
+        const drawn = document.getElementById("drawn");
+        const width = COLUMNS + MARGIN;
+        const scratch = document.createElement("canvas");
+        scratch.width = width;
+        scratch.height = ROWS;
+        const pen = scratch.getContext("2d", { willReadFrequently: true });
+        const glowColour = getComputedStyle(drawn.querySelector("#fall")).color;
+        const images = {};
+        for (const name of Object.keys(sheets)) {
+          images[name] = new ImageData(width, ROWS);
+        }
+        for (const shape of drawn.querySelectorAll("path")) {
+          if (shape.closest("clipPath") || shape.dataset.only === "vector") {
+            continue;
+          }
+          const style = getComputedStyle(shape);
+          const outline = new Path2D(shape.getAttribute("d"));
+          const cutId = shape.closest("[clip-path]")?.getAttribute("clip-path").match(/#([\w-]+)/)[1];
+          const cut = cutId ? new Path2D(drawn.querySelector(`#${cutId} path`).getAttribute("d")) : null;
+          const target = shape.closest(".links") ? "cord" : shape.closest(".beam") ? "light" : "form";
+          const fade = shape.dataset.fade?.split(",").map(Number);
+          const [softX, softY] = (shape.dataset.soft ?? "0,0").split(",").map(Number);
+          const passes = shape.dataset.soft
+            ? [[-softX, -softY, 0.5], [softX, softY, 0.5], [0, 0, 1]]
+            : [[0, 0, 1]];
+          for (const [dx, dy, share] of passes) {
+            pen.setTransform(1, 0, 0, 1, 0, 0);
+            pen.clearRect(0, 0, width, ROWS);
+            pen.save();
+            pen.setTransform(UNIT, 0, 0, UNIT, MARGIN, 0);
+            if (cut) {
+              pen.clip(cut);
+            }
+            pen.translate(dx, dy);
+            if (style.fill === "none") {
+              pen.strokeStyle = style.stroke;
+              pen.lineWidth = Number.parseFloat(style.strokeWidth);
+              pen.lineCap = style.strokeLinecap;
+              pen.setLineDash(style.strokeDasharray === "none" ? [] : style.strokeDasharray.split(/[ ,]+/).map(Number.parseFloat));
+              pen.stroke(outline);
+            } else {
+              // The light is a gradient in the drawing. Here it is one colour, thinned by dither.
+              pen.fillStyle = target === "light" ? glowColour : style.fill;
+              pen.fill(outline);
+            }
+            pen.restore();
+            const from = pen.getImageData(0, 0, width, ROWS).data;
+            const to = images[target].data;
+            for (let y = 0; y < ROWS; y += 1) {
+              // The light thins out as it falls: its dither density runs between two rows.
+              const density = fade
+                ? fade[2] + (fade[3] - fade[2]) * Math.min(1, Math.max(0, ((y + 0.5) / UNIT - fade[0]) / (fade[1] - fade[0])))
+                : share;
+              for (let x = 0; x < width; x += 1) {
+                const at = (y * width + x) * 4;
+                if (from[at + 3] > 127 && (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) / 16 < density) {
+                  to[at] = from[at];
+                  to[at + 1] = from[at + 1];
+                  to[at + 2] = from[at + 2];
+                  to[at + 3] = 255;
+                }
+              }
+            }
+          }
+        }
+        for (const [name, context] of Object.entries(sheets)) {
+          context.putImageData(images[name], 0, 0);
+        }
+      }
+      if (art === "pixel") {
+        for (const name of ["light", "form", "cord"]) {
+          sheet(name);
+        }
+      }
+
+      function light(on) {
+        room.classList.toggle("lit", on);
+        pull.setAttribute("aria-checked", String(on));
+        if (art === "pixel") {
+          cutPixels();
+        }
+      }
+      if (art === "pixel") {
+        cutPixels();
+      }
+      pull.addEventListener("click", () => {
+        light(!room.classList.contains("lit"));
+        // A keyboard press has no :active moment, so the chain is tugged here as well.
+        room.classList.add("pulling");
+        setTimeout(() => room.classList.remove("pulling"), 170);
+      });
+      if (params.get("lit") === "1") {
+        light(true);
+      }
+
+      const access = document.querySelector(".access");
+      access.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(access.dataset.copy);
+          access.dataset.copied = "";
+          setTimeout(() => delete access.dataset.copied, 1800);
+        } catch {
+          // Clipboard access can be refused. The command is still on screen to select.
+        }
+      });
+    </script>
+  </body>
+</html>

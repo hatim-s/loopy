@@ -1,0 +1,1142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy</title>
+    <meta
+      name="description"
+      content="Loopy runs code on your machine and keeps logs for you whenever you come back."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@300..600&family=Geist+Mono:wght@400..500&display=swap"
+    />
+    <style id="palette">
+      /* Copied from ../palettes.css (paper) so this file opens on its own. */
+      :root {
+        --page: light-dark(#eef0ee, #121416);
+        --panel: light-dark(#fafbfa, #171a1d);
+        --sunken: light-dark(#e7e9e6, #0f1113);
+        --raised: light-dark(#e2e5e1, #20242a);
+        --hover: light-dark(#f3f4f2, #1a1e22);
+        --selected: light-dark(rgb(58 85 200 / 0.07), rgb(154 170 240 / 0.08));
+        --ink: light-dark(#191f2b, #e8eae7);
+        --muted: light-dark(#586170, #9ca3aa);
+        --faint: light-dark(#666e7b, #7f868e);
+        --line: light-dark(#dadeda, #23282d);
+        --line-strong: light-dark(#c4c9c4, #323940);
+        --track: light-dark(#868d97, #5c636b);
+        --grid: light-dark(#d0d4cf, #262b30);
+        --active: light-dark(#2f4bbf, #9aaaf0);
+        --lamp: light-dark(#3a55c8, #9aaaf0);
+        --lamp-strong: light-dark(#2a43aa, #bcc7f6);
+        --success: light-dark(#24704b, #6fcf9a);
+        --danger: light-dark(#b9433a, #ee8a80);
+        --attention: light-dark(#855c00, #e9c06f);
+        --neutral: light-dark(#5d6570, #8f969d);
+      }
+    </style>
+    <style>
+      /* Paper first. ?theme=dark shows the same pond in the dashboard's dark theme. */
+      :root {
+        color-scheme: light;
+        --pad: clamp(22px, 5.5vw, 110px);
+        --bar: 96px;
+        --mono: "Geist Mono", ui-monospace, Menlo, monospace;
+        background: var(--page);
+        color: var(--ink);
+        font: 1.0625rem/1.55 Geist, system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -webkit-text-size-adjust: 100%;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      p {
+        margin: 0;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 0.21em;
+        text-decoration-thickness: 1px;
+      }
+      button {
+        border: 0;
+        padding: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 3px solid var(--lamp);
+        outline-offset: 0.28rem;
+      }
+
+      .cover {
+        position: relative;
+        isolation: isolate;
+        display: grid;
+        grid-template-rows: auto 1fr;
+        min-height: max(100svh, 760px);
+        /* Room under the words as tall as the bar above them, so they sit in the middle. */
+        padding-bottom: var(--bar);
+        overflow: hidden;
+        background: radial-gradient(ellipse at 50% 50%, var(--panel), var(--page) 58%, var(--sunken) 125%);
+        touch-action: manipulation;
+      }
+      /* The pond fills the cover behind the words. */
+      #pond {
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+      }
+      [data-art="pixel"] #pond {
+        image-rendering: pixelated;
+      }
+
+      .bar,
+      .wordmark,
+      .bar nav,
+      .access {
+        display: flex;
+        align-items: center;
+      }
+      .bar {
+        justify-content: space-between;
+        gap: 1rem;
+        min-height: var(--bar);
+        padding: 0 var(--pad);
+      }
+      .wordmark {
+        gap: 10px;
+        font-size: 26px;
+        font-weight: 590;
+        letter-spacing: -0.062em;
+      }
+      .wordmark svg {
+        width: 31px;
+        height: 31px;
+        color: var(--lamp);
+      }
+      .bar nav {
+        gap: 28px;
+      }
+      .bar a {
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: -0.021em;
+        text-decoration: none;
+      }
+      .bar a:hover {
+        text-decoration: underline;
+      }
+
+      /* A seal and one line at the foot of the page, the way a print is signed. */
+      .colophon {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font: 500 11px/1 var(--mono);
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+      }
+      .licence {
+        color: var(--faint);
+        letter-spacing: 0.08em;
+        text-transform: none;
+      }
+      .seal {
+        display: grid;
+        place-items: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 3px;
+        background: var(--lamp);
+        color: var(--page);
+      }
+      .seal svg {
+        width: 16px;
+        height: 16px;
+      }
+
+      /* The words sit in the middle of the pond, in front of the fish. */
+      .words {
+        grid-row: 2;
+        place-self: center;
+        display: grid;
+        justify-items: center;
+        width: min(100% - 2 * var(--pad), 41rem);
+        padding: clamp(10px, 2vh, 28px) 0;
+        text-align: center;
+      }
+      h1 {
+        max-width: 6.4em;
+        font: 340 clamp(46px, 5.9vw, 92px) / 0.98 Geist, system-ui, sans-serif;
+        letter-spacing: -0.052em;
+        text-wrap: balance;
+      }
+      /* The text is darker than --muted because a fish can pass behind it. */
+      .sub {
+        max-width: 46ch;
+        margin-top: clamp(18px, 1.9vw, 28px);
+        color: color-mix(in oklab, var(--ink) 74%, var(--muted));
+        font-size: clamp(16.5px, 1.3vw, 20px);
+        line-height: 1.5;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+      }
+      .get {
+        margin-top: clamp(24px, 2.4vw, 36px);
+      }
+      .access {
+        position: relative;
+        gap: 14px;
+        padding: 15px 22px 15px 26px;
+        border-radius: 50px;
+        background: var(--ink);
+        color: var(--page);
+        font: 500 15px/1.38 var(--mono);
+        letter-spacing: -0.01em;
+      }
+      .access {
+        transition:
+          background 0.2s,
+          scale 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+      .access:hover {
+        background: color-mix(in oklab, var(--ink), var(--lamp) 34%);
+      }
+      .access:active {
+        scale: 0.97;
+      }
+      /* A copy sends one ring out from the pill, like a tap on the water. */
+      .access::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border: 2px solid var(--lamp);
+        border-radius: inherit;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .access[data-copied]::after {
+        animation: ring 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+      @keyframes ring {
+        from {
+          inset: -2px;
+          opacity: 1;
+        }
+        to {
+          inset: -18px;
+          opacity: 0;
+        }
+      }
+      .access .copy {
+        display: grid;
+        overflow: hidden;
+        padding-left: 14px;
+        border-left: 1px solid color-mix(in srgb, currentColor, transparent 78%);
+        font: 560 15px/1.38 Geist, system-ui, sans-serif;
+        letter-spacing: -0.018em;
+      }
+      /* Both labels share one cell so the pill keeps its width when the label changes.
+         The old label rolls up and out as the new one rolls in from below. */
+      .access .copy > span {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        grid-area: 1 / 1;
+        transition:
+          translate 0.38s cubic-bezier(0.2, 0.8, 0.2, 1),
+          opacity 0.24s,
+          visibility 0s 0.38s;
+      }
+      .access .done,
+      .access[data-copied] .todo {
+        visibility: hidden;
+        opacity: 0;
+      }
+      .access .done {
+        translate: 0 100%;
+      }
+      .access[data-copied] .todo {
+        translate: 0 -100%;
+      }
+      .access[data-copied] .done {
+        visibility: visible;
+        opacity: 1;
+        translate: 0 0;
+        transition-delay: 0s;
+      }
+      .access .done svg {
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-dasharray: 16;
+        stroke-dashoffset: 16;
+        transition: stroke-dashoffset 0s 0.38s;
+      }
+      .access[data-copied] .done svg {
+        stroke-dashoffset: 0;
+        transition: stroke-dashoffset 0.32s 0.12s ease-out;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .access,
+        .access .copy > span,
+        .access .done svg {
+          transition: none;
+        }
+        .access[data-copied]::after {
+          animation: none;
+        }
+      }
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px 24px;
+        padding: 22px var(--pad) 28px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .study {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 14px;
+      }
+      .study span {
+        color: var(--faint);
+      }
+      .study span:not(:first-child) {
+        margin-left: 14px;
+      }
+      .study [aria-current] {
+        color: var(--ink);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      @media (max-width: 900px) {
+        :root {
+          --bar: 79px;
+        }
+      }
+      @media (max-width: 620px) {
+        .wordmark {
+          font-size: 23px;
+        }
+        .wordmark svg {
+          width: 28px;
+        }
+        .bar nav {
+          gap: 20px;
+        }
+        h1 {
+          font-size: clamp(42px, 12.4vw, 60px);
+        }
+        .access {
+          padding: 14px 20px 14px 23px;
+          font-size: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="content">
+      <section class="cover" id="cover" aria-labelledby="title">
+        <canvas id="pond" aria-hidden="true"></canvas>
+        <header class="bar">
+          <div class="wordmark">
+            <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+              <path
+                d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+                stroke="currentColor"
+                stroke-width="3.5"
+                stroke-linejoin="round"
+              />
+            </svg>
+            loopy
+          </div>
+          <nav aria-label="Site">
+            <a href="https://github.com/hatim-s/loopy">GitHub</a>
+          </nav>
+        </header>
+        <div class="words" id="words">
+          <h1 id="title">Work that keeps going.</h1>
+          <p class="sub">
+            Loopy runs code on your machine and keeps logs for you whenever you come back.
+          </p>
+          <div class="get">
+            <button class="access" type="button" data-copy="bun add -g loopy">
+              bun add -g loopy
+              <span class="copy" aria-live="polite"
+                ><span class="todo">Copy</span><span class="done"
+                  ><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.4 11.6 13 4.6" /></svg
+                  >Copied</span
+                ></span
+              >
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <p class="colophon">
+        <span class="seal" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <path
+              d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+              stroke="currentColor"
+              stroke-width="3.5"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </span>
+        A runtime for your scripts
+        <span class="licence">Apache-2.0</span>
+      </p>
+      <nav class="study" aria-label="Study options">
+        <span>Art</span>
+        <a data-art-link="wash">Ink wash</a>
+        <a data-art-link="line">Pen</a>
+        <a data-art-link="vector">Vector</a>
+        <a data-art-link="pixel">Pixel</a>
+        <span>Theme</span>
+        <a data-theme-link="light">Paper</a>
+        <a data-theme-link="dark">Night</a>
+      </nav>
+      <a href="../index.html">All directions</a>
+    </footer>
+
+    <script>
+      const root = document.documentElement;
+      const params = new URLSearchParams(location.search);
+      if (params.get("theme") === "dark") {
+        root.dataset.theme = "dark";
+      }
+      const dark = root.dataset.theme === "dark";
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      // Four ways to draw the same two fish. "wash" and "line" are painted pictures.
+      // "vector" and "pixel" are drawn here in code.
+      const art = ["wash", "line", "vector", "pixel"].includes(params.get("art")) ? params.get("art") : "wash";
+      const painted = art === "wash" || art === "line";
+      root.dataset.art = art;
+      for (const link of document.querySelectorAll("[data-art-link]")) {
+        const query = new URLSearchParams(params);
+        query.set("art", link.dataset.artLink);
+        link.href = `?${query}`;
+        link.toggleAttribute("aria-current", link.dataset.artLink === art);
+      }
+      for (const link of document.querySelectorAll("[data-theme-link]")) {
+        const query = new URLSearchParams(params);
+        if (link.dataset.themeLink === "dark") {
+          query.set("theme", "dark");
+        } else {
+          query.delete("theme");
+        }
+        link.href = `?${query}`;
+        link.toggleAttribute("aria-current", (link.dataset.themeLink === "dark") === dark);
+      }
+
+      const cover = document.getElementById("cover");
+      const words = document.getElementById("words");
+      const canvas = document.getElementById("pond");
+
+      // Palette tokens as [r, g, b] from 0 to 1.
+      function token(name) {
+        const probe = document.createElement("i");
+        probe.style.color = `var(${name})`;
+        cover.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value.match(/[\d.]+/g).slice(0, 3).map((part) => part / 255);
+      }
+      const blend = (from, to, share) => from.map((part, i) => part + (to[i] - part) * share);
+      const css = (colour) => `rgb(${colour.map((part) => Math.round(part * 255)).join(" ")})`;
+      const INK = token("--ink");
+      const BLUE = token("--lamp");
+      const PAPER = token("--page");
+      const TINT = { dark: blend(PAPER, INK, 0.36), pale: blend(PAPER, BLUE, 0.3) };
+      const SHADE = dark ? [0, 0, 0] : blend(INK, BLUE, 0.5);
+      const LIT = dark ? token("--lamp-strong") : [1, 1, 1];
+
+      // The loop is a figure-eight made of two circles joined by straight lines that cross
+      // at the centre. On a narrow screen it stands upright so the fish stay large.
+      const LOOP_SECONDS = 24;
+      const BODY = 0.235; // share of the loop one fish covers
+      const FISH = [
+        { look: "pale", lead: 0.53, sway: 0 },
+        { look: "dark", lead: 0, sway: 2.1 },
+      ];
+      let loop = { size: 1, x: [], y: [], tx: [], ty: [], bend: [] };
+      let width = 0;
+      let height = 0;
+      let ratio = 1;
+      let cell = 6; // the side of one square in the pixel version
+      let veil = [0, 0, 1, 1];
+
+      // Mean of each point and its neighbours, round a closed list.
+      function eased(values, reach) {
+        const size = values.length;
+        const out = new Float64Array(size);
+        let sum = 0;
+        for (let j = -reach; j <= reach; j += 1) {
+          sum += values[(j + size) % size];
+        }
+        for (let i = 0; i < size; i += 1) {
+          out[i] = sum / (reach * 2 + 1);
+          sum += values[(i + reach + 1) % size] - values[(i - reach + size) % size];
+        }
+        return out;
+      }
+      // The loop as one point per pixel of its length, each with its direction of travel
+      // and its bend. Points this close make a straight line between two of them exact to
+      // a thousandth of a pixel, so nothing steps as a fish moves along.
+      function trace(r, cx, cy, upright) {
+        const k = r / Math.SQRT2;
+        const d = r * Math.SQRT2;
+        let x = [];
+        let y = [];
+        const line = (x0, y0, x1, y1) => {
+          const count = Math.round(Math.hypot(x1 - x0, y1 - y0));
+          for (let i = 0; i < count; i += 1) {
+            x.push(x0 + ((x1 - x0) * i) / count);
+            y.push(y0 + ((y1 - y0) * i) / count);
+          }
+        };
+        const arc = (centre, from, to) => {
+          const count = Math.round(Math.abs(to - from) * r);
+          for (let i = 0; i < count; i += 1) {
+            const angle = from + ((to - from) * i) / count;
+            x.push(centre + r * Math.cos(angle));
+            y.push(r * Math.sin(angle));
+          }
+        };
+        line(0, 0, k, k);
+        arc(d, Math.PI * 0.75, -Math.PI * 0.75);
+        line(k, -k, -k, k);
+        arc(-d, Math.PI * 0.25, Math.PI * 1.75);
+        line(-k, -k, 0, 0);
+        // The bend eases in and out where a straight meets a circle.
+        const reach = Math.round(r * 0.22);
+        for (let pass = 0; pass < 3; pass += 1) {
+          x = eased(x, reach);
+          y = eased(y, reach);
+        }
+        // Space the points evenly again, because easing pulls them together on a curve.
+        const size = x.length;
+        const run = new Float64Array(size + 1);
+        for (let i = 0; i < size; i += 1) {
+          const next = (i + 1) % size;
+          run[i + 1] = run[i] + Math.hypot(x[next] - x[i], y[next] - y[i]);
+        }
+        const even = { size: Math.round(run[size]), x: [], y: [], tx: [], ty: [], bend: [] };
+        for (let i = 0, from = 0; i < even.size; i += 1) {
+          const at = (run[size] * i) / even.size;
+          while (run[from + 1] < at) {
+            from += 1;
+          }
+          const mix = (at - run[from]) / (run[from + 1] - run[from]);
+          const next = (from + 1) % size;
+          const px = x[from] + (x[next] - x[from]) * mix;
+          const py = y[from] + (y[next] - y[from]) * mix;
+          even.x.push(cx + (upright ? py : px));
+          even.y.push(cy + (upright ? px : py));
+        }
+        const around = (values, i) => values[(i + even.size) % even.size];
+        const heading = [];
+        for (let i = 0; i < even.size; i += 1) {
+          const dx = around(even.x, i + 4) - around(even.x, i - 4);
+          const dy = around(even.y, i + 4) - around(even.y, i - 4);
+          const span = Math.hypot(dx, dy);
+          even.tx.push(dx / span);
+          even.ty.push(dy / span);
+          heading.push(Math.atan2(dy, dx));
+        }
+        for (let i = 0; i < even.size; i += 1) {
+          const turn = around(heading, i + 6) - around(heading, i - 6);
+          even.bend.push(Math.atan2(Math.sin(turn), Math.cos(turn)) / 12);
+        }
+        even.bend = eased(even.bend, 12);
+        return even;
+      }
+
+      function measure() {
+        const box = cover.getBoundingClientRect();
+        width = box.width;
+        height = box.height;
+        cell = Math.max(3, Math.round(width / 210));
+        // An ink picture is soft, so it gains nothing past 1.5 device pixels per pixel.
+        ratio = art === "pixel" ? 1 / cell : Math.min(devicePixelRatio || 1, painted ? 1.5 : 2);
+        canvas.width = Math.ceil(width * ratio);
+        canvas.height = Math.ceil(height * ratio);
+        canvas.style.width = `${canvas.width / ratio}px`;
+        canvas.style.height = `${canvas.height / ratio}px`;
+        // The loop is centred on the words, so the fish circle them and cross behind them.
+        const text = words.getBoundingClientRect();
+        const cx = text.left + text.width / 2 - box.left;
+        const cy = text.top + text.height / 2 - box.top;
+        const upright = width < 640;
+        const r = upright ? Math.min(width * 0.29, height * 0.168) : Math.min(width * 0.172, height * 0.3);
+        loop = trace(r, cx, cy, upright);
+        veil = [cx, cy, text.width * (upright ? 0.8 : 0.96), text.height * (upright ? 0.86 : 0.98)];
+      }
+
+      // One fish is a sheet of COLS by ROWS cells bent along the loop. Every corner comes
+      // straight from the time, so it has the same smooth path at any frame rate.
+      const COLS = 72;
+      const ROWS = 16;
+      const WAVE = 5.8; // how far the swimming wave turns from nose to tail, in radians
+      const SLIP = 0.62; // the body moves forward this share of the speed its wave runs back
+      const corners = new Float32Array((COLS + 1) * (ROWS + 1) * 2);
+      function swim(fish, now) {
+        // A koi pushes, glides and pushes again, so its pace swells a little around the mean.
+        const glide = now * 0.55 + fish.sway;
+        const gone = now / LOOP_SECONDS + fish.lead + 0.0055 * Math.sin(glide);
+        const body = loop.size * BODY;
+        const girth = body * fish.aspect;
+        // The tail beats by distance swum. A beat tied to the clock would leave the fish
+        // wriggling on the spot whenever it slows down.
+        const beat = (gone / BODY / SLIP) * WAVE;
+        const power = 0.86 + 0.2 * Math.cos(glide);
+        let at = 0;
+        for (let i = 0; i <= COLS; i += 1) {
+          const share = i / COLS;
+          const place = (((gone - share * BODY) % 1) + 1) % 1 * loop.size;
+          const low = Math.floor(place) % loop.size;
+          const high = (low + 1) % loop.size;
+          const mix = place - Math.floor(place);
+          const pick = (values) => values[low] + (values[high] - values[low]) * mix;
+          const reach = body * power * (0.012 - 0.04 * share + 0.098 * share * share);
+          const grow = body * power * (0.196 * share - 0.04);
+          const phase = share * WAVE - beat;
+          const aside = reach * Math.sin(phase);
+          const lean = -(grow * Math.sin(phase) + reach * WAVE * Math.cos(phase)) / body;
+          let tx = pick(loop.tx) + pick(loop.ty) * lean;
+          let ty = pick(loop.ty) - pick(loop.tx) * lean;
+          const span = Math.hypot(tx, ty);
+          tx /= span;
+          ty /= span;
+          const x = pick(loop.x) + pick(loop.ty) * aside;
+          const y = pick(loop.y) - pick(loop.tx) * aside;
+          const bend = pick(loop.bend) + (aside * WAVE * WAVE) / (body * body);
+          for (let j = 0; j <= ROWS; j += 1) {
+            const side = 1 - (j / ROWS) * 2;
+            // The fins start a quarter of the way out. Their tips trail and stir.
+            const tip = Math.max(0, (Math.abs(side) - 0.24) / 0.76) ** 1.5;
+            const stir = Math.sin(now * 1.5 + fish.sway + share * 5 - tip * 1.7 + (side > 0 ? 0 : 0.7));
+            const out = side * girth * (1 - tip * (0.07 + 0.06 * stir));
+            // The inside of a turn has less room. The fin folds in by degrees and never
+            // reaches the centre of the turn, where the sheet would cross itself.
+            const tight = Math.max(0, -bend * out) / 0.82;
+            const fold = out / Math.sqrt(1 + tight * tight);
+            const trail = -tip * body * (0.012 + 0.017 * stir);
+            corners[at] = x + ty * fold + tx * trail;
+            corners[at + 1] = y - tx * fold + ty * trail;
+            at += 2;
+          }
+        }
+        return corners;
+      }
+
+      // Drawn fish, on a straight sheet with the nose at the right, like the pictures. The
+      // body ends at TAIL and the tail fin takes the rest.
+      const TAIL = 0.78;
+      const DRAWN = { half: 0.046, aspect: 0.14 }; // half-width of the body and of the sheet
+      function girthAt(share) {
+        const x = Math.min(1, share / TAIL);
+        if (x < 0.3) {
+          return Math.sqrt(1 - (1 - x / 0.3) ** 2);
+        }
+        const t = (x - 0.3) / 0.7;
+        return 1 - 0.84 * t * t * (3 - 2 * t);
+      }
+      // A closed curve that rounds every corner of a polygon.
+      function rounded(pen, points) {
+        const count = points.length;
+        const between = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        pen.beginPath();
+        pen.moveTo(...between(points[count - 1], points[0]));
+        for (let i = 0; i < count; i += 1) {
+          pen.quadraticCurveTo(...points[i], ...between(points[i], points[(i + 1) % count]));
+        }
+        pen.closePath();
+      }
+      // A fin is five points, from where it leaves the body round its tip and back. Each is
+      // [share of the way from nose to tail, reach in body half-widths].
+      const FINS = [
+        [[0.17, 0.8], [0.21, 2.9], [0.38, 2.6], [0.35, 1.2], [0.29, 0.8]],
+        [[0.52, 0.6], [0.54, 1.8], [0.67, 1.7], [0.64, 0.9], [0.59, 0.5]],
+        [[0.76, 0.2], [0.84, 1.7], [1, 1.9], [0.94, 0.8], [0.9, 0]],
+      ];
+      // Patches along the back, as [from, to, left, right]. Each one leans to one side.
+      const PATCHES = {
+        dark: [[0.03, 0.14, 0.62, 0.5], [0.4, 0.53, 0.15, 0.72]],
+        pale: [[0.08, 0.2, 0.74, 0.2], [0.3, 0.45, 0.25, 0.78], [0.56, 0.68, 0.8, 0.4]],
+      };
+      function koi(look) {
+        const sheet = document.createElement("canvas");
+        sheet.width = 1600;
+        sheet.height = Math.round(sheet.width * DRAWN.aspect * 2);
+        const pen = sheet.getContext("2d");
+        const half = sheet.width * DRAWN.half;
+        // A line thinner than a cell would break up in the pixel version.
+        const thinnest = art === "pixel" ? (cell * 1.2 * sheet.width) / (loop.size * BODY) : 2;
+        const spot = (share, reach) => [sheet.width * (1 - share * 0.99 - 0.005), sheet.height / 2 - half * reach];
+        const main = css(look === "dark" ? INK : BLUE);
+        pen.lineJoin = "round";
+        pen.lineCap = "round";
+        pen.lineWidth = Math.max(thinnest, half * 0.07);
+        pen.strokeStyle = main;
+        const paint = () => {
+          pen.fill();
+          if (look === "pale") {
+            pen.stroke();
+          }
+        };
+        // Fins and tail sit under the body, in a lighter tint of its colour.
+        pen.fillStyle = css(TINT[look]);
+        for (const side of [1, -1]) {
+          for (const fin of FINS) {
+            const [front, lead, tip, trail, back] = fin.map(([share, reach]) => spot(share, reach * side));
+            pen.beginPath();
+            pen.moveTo(...front);
+            pen.quadraticCurveTo(...lead, ...tip);
+            pen.quadraticCurveTo(...trail, ...back);
+            pen.closePath();
+            paint();
+          }
+        }
+        const STEPS = 40;
+        const outline = (from, to, left, right, swell) => {
+          const edge = (side, reach) =>
+            Array.from({ length: STEPS + 1 }, (_, i) => {
+              const share = from + ((to - from) * i) / STEPS;
+              return spot(share, side * reach * girthAt(share) * swell(i / STEPS));
+            });
+          rounded(pen, [...edge(1, left), ...edge(-1, right).reverse()]);
+        };
+        outline(0, TAIL + 0.03, 1, 1, () => 1);
+        pen.fillStyle = look === "dark" ? main : css(PAPER);
+        paint();
+        pen.fillStyle = look === "dark" ? css(PAPER) : main;
+        for (const [from, to, left, right] of PATCHES[look]) {
+          outline(from, to, left, right, (t) => Math.sin(Math.PI * (0.04 + 0.92 * t)) ** 0.5);
+          pen.fill();
+        }
+        pen.fillStyle = css(look === "dark" ? PAPER : INK);
+        for (const side of [1, -1]) {
+          pen.beginPath();
+          pen.arc(...spot(0.055, side * girthAt(0.055) * 0.72), Math.max(thinnest * 0.6, half * 0.1), 0, Math.PI * 2);
+          pen.fill();
+        }
+        return sheet;
+      }
+
+      // Both passes work in page pixels. DITHER is the threshold pattern that turns a fade
+      // into dots in the pixel version.
+      const COMMON = `#version 300 es
+        precision highp float;
+        uniform vec2 size;
+        uniform float ratio;
+        uniform bool pixel;
+        const float DITHER[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
+        bool dot_shows(float strength, vec2 at) {
+          ivec2 spot = ivec2(at) & 3;
+          return strength > (DITHER[spot.y * 4 + spot.x] + 0.5) / 16.;
+        }
+        // Whatever passes behind the words fades, as if it had gone deeper, so the text
+        // stays readable. The fade is an ellipse a little larger than the words.
+        uniform vec4 veil;
+        float shown(vec2 at) {
+          return 1. - 0.78 * (1. - smoothstep(0.5, 1., length((at - veil.xy) / veil.zw)));
+        }
+      `;
+      const FISH_VERTEX = `${COMMON}
+        in vec2 corner;
+        in vec2 spot;
+        out vec2 uv;
+        out vec2 at;
+        void main() {
+          uv = spot;
+          at = corner;
+          gl_Position = vec4(corner / size * vec2(2., -2.) + vec2(-1., 1.), 0., 1.);
+        }`;
+      const FISH_PIXELS = `${COMMON}
+        uniform sampler2D sheet;
+        uniform vec3 tint;
+        uniform int mode; // 0 ink on white, 1 colour with alpha, 2 clears what lies under a fish
+        uniform vec3 swatches[3];
+        in vec2 uv;
+        in vec2 at;
+        out vec4 colour;
+        void main() {
+          vec4 paint = texture(sheet, uv, -0.35);
+          if (mode == 2) {
+            colour = vec4(0., 0., 0., paint.r);
+            return;
+          }
+          if (mode == 0) {
+            float ink = clamp((1. - paint.r) * 1.02 - 0.02, 0., 1.);
+            colour = vec4(tint, 1.) * ink * shown(at);
+            return;
+          }
+          if (!pixel) {
+            colour = paint * shown(at);
+            return;
+          }
+          if (paint.a < 0.5 || !dot_shows(shown(at) * 1.15, gl_FragCoord.xy)) {
+            discard;
+          }
+          vec3 raw = paint.rgb / paint.a;
+          vec3 best = swatches[0];
+          for (int i = 1; i < 3; i += 1) {
+            if (distance(raw, swatches[i]) < distance(raw, best)) {
+              best = swatches[i];
+            }
+          }
+          colour = vec4(best, 1.);
+        }`;
+      const WATER_VERTEX = `${COMMON}
+        in vec2 corner;
+        uniform vec4 area;
+        out vec2 at;
+        void main() {
+          at = mix(area.xy, area.zw, corner);
+          gl_Position = vec4(at / size * vec2(2., -2.) + vec2(-1., 1.), 0., 1.);
+        }`;
+      // The waves of one drop on deep water. Long waves outrun short ones, so the rings
+      // spread apart as they travel, and each crest rises at the back of the group, runs
+      // through it and dies at the front. PULL sets the pace and CREST the main wavelength.
+      const PULL = 21000;
+      // How much the breeze ruffles the water. The pixel pond stays flat, because the
+      // dither would turn a faint texture into scattered dots.
+      const GRAIN = art === "pixel" ? 0 : dark ? 0.75 : 0.55;
+      const CREST = 0.128;
+      const WATER_PIXELS = `${COMMON}
+        uniform vec3 taps[8];
+        uniform int count;
+        uniform vec3 lit;
+        uniform vec3 shade;
+        uniform vec2 strength;
+        uniform float time;
+        uniform float grain;
+        in vec2 at;
+        out vec4 colour;
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3. - 2. * f);
+          vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i + vec2(1., 0.), vec2(127.1, 311.7)),
+            dot(i + vec2(0., 1.), vec2(127.1, 311.7)), dot(i + 1., vec2(127.1, 311.7)))) * 43758.5453);
+          return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
+        }
+        // A light breeze on still water: two layers of soft swells, longer across the
+        // wind than along it, drifting slowly in different directions.
+        float breeze(vec2 p) {
+          vec2 a = mat2(0.94, -0.34, 0.34, 0.94) * p * vec2(1. / 230., 1. / 120.) + vec2(time * 0.05, time * 0.02);
+          vec2 b = mat2(0.8, 0.6, -0.6, 0.8) * p * vec2(1. / 95., 1. / 60.) - vec2(time * 0.03, time * 0.07);
+          return noise(a) * 10. + noise(b) * 4.;
+        }
+        void main() {
+          vec2 slope = vec2(0.);
+          if (grain > 0.) {
+            float here = breeze(at);
+            slope += vec2(breeze(at + vec2(1., 0.)) - here, breeze(at + vec2(0., 1.)) - here) * grain * shown(at);
+          }
+          for (int i = 0; i < count; i += 1) {
+            vec2 away = at - taps[i].xy;
+            float far = max(length(away), 1.);
+            float age = taps[i].z;
+            float t = age + 0.12;
+            float phase = ${PULL.toFixed(1)} * t * t / (4. * far);
+            float wave = phase / far / ${CREST};
+            float group = wave * wave * exp(1. - wave * wave) * smoothstep(0.16, 0.55, wave);
+            float fade = smoothstep(0., 0.12, age) * exp(-age * 0.95) * (1. - smoothstep(2.4, 3.4, age));
+            float calm = exp(-0.22 * wave * wave * age) / sqrt(1. + far / 130.);
+            slope += away / far * group * fade * calm * sin(phase);
+          }
+          // Light comes from the top left. A slope that faces it is lit, one that faces
+          // away is in shade, and a steep lit slope throws a glint.
+          vec3 normal = normalize(vec3(-slope * 0.95, 1.));
+          vec3 light = normalize(vec3(-0.5, -0.62, 0.6));
+          float facing = dot(normal, light) - light.z * normal.z;
+          float glint = pow(max(dot(normal, normalize(light + vec3(0., 0., 1.))), 0.), 90.);
+          float flat_glint = pow(normalize(light + vec3(0., 0., 1.)).z, 90.);
+          float bright = clamp(max(facing, 0.) * strength.x + max(glint - flat_glint, 0.) * 0.9, 0., 1.);
+          float dim = clamp(max(-facing, 0.) * strength.y, 0., 1.);
+          if (pixel) {
+            if (!dot_shows((max(dim, bright) * 1.7 - 0.16) * shown(at), gl_FragCoord.xy)) {
+              discard;
+            }
+            colour = vec4(shade, 1.);
+            return;
+          }
+          colour = vec4(lit * bright + shade * dim * (1. - bright), bright + dim * (1. - bright));
+        }`;
+
+      const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false });
+      function program(vertex, pixels) {
+        const made = gl.createProgram();
+        for (const [kind, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, pixels]]) {
+          const shader = gl.createShader(kind);
+          gl.shaderSource(shader, source);
+          gl.compileShader(shader);
+          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+            throw new Error(`Shader did not compile: ${gl.getShaderInfoLog(shader)}`);
+          }
+          gl.attachShader(made, shader);
+        }
+        gl.bindAttribLocation(made, 0, "corner");
+        gl.bindAttribLocation(made, 1, "spot");
+        gl.linkProgram(made);
+        const at = {};
+        for (let i = 0; i < gl.getProgramParameter(made, gl.ACTIVE_UNIFORMS); i += 1) {
+          const { name } = gl.getActiveUniform(made, i);
+          at[name.replace("[0]", "")] = gl.getUniformLocation(made, name);
+        }
+        return { made, at };
+      }
+      // Smaller copies of each picture are made up front, so thin fin lines hold steady
+      // when the fish is drawn smaller than its picture.
+      function texture(image) {
+        const made = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, made);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        const finer = gl.getExtension("EXT_texture_filter_anisotropic");
+        if (finer) {
+          gl.texParameteri(gl.TEXTURE_2D, finer.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+        }
+        return made;
+      }
+
+      const taps = [];
+      const LIFE = 3.4; // seconds one tap's rings last
+      let passes;
+      function setup() {
+        passes = {
+          fish: program(FISH_VERTEX, FISH_PIXELS),
+          water: program(WATER_VERTEX, WATER_PIXELS),
+          skin: gl.createVertexArray(),
+          quad: gl.createVertexArray(),
+          moving: gl.createBuffer(),
+        };
+        const spots = [];
+        const faces = [];
+        for (let i = 0; i <= COLS; i += 1) {
+          for (let j = 0; j <= ROWS; j += 1) {
+            spots.push(1 - i / COLS, j / ROWS);
+            if (i < COLS && j < ROWS) {
+              const a = i * (ROWS + 1) + j;
+              const b = a + ROWS + 1;
+              faces.push(a, b, a + 1, a + 1, b, b + 1);
+            }
+          }
+        }
+        const attribute = (index, buffer, data, use) => {
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          gl.bufferData(gl.ARRAY_BUFFER, data, use);
+          gl.enableVertexAttribArray(index);
+          gl.vertexAttribPointer(index, 2, gl.FLOAT, false, 0, 0);
+        };
+        gl.bindVertexArray(passes.skin);
+        attribute(0, passes.moving, corners, gl.DYNAMIC_DRAW);
+        attribute(1, gl.createBuffer(), new Float32Array(spots), gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(faces), gl.STATIC_DRAW);
+        passes.faces = faces.length;
+        gl.bindVertexArray(passes.quad);
+        attribute(0, gl.createBuffer(), new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+        gl.enable(gl.BLEND);
+      }
+      function use({ made, at }) {
+        gl.useProgram(made);
+        gl.uniform2f(at.size, canvas.width / ratio, canvas.height / ratio);
+        gl.uniform1i(at.pixel, art === "pixel" ? 1 : 0);
+        gl.uniform4f(at.veil, ...veil);
+        return at;
+      }
+      function draw(now) {
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        const at = use(passes.fish);
+        gl.bindVertexArray(passes.skin);
+        for (const fish of FISH) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, passes.moving);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, swim(fish, now));
+          if (fish.matte) {
+            // The nearer fish hides the one below it. Its paper stays clear.
+            gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+            gl.bindTexture(gl.TEXTURE_2D, fish.matte);
+            gl.uniform1i(at.mode, 2);
+            gl.drawElements(gl.TRIANGLES, passes.faces, gl.UNSIGNED_SHORT, 0);
+          }
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.bindTexture(gl.TEXTURE_2D, fish.sheet);
+          gl.uniform1i(at.mode, painted ? 0 : 1);
+          gl.uniform3f(at.tint, ...(fish.look === "dark" ? INK : BLUE));
+          gl.uniform3fv(at.swatches, [...(fish.look === "dark" ? INK : BLUE), ...PAPER, ...TINT[fish.look]]);
+          gl.drawElements(gl.TRIANGLES, passes.faces, gl.UNSIGNED_SHORT, 0);
+        }
+
+        while (taps.length && now - taps[0].at >= LIFE) {
+          taps.shift();
+        }
+        if (taps.length || GRAIN) {
+          water(now);
+        }
+      }
+      // The rings go over the fish as light and shade only. Nothing here moves a fish.
+      function water(now) {
+        const at = use(passes.water);
+        // The breeze covers the whole pond. Without it only the rings' square is drawn.
+        const area = GRAIN ? [0, 0, width, height] : [Infinity, Infinity, -Infinity, -Infinity];
+        const list = [];
+        for (const tap of taps) {
+          const age = Math.max(0, now - tap.at);
+          const reach = Math.sqrt(PULL / CREST) * (age + 0.12) * 1.25;
+          area[0] = Math.max(0, Math.min(area[0], tap.x - reach));
+          area[1] = Math.max(0, Math.min(area[1], tap.y - reach));
+          area[2] = Math.min(width, Math.max(area[2], tap.x + reach));
+          area[3] = Math.min(height, Math.max(area[3], tap.y + reach));
+          list.push(tap.x, tap.y, age);
+        }
+        gl.bindVertexArray(passes.quad);
+        gl.uniform4f(at.area, ...area);
+        if (list.length) {
+          gl.uniform3fv(at.taps, list);
+        }
+        gl.uniform1i(at.count, taps.length);
+        gl.uniform1f(at.time, now);
+        gl.uniform1f(at.grain, GRAIN);
+        gl.uniform3f(at.lit, ...LIT);
+        gl.uniform3f(at.shade, ...(art === "pixel" ? blend(PAPER, BLUE, 0.55) : SHADE));
+        gl.uniform2f(at.strength, ...(dark && art !== "pixel" ? [0.7, 0.9] : [1.7, 0.62]));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+      // The pond's clock starts at a moment that puts one fish on each circle.
+      const OPENING = LOOP_SECONDS * (0.25 + BODY / 2);
+      let opened = 0;
+      const clock = (time = performance.now()) => (time - opened) / 1000 + OPENING;
+      function tap(x, y) {
+        // The shader has room for eight.
+        if (taps.length === 8) {
+          taps.shift();
+        }
+        taps.push({ x, y, at: clock() });
+      }
+
+      function picture(src) {
+        const image = new Image();
+        image.src = src;
+        return image.decode().then(() => image);
+      }
+      function script(src) {
+        return new Promise((resolve, reject) => {
+          const tag = document.createElement("script");
+          tag.onload = resolve;
+          tag.onerror = () => reject(new Error(`Could not load ${src}`));
+          tag.src = src;
+          document.head.append(tag);
+        });
+      }
+      // Give each fish its picture and the half-height of that picture for its length.
+      async function dress() {
+        if (!painted) {
+          for (const fish of FISH) {
+            fish.sheet = texture(koi(fish.look));
+            fish.aspect = DRAWN.aspect;
+          }
+          return;
+        }
+        await script(`koi-${art}.js`);
+        for (const fish of FISH) {
+          const image = await picture(KOI[fish.look]);
+          fish.sheet = texture(image);
+          fish.aspect = image.naturalHeight / image.naturalWidth / 2;
+        }
+        FISH[1].matte = texture(await picture(KOI.matte));
+      }
+
+      async function start() {
+        if (!gl) {
+          return; // Without WebGL the cover is the words on plain paper.
+        }
+        setup();
+        measure();
+        await dress();
+        opened = performance.now();
+        // The words move when the font arrives, and the loop is centred on them. Setting a
+        // canvas size clears it, so it is drawn again before the next paint.
+        const watch = new ResizeObserver(() => {
+          measure();
+          draw(still ? OPENING : clock());
+        });
+        watch.observe(cover);
+        watch.observe(words);
+        if (still) {
+          return;
+        }
+        cover.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0 || event.target.closest("a, button")) {
+            return;
+          }
+          const box = cover.getBoundingClientRect();
+          tap(event.clientX - box.left, event.clientY - box.top);
+        });
+        if (params.has("tap")) {
+          // ?tap=0.3,0.6 starts with one tap at those shares of the cover.
+          const [x, y] = params.get("tap").split(",").map(Number);
+          tap(x * width, y * height);
+        }
+        const frame = (time) => {
+          draw(clock(time));
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }
+      start();
+
+      const access = document.querySelector(".access");
+      let reset = 0;
+      access.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(access.dataset.copy);
+          // Clear the flag and read the layout first, so a second copy plays the ring again.
+          delete access.dataset.copied;
+          void access.offsetWidth;
+          access.dataset.copied = "";
+          clearTimeout(reset);
+          reset = setTimeout(() => delete access.dataset.copied, 1800);
+        } catch {
+          // Clipboard access can be refused. The command is still on screen to select.
+        }
+      });
+    </script>
+  </body>
+</html>

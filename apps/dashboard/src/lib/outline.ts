@@ -1,0 +1,195 @@
+import { type GraphView, nodeIdParts } from "@loopy/contract";
+import { controlArms } from "./control-arms";
+import { formatRecordSpec } from "./format";
+import type { GraphNode } from "./graph";
+import { predicateText, refText, valueText } from "./graph-text";
+import type { SourceRange } from "./view-models";
+
+type Outline = { content: string; ranges: SourceRange[] };
+
+export const OUTLINE_FILE = "outline";
+
+const INDENT = "  ";
+
+function name(node: GraphNode): string {
+  return node.label ?? nodeIdParts(node.id).local.replace(/\W+/g, "_");
+}
+
+function record(values: Record<string, Parameters<typeof valueText>[0]>): string {
+  return Object.keys(values).length === 0 ? "" : valueText(values);
+}
+
+function line(node: GraphNode): string {
+  switch (node.kind) {
+    case "code": {
+      return `const ${name(node)} = code("${node.module.name}", ${record(node.in) || "{}"})`;
+    }
+
+    case "command": {
+      const argv = node.argv.map(valueText).join(", ");
+
+      return node.key === "sh.exec"
+        ? `const ${name(node)} = sh.exec([${argv}])`
+        : `const ${name(node)} = ${node.key}(${record(node.flags)})`;
+    }
+
+    case "branch": {
+      return `branch(${predicateText(node.predicate)}, {`;
+    }
+
+    case "switch": {
+      return `switch_(${refText(node.on)}, {`;
+    }
+
+    case "map": {
+      return `map(${refText(node.over)}, { concurrency: ${node.concurrency}, onError: "${node.onError}" }, (item) => {`;
+    }
+
+    case "parallel": {
+      return "parallel({";
+    }
+
+    case "finally": {
+      return "finally_({";
+    }
+
+    case "rescue": {
+      return "rescue({";
+    }
+
+    case "wait": {
+      return `const ${name(node)} = wait(${node.timeout === null ? "" : `{ timeout: "${node.timeout}" }`})`;
+    }
+
+    case "sleep": {
+      return `sleep("${node.duration}")`;
+    }
+
+    case "fail": {
+      return `fail(${valueText(node.message)})`;
+    }
+
+    case "format": {
+      return `const ${name(node)} = format(${JSON.stringify(node.template)})`;
+    }
+
+    case "log": {
+      return `log(${valueText(node.message)}${node.data === null ? "" : `, ${valueText(node.data)}`})`;
+    }
+
+    case "join": {
+      return node.result.kind === "none" ? "return" : `return ${valueText(node.result.value)}`;
+    }
+
+    default: {
+      return `const ${name(node)} = ${node.kind}()`;
+    }
+  }
+}
+
+function merges(graph: GraphView, node: GraphNode): boolean {
+  return (
+    node.kind === "join" && graph.edges.some((edge) => edge.to === node.id && edge.kind === "join")
+  );
+}
+
+class Printer {
+  readonly lines: string[] = [];
+  readonly ranges: SourceRange[] = [];
+  private readonly printed = new Set<string>();
+  private readonly byId: Map<string, GraphNode>;
+  private readonly next = new Map<string, string>();
+  // A control node has no next edge; its arms leave through join edges to the node that follows.
+  private readonly after = new Map<string, string>();
+
+  constructor(private readonly graph: GraphView) {
+    this.byId = new Map(graph.nodes.map((node) => [String(node.id), node]));
+
+    for (const edge of graph.edges) {
+      const scope = this.byId.get(edge.from)?.scope;
+
+      if (edge.kind === "next") {
+        this.next.set(edge.from, edge.to);
+      } else if (scope && edge.to !== scope) {
+        this.after.set(scope, edge.to);
+      }
+    }
+  }
+
+  sequence(start: string, depth: number) {
+    let id: string | undefined = start;
+
+    while (id !== undefined && !this.printed.has(id)) {
+      const node = this.byId.get(id);
+
+      if (!node) {
+        return;
+      }
+
+      this.printed.add(id);
+
+      if (!merges(this.graph, node)) {
+        this.node(node, depth);
+      }
+
+      id = this.next.get(id) ?? this.after.get(id);
+    }
+  }
+
+  private node(node: GraphNode, depth: number) {
+    const first = this.lines.length + 1;
+    const pad = INDENT.repeat(depth);
+    const opened = controlArms(node);
+    this.lines.push(`${pad}${line(node)}`);
+
+    for (const arm of opened) {
+      this.arm(arm.outlineLabel, arm.target, depth);
+    }
+
+    if (opened.length > 0) {
+      this.lines.push(`${pad}})`);
+    }
+
+    this.ranges.push({
+      nodeId: node.id,
+      fileId: OUTLINE_FILE,
+      startLine: first,
+      endLine: this.lines.length,
+    });
+  }
+
+  // A labelled arm opens its own block; a map's single body sits directly inside the call.
+  private arm(label: string, target: string, depth: number) {
+    const pad = INDENT.repeat(depth + 1);
+
+    if (label === "") {
+      this.sequence(target, depth + 1);
+
+      return;
+    }
+
+    this.lines.push(`${pad}${label}: () => {`);
+    this.sequence(target, depth + 2);
+    this.lines.push(`${pad}},`);
+  }
+}
+
+function inputText(input: GraphView["input"]): string {
+  return input === "schema" ? "schema" : formatRecordSpec(input);
+}
+
+/**
+ * Prints the compiled graph as a builder-style listing. It is not the author's source: names,
+ * order and arguments come from the graph, so every range is exact for this listing. Joins that
+ * only merge arms back together are left out; a scope's own return stays.
+ */
+export function printOutline(graph: GraphView): Outline {
+  const printer = new Printer(graph);
+  printer.lines.push(
+    `loopy(${JSON.stringify(graph.name)}, { input: ${inputText(graph.input)} }, () => {`,
+  );
+  printer.sequence(graph.entry, 1);
+  printer.lines.push("})");
+
+  return { content: printer.lines.join("\n"), ranges: printer.ranges };
+}

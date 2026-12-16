@@ -1,0 +1,1560 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy teletext</title>
+    <meta
+      name="description"
+      content="Loopy runs your scripts on your machine and records every step. A teletext service, page by page."
+    />
+    <script>
+      // Dark unless ?theme=light asks otherwise. Runs before paint so the palette never flashes.
+      document.documentElement.dataset.theme =
+        new URLSearchParams(location.search).get("theme") === "light" ? "light" : "dark";
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet" />
+    <style>
+      /* Copied from apps/site/prototypes/palettes.css: the dusk palette, selector changed to :root. */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root {
+        --page: light-dark(#f6f6fa, #131726);
+        --panel: light-dark(#ffffff, #181d2f);
+        --sunken: light-dark(#f1f1f7, #10131f);
+        --raised: light-dark(#e9eaf3, #222840);
+        --hover: light-dark(#f3f3f9, #1c2135);
+        --selected: light-dark(rgb(84 94 224 / 0.07), rgb(163 173 247 / 0.09));
+        --ink: light-dark(#161a2b, #e7e8f1);
+        --muted: light-dark(#5a5f78, #a0a5bd);
+        --faint: light-dark(#6b7089, #81869f);
+        --line: light-dark(#e5e6ef, #252b42);
+        --line-strong: light-dark(#cdd0e0, #343b57);
+        --track: light-dark(#858aa3, #5d6482);
+        --grid: light-dark(#d5d8e6, #282e47);
+        --active: light-dark(#4b54d6, #a3adf7);
+        --lamp: light-dark(#545ee0, #a3adf7);
+        --lamp-strong: light-dark(#3c45c4, #c5cbfb);
+        --success: light-dark(#1d7a52, #7dd3a6);
+        --danger: light-dark(#c2413a, #f0948a);
+        --attention: light-dark(#8a5c00, #f0c67e);
+        --neutral: light-dark(#61667d, #9298b0);
+        --success-soft: light-dark(rgb(29 122 82 / 0.09), rgb(125 211 166 / 0.12));
+        --danger-soft: light-dark(rgb(194 65 58 / 0.08), rgb(240 148 138 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 198 126 / 0.13));
+        --active-soft: light-dark(rgb(84 94 224 / 0.1), rgb(163 173 247 / 0.13));
+        --neutral-soft: light-dark(rgb(97 102 125 / 0.09), rgb(146 152 176 / 0.14));
+        --chart-ok: light-dark(#7cc19f, #4f9a78);
+        --chart-bad: light-dark(#d24b42, #f0948a);
+        --chart-cancel: light-dark(#adb1c4, #5f6580);
+        --chart-live: light-dark(#545ee0, #a3adf7);
+        --shadow: 0 14px 36px -17px light-dark(rgb(22 26 43 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(22 26 43 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(22 26 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        background: var(--page);
+        color: var(--ink);
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100svh;
+        display: flex;
+        flex-direction: column;
+        font-family: "VT323", ui-monospace, Menlo, Consolas, monospace;
+        font-size: 21px;
+        line-height: 1.15;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .back {
+        position: absolute;
+        top: 12px;
+        left: 18px;
+        color: var(--faint);
+        font-size: 19px;
+        text-decoration: none;
+      }
+
+      .back:hover {
+        color: var(--ink);
+        text-decoration: underline;
+      }
+
+      .set {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 40px;
+        padding: 52px 32px 40px;
+      }
+
+      /* The screen takes whatever the viewport allows at 4:3; the remote keeps a fixed width beside it. */
+      .screen {
+        position: relative;
+        flex: none;
+        width: min(calc(100vw - 64px - 40px - 232px), calc((100vh - 92px) * 4 / 3), 1120px);
+        width: min(calc(100vw - 64px - 40px - 232px), calc((100svh - 92px) * 4 / 3), 1120px);
+        aspect-ratio: 4 / 3;
+        background: var(--sunken);
+        box-shadow: 0 0 0 1px var(--line-strong);
+      }
+
+      .screen canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      .hits {
+        position: absolute;
+        inset: 0;
+      }
+
+      .hits a {
+        position: absolute;
+        display: block;
+        color: transparent;
+        font-size: 1px;
+        border-radius: 1px;
+      }
+
+      .hits a:hover {
+        background: color-mix(in srgb, var(--ink) 9%, transparent);
+      }
+
+      .hits a:focus-visible {
+        outline: 2px solid var(--ink);
+        outline-offset: 1px;
+        background: color-mix(in srgb, var(--lamp) 18%, transparent);
+      }
+
+      .remote {
+        flex: none;
+        width: 232px;
+        display: grid;
+        gap: 22px;
+        align-content: center;
+      }
+
+      .keys {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.45fr);
+        gap: 6px;
+      }
+
+      .key {
+        height: 42px;
+        padding: 0;
+        font: inherit;
+        font-size: 25px;
+        color: var(--ink);
+        background: var(--panel);
+        border: 1px solid var(--line-strong);
+        border-radius: 3px;
+        cursor: pointer;
+      }
+
+      .key.fn {
+        font-size: 19px;
+      }
+
+      .key:hover {
+        background: var(--hover);
+      }
+
+      .key:active {
+        background: var(--raised);
+      }
+
+      .key[aria-pressed="true"] {
+        background: var(--selected);
+        border-color: var(--lamp);
+        color: var(--lamp-strong);
+      }
+
+      .fast {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+      }
+
+      .fk {
+        display: grid;
+        grid-template-columns: 14px 1fr;
+        align-items: center;
+        gap: 8px;
+        height: 40px;
+        padding: 0 10px;
+        font: inherit;
+        font-size: 20px;
+        text-align: left;
+        color: var(--ink);
+        background: var(--panel);
+        border: 1px solid var(--line-strong);
+        border-radius: 3px;
+        cursor: pointer;
+      }
+
+      .fk:hover {
+        background: var(--hover);
+      }
+
+      .fk:active {
+        background: var(--raised);
+      }
+
+      .fk i {
+        width: 14px;
+        height: 14px;
+        border-radius: 2px;
+      }
+
+      .fk[data-fast="0"] i {
+        background: var(--danger);
+      }
+
+      .fk[data-fast="1"] i {
+        background: var(--success);
+      }
+
+      .fk[data-fast="2"] i {
+        background: var(--attention);
+      }
+
+      .fk[data-fast="3"] i {
+        background: var(--lamp);
+      }
+
+      .key:focus-visible,
+      .fk:focus-visible,
+      .back:focus-visible {
+        outline: 2px solid var(--ink);
+        outline-offset: 2px;
+      }
+
+      .help {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 2px 14px;
+        margin: 0;
+        color: var(--muted);
+        font-size: 19px;
+      }
+
+      .help dt {
+        color: var(--ink);
+      }
+
+      .help dd {
+        margin: 0;
+      }
+
+      .small-hint {
+        display: none;
+        margin: 0;
+        color: var(--muted);
+        font-size: 19px;
+      }
+
+      @media (max-width: 860px) {
+        .set {
+          flex-direction: column;
+          justify-content: flex-start;
+          gap: 22px;
+          padding: 44px 0 36px;
+        }
+
+        .screen {
+          width: 100vw;
+          box-shadow: 0 1px 0 var(--line-strong), 0 -1px 0 var(--line-strong);
+        }
+
+        .remote {
+          width: min(100vw - 32px, 440px);
+        }
+
+        .fast {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .help {
+          display: none;
+        }
+
+        .small-hint {
+          display: block;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="back" href="../index.html">All directions</a>
+    <main class="set">
+      <h1 class="sr-only">Loopy runs your scripts on your machine and records every step. This page works like a teletext service.</h1>
+      <div class="screen" id="screen">
+        <canvas id="tt" aria-hidden="true"></canvas>
+        <nav class="hits" id="hits" aria-label="Links on this screen"></nav>
+      </div>
+      <div class="remote">
+        <p class="small-hint">Size doubles the text, top half first, then the bottom half.</p>
+        <div class="keys" role="group" aria-label="Keypad">
+          <button class="key" type="button" data-digit="1">1</button>
+          <button class="key" type="button" data-digit="2">2</button>
+          <button class="key" type="button" data-digit="3">3</button>
+          <button class="key fn" type="button" data-act="index">Index</button>
+          <button class="key" type="button" data-digit="4">4</button>
+          <button class="key" type="button" data-digit="5">5</button>
+          <button class="key" type="button" data-digit="6">6</button>
+          <button class="key fn" type="button" data-act="hold" aria-pressed="false">Hold</button>
+          <button class="key" type="button" data-digit="7">7</button>
+          <button class="key" type="button" data-digit="8">8</button>
+          <button class="key" type="button" data-digit="9">9</button>
+          <button class="key fn" type="button" data-act="reveal" aria-pressed="false">Reveal</button>
+          <button class="key fn" type="button" data-act="prev" aria-label="Previous page">P&minus;</button>
+          <button class="key" type="button" data-digit="0">0</button>
+          <button class="key fn" type="button" data-act="next" aria-label="Next page">P+</button>
+          <button class="key fn" type="button" data-act="size" aria-pressed="false">Size</button>
+        </div>
+        <div class="fast" role="group" aria-label="Coloured keys">
+          <button class="fk" type="button" data-fast="0"><i></i><span>Install</span></button>
+          <button class="fk" type="button" data-fast="1"><i></i><span>Schedules</span></button>
+          <button class="fk" type="button" data-fast="2"><i></i><span>Results</span></button>
+          <button class="fk" type="button" data-fast="3"><i></i><span>Commands</span></button>
+        </div>
+        <dl class="help">
+          <dt>0 to 9</dt>
+          <dd>type a page number</dd>
+          <dt>r g y c</dt>
+          <dd>the coloured keys</dd>
+          <dt>&larr; &rarr;</dt>
+          <dd>subpages</dd>
+          <dt>h</dt>
+          <dd>hold the subpage</dd>
+          <dt>v</dt>
+          <dd>reveal hidden text</dd>
+          <dt>s</dt>
+          <dd>double the size</dd>
+        </dl>
+      </div>
+      <section class="sr-only" id="readout" aria-live="polite"></section>
+    </main>
+
+    <script>
+      (() => {
+        const COLS = 40;
+        const ROWS = 25;
+        const FONT = '"VT323", ui-monospace, Menlo, monospace';
+        const params = new URLSearchParams(location.search);
+        const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+        let still = params.get("still") === "1" || motionQuery.matches;
+
+        const $ = (selector) => document.querySelector(selector);
+        const canvas = $("#tt");
+        const ctx = canvas.getContext("2d");
+        const screenEl = $("#screen");
+        const hitsEl = $("#hits");
+        const readoutEl = $("#readout");
+
+        /* ---------- Screen buffer: 25 rows of 40 cells ---------- */
+
+        const blank = () => ({
+          ch: " ",
+          fg: "ink",
+          bg: "sunken",
+          mos: 0,
+          dh: 0,
+          flash: false,
+          conceal: false,
+          order: -1,
+        });
+
+        class Screen {
+          constructor() {
+            this.c = Array.from({ length: ROWS }, () => Array.from({ length: COLS }, blank));
+            this.links = [];
+            this.say = [];
+          }
+
+          cell(r, c) {
+            return this.c[r]?.[c];
+          }
+
+          fill(r, c0, c1, bg, rows = 1) {
+            for (let y = r; y < r + rows; y++) {
+              for (let x = c0; x < c1; x++) {
+                const k = this.cell(y, x);
+                if (k) {
+                  k.bg = bg;
+                }
+              }
+            }
+          }
+
+          text(r, c, str, o = {}) {
+            const chars = [...str];
+            chars.forEach((ch, i) => {
+              const top = this.cell(r, c + i);
+              if (!top) {
+                return;
+              }
+              const attrs = { ch, mos: 0, fg: o.fg ?? "ink", flash: !!o.flash, conceal: !!o.conceal };
+              Object.assign(top, attrs, { dh: o.dh ? 1 : 0 });
+              if (o.bg) {
+                top.bg = o.bg;
+              }
+              const bottom = o.dh && this.cell(r + 1, c + i);
+              if (bottom) {
+                Object.assign(bottom, attrs, { dh: 2 });
+                if (o.bg) {
+                  bottom.bg = o.bg;
+                }
+              }
+            });
+            if (o.link) {
+              this.link(r, c, chars.length, o.link, o.label ?? str, o.dh ? 2 : 1);
+            }
+            return c + chars.length;
+          }
+
+          link(r, c, len, to, label, rows = 1) {
+            this.links.push({ r, c, len, rows, to, label });
+          }
+
+          // Packs a bitmap of "#" and "." into 2x3 mosaic cells, the way teletext block graphics work.
+          mosaic(r, c, bmp, fg, orderOf) {
+            const cellRows = Math.ceil(bmp.length / 3);
+            const cellCols = Math.ceil(bmp[0].length / 2);
+            for (let j = 0; j < cellRows; j++) {
+              for (let i = 0; i < cellCols; i++) {
+                let bits = 0;
+                for (let sy = 0; sy < 3; sy++) {
+                  for (let sx = 0; sx < 2; sx++) {
+                    if (bmp[j * 3 + sy]?.[i * 2 + sx] === "#") {
+                      bits |= 1 << (sy * 2 + sx);
+                    }
+                  }
+                }
+                const k = this.cell(r + j, c + i);
+                if (k && bits) {
+                  Object.assign(k, { ch: " ", mos: bits, fg, dh: 0 });
+                  if (orderOf) {
+                    k.order = orderOf(i, j);
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        /* ---------- Copy helpers ---------- */
+
+        // {braces} print in the lamp colour; [123] prints a page number that is also a link.
+        function rich(s, r, c, width, source, fg = "ink") {
+          const chars = [];
+          const links = [];
+          let lamp = false;
+          let link = null;
+          const all = [...source];
+          for (let idx = 0; idx < all.length; idx++) {
+            const ch = all[idx];
+            if (ch === "{") {
+              lamp = true;
+            } else if (ch === "}") {
+              lamp = false;
+            } else if (ch === "[" && /^\[\d{3}\]/.test(all.slice(idx, idx + 5).join(""))) {
+              link = { start: chars.length, digits: "" };
+            } else if (ch === "]" && link) {
+              links.push({ ...link, end: chars.length });
+              link = null;
+            } else {
+              if (link) {
+                link.digits += ch;
+              }
+              chars.push({ ch, fg: lamp || link ? "lamp" : fg });
+            }
+          }
+          let i = 0;
+          while (i < chars.length) {
+            let end = Math.min(i + width, chars.length);
+            if (end < chars.length) {
+              let space = end;
+              while (space > i && chars[space].ch !== " ") {
+                space--;
+              }
+              if (space > i) {
+                end = space;
+              }
+            }
+            for (let j = i; j < end; j++) {
+              s.text(r, c + j - i, chars[j].ch, { fg: chars[j].fg });
+            }
+            for (const l of links) {
+              if (l.start >= i && l.end <= end) {
+                s.link(r, c + l.start - i, l.end - l.start, Number(l.digits), `Page ${l.digits}`);
+              }
+            }
+            r++;
+            i = end;
+            while (chars[i]?.ch === " ") {
+              i++;
+            }
+          }
+          return r;
+        }
+
+        function band(s, title, right) {
+          s.fill(1, 0, COLS, "lamp", 2);
+          s.text(1, 1, title, { dh: true, fg: "sunken" });
+          if (right) {
+            s.text(2, COLS - 1 - right.length, right, { fg: "sunken" });
+          }
+        }
+
+        function cmd(s, r, line, c = 3) {
+          s.text(r, c, line, { fg: "lamp" });
+          return r + 1;
+        }
+
+        function leader(s, r, title, page, fg = "ink") {
+          s.text(r, 2, title, { fg });
+          for (let x = 3 + title.length; x < 34; x++) {
+            s.text(r, x, ".", { fg: "faint" });
+          }
+          s.text(r, 35, String(page), { fg: "lamp" });
+          s.link(r, 1, 38, page, `${title}, page ${page}`);
+        }
+
+        /* ---------- The mark, rasterised from the dashboard's own SVG path ---------- */
+
+        const MARK_PATH =
+          "M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z";
+
+        // A mosaic pixel is half a cell wide and a third of a cell tall, and a cell is 1.2 times
+        // taller than wide, so pixels are 1.25 times wider than tall. The raster corrects for that.
+        function rasterMark(cols, rows, stroke) {
+          const pw = cols * 2;
+          const ph = rows * 3;
+          const ss = 8;
+          const box = { x: 1, y: 8, w: 38, h: 24 };
+          const kx = 0.5;
+          const ky = 0.4;
+          const scale = Math.min((pw * kx) / box.w, (ph * ky) / box.h);
+          const ux = scale / kx;
+          const uy = scale / ky;
+          const offX = (pw - box.w * ux) / 2;
+          const offY = (ph - box.h * uy) / 2;
+          const off = document.createElement("canvas");
+          off.width = pw * ss;
+          off.height = ph * ss;
+          const g = off.getContext("2d");
+          g.setTransform(ss * ux, 0, 0, ss * uy, ss * (offX - box.x * ux), ss * (offY - box.y * uy));
+          g.lineWidth = stroke;
+          g.lineJoin = "round";
+          g.strokeStyle = "#000";
+          g.stroke(new Path2D(MARK_PATH));
+          const data = g.getImageData(0, 0, off.width, off.height).data;
+          const bmp = [];
+          for (let py = 0; py < ph; py++) {
+            let row = "";
+            for (let px = 0; px < pw; px++) {
+              let sum = 0;
+              for (let y = 0; y < ss; y++) {
+                for (let x = 0; x < ss; x++) {
+                  sum += data[((py * ss + y) * off.width + px * ss + x) * 4 + 3];
+                }
+              }
+              row += sum / (ss * ss) > 110 ? "#" : ".";
+            }
+            bmp.push(row);
+          }
+          // Build order follows the stroke: round the left lobe from the crossing, then the right.
+          const order = (i, j) => {
+            const x = (i * 2 + 1 - offX) / ux + box.x;
+            const y = (j * 3 + 1.5 - offY) / uy + box.y;
+            if (x < 20) {
+              const a = Math.atan2(y - 20, x - 10);
+              return (((-a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 4);
+            }
+            const a = Math.atan2(y - 20, x - 30);
+            return 0.5 + (Math.PI - a) / (Math.PI * 4);
+          };
+          return { bmp, order };
+        }
+
+        // The wordmark, drawn by hand on the mosaic grid: ascender, x-height, descender.
+        const WORD = (() => {
+          const l = ["##", "##", "##", "##", "##", "##", "##", "##", "##", "..", "..", ".."];
+          const o = ["......", "......", "......", ".####.", "##..##", "##..##", "##..##", "##..##", ".####.", "......", "......", "......"];
+          const p = ["......", "......", "......", "#####.", "##..##", "##..##", "##..##", "##..##", "#####.", "##....", "##....", "##...."];
+          const y = ["......", "......", "......", "##..##", "##..##", "##..##", "##..##", "##..##", ".#####", "....##", "....##", "#####."];
+          const gap = Array(12).fill("..");
+          return [l, gap, o, gap, o, gap, p, gap, y].reduce((acc, part) => acc.map((row, i) => row + part[i]));
+        })();
+
+        let MARK = null;
+
+        /* ---------- Pages ---------- */
+
+        const RUN_LOG = [
+          { step: "checkout", text: "$ git fetch origin main", st: ["run", "wait", "wait", "wait"] },
+          { step: "checkout", text: "HEAD is now at 4f2c1e9", st: ["run", "wait", "wait", "wait"] },
+          { step: "test", text: "$ bun test", st: ["done", "run", "wait", "wait"] },
+          { step: "test", text: "1 fail, 63 pass", st: ["done", "fail", "wait", "wait"] },
+          { step: "test", text: "attempt 2: $ bun test", st: ["done", "retry", "wait", "wait"] },
+          { step: "test", text: "64 pass", st: ["done", "done", "wait", "wait"] },
+          { step: "notes", text: "$ codex exec 'Draft notes'", st: ["done", "done", "run", "wait"] },
+          { step: "notes", text: "Wrote notes.md", st: ["done", "done", "done", "wait"] },
+          { step: "publish", text: "$ gh release create v0.4.0", st: ["done", "done", "done", "run"] },
+          { step: "publish", text: "using token [redacted]", st: ["done", "done", "done", "run"] },
+          { step: "publish", text: "Released v0.4.0", st: ["done", "done", "done", "done"] },
+        ];
+        const initialLog = Number(params.get("log"));
+        let logAt = Number.isInteger(initialLog) && initialLog > 0 ? Math.min(initialLog, RUN_LOG.length) - 1 : 0;
+
+        const STATE_LOOK = {
+          done: { bg: "success", fg: "sunken", word: "done", wordFg: "success" },
+          run: { bg: "lamp", fg: "sunken", word: "running", wordFg: "lamp" },
+          retry: { bg: "lamp", fg: "sunken", word: "try 2/3", wordFg: "lamp" },
+          fail: { bg: "danger", fg: "sunken", word: "failed", wordFg: "danger" },
+          wait: { bg: "raised", fg: "muted", word: "", wordFg: "muted" },
+        };
+
+        const PAGES = {
+          100: {
+            name: "Index",
+            fast: [["Install", 102], ["Schedules", 200], ["Results", 300], ["Commands", 400]],
+            subs: [
+              (s) => {
+                s.fill(1, 0, COLS, "lamp", 8);
+                s.mosaic(2, 5, MARK.bmp, "sunken", MARK.order);
+                s.mosaic(3, 18, WORD, "sunken");
+                s.text(10, 1, "Runs your scripts on your machine.", { dh: true });
+                rich(s, 12, 1, 38, "A local daemon runs TypeScript workflows and records every step.", "muted");
+                leader(s, 15, "What Loopy is", 101);
+                leader(s, 16, "Install", 102);
+                leader(s, 17, "Schedules", 200);
+                leader(s, 18, "Last night's results", 300);
+                leader(s, 19, "Commands", 400);
+                leader(s, 20, "Safety and secrets", 500);
+                leader(s, 21, "Live logs as subtitles", 888);
+                s.text(23, 1, "Type a page number or a coloured key.", { fg: "muted" });
+              },
+            ],
+          },
+          101: {
+            name: "What Loopy is",
+            fast: [["Index", 100], ["Install", 102], ["Results", 300], ["Safety", 500]],
+            subs: [
+              (s) => {
+                band(s, "WHAT LOOPY IS", "save and run");
+                let r = rich(s, 4, 1, 38, "Loopy runs TypeScript workflows on your machine.");
+                r = rich(s, r + 1, 1, 38, "Write one in a .loopy.ts file and save it once. Then run it by name from any directory:");
+                r = cmd(s, r + 1, "loopy save digest.loopy.ts");
+                r = cmd(s, r, "loopy run digest");
+                r = rich(s, r + 1, 1, 38, "Save compiles the file into a graph. Each run pins that graph and its modules, so saving again never changes a run in progress.");
+                rich(s, r + 1, 1, 38, "Install is on [102].", "muted");
+              },
+              (s) => {
+                band(s, "WHAT LOOPY IS", "on record");
+                let r = rich(s, 4, 1, 38, "A local daemon runs the graph and writes every step to SQLite.");
+                r = rich(s, r + 1, 1, 38, "Failed steps retry with backoff, within the limits you set.");
+                r = rich(s, r + 1, 1, 38, "After a crash or a restart the daemon reconciles execution receipts. It never repeats a step whose result it lost. It marks that step uncertain instead.");
+                r = rich(s, r + 1, 1, 38, "{loopy stop} pauses a run and {loopy resume} continues it, even after a restart.");
+                rich(s, r + 1, 1, 38, "Last night's runs are on [300].", "muted");
+              },
+              (s) => {
+                band(s, "WHAT LOOPY IS", "steps");
+                let r = rich(s, 4, 1, 38, "Steps run commands: {sh git fs text net archive}, or your own {code} modules.");
+                r = rich(s, r + 1, 1, 38, "Control flow: {branch switch_ map parallel rescue finally_}");
+                r = rich(s, r + 1, 1, 38, "{wait} holds a run for a hook or an approval. {sleep} holds it for a set time.");
+                r = rich(s, r + 1, 1, 38, "Command steps can call the agent CLIs already on your machine: {codex claude opencode pi}");
+                rich(s, r + 1, 1, 38, "Every command is on [400].", "muted");
+              },
+            ],
+          },
+          102: {
+            name: "Install",
+            fast: [["Index", 100], ["About", 101], ["Commands", 400], ["Schedules", 200]],
+            subs: [
+              (s) => {
+                band(s, "INSTALL");
+                rich(s, 4, 1, 38, "Loopy needs Bun 1.4 or newer. On Linux it also needs bubblewrap.");
+                s.fill(7, 1, 39, "raised", 2);
+                s.text(7, 3, "bun add -g loopy", { dh: true, fg: "lamp-strong" });
+                rich(s, 10, 1, 38, "Save a workflow, then run it by name:");
+                cmd(s, 11, "loopy save hello.loopy.ts");
+                cmd(s, 12, "loopy run hello --name Ada");
+                rich(s, 14, 1, 38, "The dashboard shows runs, logs and schedules live. Print its address:");
+                cmd(s, 16, "loopy ui");
+                rich(s, 18, 1, 38, "Start the daemon at login with launchd or systemd:");
+                cmd(s, 20, "loopy daemon install");
+                s.text(22, 1, "github.com/hatim-s/loopy", { fg: "lamp" });
+                s.link(22, 1, 24, "https://github.com/hatim-s/loopy", "Loopy on GitHub");
+                s.text(22, 28, "Apache-2.0", { fg: "muted" });
+              },
+            ],
+          },
+          200: {
+            name: "Schedules",
+            fast: [["Index", 100], ["Results", 300], ["Commands", 400], ["Install", 102]],
+            subs: [
+              (s) => {
+                band(s, "SCHEDULES", "example data");
+                rich(s, 4, 1, 38, "Listings for one machine. Local time.", "muted");
+                const list = [
+                  ["01:00", "nightly-backup", "daily", "Copies notes to the backup disk."],
+                  ["03:00", "deps-audit", "daily", "Checks packages for advisories."],
+                  ["05:30", "inbox-digest", "weekdays", "Drafts a digest, waits for you."],
+                  ["09:00", "morning-digest", "weekdays", "Sums up yesterday's commits."],
+                  ["18:00", "tidy-downloads", "fridays", "Archives last week's downloads."],
+                ];
+                const now = new Date();
+                const minutes = now.getHours() * 60 + now.getMinutes();
+                const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+                const next = list.find(([t]) => toMin(t) > minutes) ?? list[0];
+                list.forEach(([time, name, every, what], i) => {
+                  const r = 6 + i * 3;
+                  const isNext = next[0] === time;
+                  s.text(r, 1, time, isNext ? { fg: "sunken", bg: "lamp" } : { fg: "lamp" });
+                  s.text(r, 7, name);
+                  s.text(r, 39 - every.length, every, { fg: "muted" });
+                  s.text(r + 1, 7, what, { fg: "muted" });
+                });
+                s.text(21, 1, "The next slot by this screen's clock", { fg: "muted" });
+                s.text(22, 1, "is highlighted.", { fg: "muted" });
+              },
+              (s) => {
+                band(s, "SCHEDULES", "on cron");
+                rich(s, 4, 1, 38, "Put a workflow on cron with a time zone:");
+                cmd(s, 6, "loopy schedule morning-digest \\");
+                cmd(s, 7, "  --cron '0 9 * * 1-5' \\");
+                cmd(s, 8, "  --tz Asia/Kolkata");
+                let r = rich(s, 10, 1, 38, "A slot up to a minute late fires once. Older slots are skipped, so a laptop that slept does not replay the night.");
+                r = rich(s, r + 1, 1, 38, "{loopy schedules} lists each schedule with its next slot and recent failures.");
+                rich(s, r + 1, 1, 38, "{--disable} pauses one, {--enable} turns it back on and {--off} removes it.");
+              },
+            ],
+          },
+          300: {
+            name: "Results",
+            fast: [["Index", 100], ["Subtitles", 888], ["Schedules", 200], ["Install", 102]],
+            subs: [
+              (s) => {
+                band(s, "RESULTS", "example data");
+                s.text(4, 1, "workflow", { fg: "muted" });
+                s.text(4, 23, "tries", { fg: "muted" });
+                s.text(4, 31, "outcome", { fg: "muted" });
+                const rows = [
+                  ["nightly-backup", "1", "DONE", "success", "Ran 01:00 to 01:02.", false],
+                  ["deps-audit", "3", "DONE", "success", "Failed 03:00, 03:01. Passed 03:03.", false],
+                  ["link-check", "3", "FAILED", "danger", "Timed out three times. Stopped.", false],
+                  ["inbox-digest", "1", "WAITING", "attention", "Waiting for your approval.", true],
+                ];
+                rows.forEach(([name, tries, outcome, tone, note, flash], i) => {
+                  const r = 6 + i * 3;
+                  s.text(r, 1, name);
+                  s.text(r, 25, tries, { fg: "lamp" });
+                  s.text(r, 31, outcome, { fg: tone, flash });
+                  s.text(r + 1, 3, note, { fg: "muted" });
+                });
+                cmd(s, 19, "loopy hook <run> approve", 3);
+                s.text(18, 1, "Answer it in the dashboard, or with:", { fg: "muted" });
+              },
+              (s) => {
+                band(s, "RESULTS", "waits and retries");
+                let r = rich(s, 4, 1, 38, "inbox-digest reached its wait step at 05:31. It holds there until you answer:");
+                r = cmd(s, r + 1, "loopy hook <run> approve");
+                r = rich(s, r + 1, 1, 38, "The wait is stored with the run. If the machine restarts, the run is still waiting when the daemon comes back.");
+                r = rich(s, r + 1, 1, 38, "deps-audit failed twice and passed on its third attempt, with backoff between tries.");
+                rich(s, r + 1, 1, 38, "Watch a run's log on [888].", "muted");
+              },
+            ],
+          },
+          400: {
+            name: "Commands",
+            fast: [["Index", 100], ["Install", 102], ["Safety", 500], ["Subtitles", 888]],
+            subs: [
+              (s) => {
+                band(s, "COMMANDS", "runs");
+                s.text(4, 1, "Each one starts with loopy.", { fg: "muted" });
+                const list = [
+                  ["save <file>", "Compile and save"],
+                  ["run <slug>", "Start a run"],
+                  ["runs [slug]", "List runs"],
+                  ["logs <run>", "Print its logs"],
+                  ["inspect <run>", "Show a snapshot"],
+                  ["stop <run>", "Pause a run"],
+                  ["resume <run>", "Continue a run"],
+                  ["cancel <run>", "Cancel a run"],
+                  ["hook <run> <name>", "Answer a wait"],
+                ];
+                list.forEach(([c, d], i) => {
+                  s.text(6 + i, 1, c, { fg: "lamp" });
+                  s.text(6 + i, 20, d);
+                });
+                const r = rich(s, 16, 1, 38, "{run --wait} waits for the result and exits nonzero if the run fails.");
+                rich(s, r + 1, 1, 38, "{logs --follow} keeps printing until the run finishes.");
+              },
+              (s) => {
+                band(s, "COMMANDS", "setup and tools");
+                s.text(4, 1, "Each one starts with loopy.", { fg: "muted" });
+                const list = [
+                  ["list", "List saved loopies"],
+                  ["graph <slug>", "Print a graph"],
+                  ["schedule <slug>", "Set a schedule"],
+                  ["schedules", "List schedules"],
+                  ["secrets set <name>", "Store a secret"],
+                  ["ui", "Dashboard address"],
+                  ["daemon install", "Start at login"],
+                  ["daemon status", "Show PID and port"],
+                  ["completion", "Shell completion"],
+                  ["types", "Types from --help"],
+                ];
+                list.forEach(([c, d], i) => {
+                  s.text(6 + i, 1, c, { fg: "lamp" });
+                  s.text(6 + i, 20, d);
+                });
+                rich(s, 17, 1, 38, "Completion covers your saved slugs and their input flags.");
+              },
+            ],
+          },
+          500: {
+            name: "Safety",
+            fast: [["Index", 100], ["Install", 102], ["Commands", 400], ["About", 101]],
+            subs: [
+              (s) => {
+                band(s, "SAFETY");
+                let r = rich(s, 4, 1, 38, "Sandbox mode is the default.");
+                r = rich(s, r + 1, 1, 38, "A workflow gets only the secrets it declares, from the daemon's encrypted vault. Logs mask their values.");
+                r = rich(s, r + 1, 1, 38, "Press Reveal to see what a log shows for this token:");
+                s.text(r + 1, 3, "GH_TOKEN", { fg: "lamp" });
+                s.text(r + 1, 14, "[redacted]", { conceal: true, bg: "raised" });
+                s.say.push("GH_TOKEN shows as [redacted] in every log.");
+                r = rich(s, r + 3, 1, 38, "Store a secret behind a hidden prompt, or import an env file:");
+                r = cmd(s, r, "loopy secrets set GH_TOKEN");
+                r = cmd(s, r, "loopy secrets import .env");
+                rich(s, r + 1, 1, 38, "On Linux the sandbox needs bubblewrap.", "muted");
+              },
+            ],
+          },
+          888: {
+            name: "Subtitles",
+            fast: [["Index", 100], ["Results", 300], ["Safety", 500], ["Install", 102]],
+            live: true,
+            subs: [
+              (s, only) => {
+                band(s, "SUBTITLES", "example run");
+                rich(s, 4, 1, 38, "release-notes, live, as subtitles:");
+                const steps = ["checkout", "test", "notes", "publish"];
+                const entry = RUN_LOG[only ? RUN_LOG.length - 1 : logAt];
+                let c = 1;
+                steps.forEach((name, i) => {
+                  const look = STATE_LOOK[entry.st[i]];
+                  const w = name.length + 2;
+                  s.fill(6, c, c + w, look.bg);
+                  s.text(6, c + 1, name, { fg: look.fg });
+                  s.text(7, c, look.word, { fg: look.wordFg });
+                  if (i < steps.length - 1) {
+                    s.mosaic(6, c + w, ["....", "####", "...."], "track");
+                  }
+                  c += w + 2;
+                });
+                rich(s, 9, 1, 38, "Loopy streams stdout and stderr while a step runs and masks secret values. In a terminal:", "muted");
+                cmd(s, 12, "loopy logs <run> --follow", 3);
+                const lines = only ? [] : RUN_LOG.slice(Math.max(0, logAt - 2), logAt + 1);
+                lines.forEach((line, i) => {
+                  const r = 14 + i * 3;
+                  const label = `${line.step}:`;
+                  const width = label.length + line.text.length + 3;
+                  s.fill(r, 1, 1 + width, "raised", 2);
+                  s.text(r, 2, label, { dh: true, fg: "lamp" });
+                  s.text(r, 3 + label.length, line.text, { dh: true, fg: "ink" });
+                });
+                if (only) {
+                  s.say.push("Example log:", ...RUN_LOG.map((l) => `${l.step}: ${l.text}`));
+                }
+              },
+            ],
+          },
+        };
+
+        const ORDER = Object.keys(PAGES).map(Number);
+
+        function missing(n) {
+          return {
+            name: "Not found",
+            fast: [["Index", 100], ["Install", 102], ["Commands", 400], ["Subtitles", 888]],
+            subs: [
+              (s) => {
+                band(s, `PAGE ${n}`);
+                rich(s, 4, 1, 38, `Page ${n} is not in this service.`);
+                rich(s, 6, 1, 38, "The index is on [100]. Pages run 101, 102, 200, 300, 400, 500 and 888.", "muted");
+              },
+            ],
+          };
+        }
+
+        /* ---------- State ---------- */
+
+        const state = {
+          page: 100,
+          sub: 0,
+          subSince: performance.now(),
+          entry: "",
+          entryAt: 0,
+          counter: "100",
+          rolling: null,
+          held: false,
+          revealed: params.get("reveal") === "1",
+          size: 0,
+          build: Infinity,
+          flashOn: true,
+          refocus: false,
+        };
+        let screen = new Screen();
+
+        function pageOf(n) {
+          return PAGES[n] ?? missing(n);
+        }
+
+        /* ---------- Rendering ---------- */
+
+        const TOKENS = ["page", "sunken", "panel", "raised", "ink", "muted", "faint", "line", "line-strong", "track", "lamp", "lamp-strong", "success", "danger", "attention"];
+        const color = {};
+
+        function resolveColors() {
+          const probe = document.createElement("i");
+          probe.style.display = "none";
+          document.body.append(probe);
+          for (const t of TOKENS) {
+            probe.style.color = `var(--${t})`;
+            color[t] = getComputedStyle(probe).color;
+          }
+          probe.remove();
+        }
+
+        let metrics = null;
+
+        function measure() {
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.font = `100px ${FONT}`;
+          const h = ctx.measureText("H");
+          metrics = { cap: h.actualBoundingBoxAscent || 70, adv: ctx.measureText("0").width || 50 };
+          ctx.restore();
+        }
+
+        function resize() {
+          const w = screenEl.clientWidth;
+          const dpr = window.devicePixelRatio || 1;
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(w * 0.75 * dpr);
+          render();
+          placeLinks();
+        }
+
+        // Rows on screen. Size doubles rows 1 to 12, then 13 to 24, and keeps the header row.
+        function rowGeometry() {
+          const unit = canvas.height / ROWS;
+          const rows = [];
+          if (!state.size) {
+            for (let r = 0; r < ROWS; r++) {
+              const y = Math.round(r * unit);
+              rows.push({ y, h: Math.round((r + 1) * unit) - y });
+            }
+            return rows;
+          }
+          const first = state.size === 1 ? 1 : 13;
+          for (let r = 0; r < ROWS; r++) {
+            if (r === 0) {
+              rows.push({ y: 0, h: Math.round(unit) });
+            } else if (r >= first && r < first + 12) {
+              const y = Math.round(unit + (r - first) * 2 * unit);
+              rows.push({ y, h: Math.round(unit + (r - first + 1) * 2 * unit) - y });
+            } else {
+              rows.push(null);
+            }
+          }
+          return rows;
+        }
+
+        function cellHidden(k) {
+          return k.order >= 0 && k.order > state.build;
+        }
+
+        function render() {
+          if (!canvas.width) {
+            return;
+          }
+          header(screen);
+          const W = canvas.width;
+          const xs = Array.from({ length: COLS + 1 }, (_, i) => Math.round((i * W) / COLS));
+          const rows = rowGeometry();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = color.sunken;
+          ctx.fillRect(0, 0, W, canvas.height);
+
+          for (let r = 0; r < ROWS; r++) {
+            const g = rows[r];
+            if (!g) {
+              continue;
+            }
+            for (let c = 0; c < COLS; c++) {
+              const k = screen.c[r][c];
+              const x = xs[c];
+              const w = xs[c + 1] - x;
+              if (k.bg !== "sunken") {
+                ctx.fillStyle = color[k.bg];
+                ctx.fillRect(x, g.y, w, g.h);
+              }
+              if (k.mos && !cellHidden(k)) {
+                const lead = k.order >= 0 && state.build - k.order < 0.035;
+                ctx.fillStyle = lead ? color.ink : color[k.fg];
+                const mx = x + Math.round(w / 2);
+                const ys = [g.y, g.y + Math.round(g.h / 3), g.y + Math.round((g.h * 2) / 3), g.y + g.h];
+                for (let sy = 0; sy < 3; sy++) {
+                  for (let sx = 0; sx < 2; sx++) {
+                    if (k.mos & (1 << (sy * 2 + sx))) {
+                      const x0 = sx ? mx : x;
+                      const x1 = sx ? x + w : mx;
+                      ctx.fillRect(x0, ys[sy], x1 - x0, ys[sy + 1] - ys[sy]);
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "alphabetic";
+          ctx.font = `100px ${FONT}`;
+          for (let r = 0; r < ROWS; r++) {
+            const g = rows[r];
+            if (!g) {
+              continue;
+            }
+            for (let c = 0; c < COLS; c++) {
+              const k = screen.c[r][c];
+              if (k.ch === " " || k.mos) {
+                continue;
+              }
+              if (k.flash && !state.flashOn && !still) {
+                continue;
+              }
+              if (k.conceal && !state.revealed) {
+                continue;
+              }
+              const x = xs[c];
+              const w = xs[c + 1] - x;
+              if (k.dh === 1) {
+                const below = rows[r + 1];
+                const clipH = below ? below.y + below.h - g.y : g.h;
+                glyph(k.ch, x, w, g.y, g.h, true, color[k.fg], g.y, clipH);
+              } else if (k.dh === 2) {
+                // Drawn with its top half unless SIZE has pushed the top half off screen.
+                if (!rows[r - 1]) {
+                  glyph(k.ch, x, w, g.y - g.h, g.h, true, color[k.fg], g.y, g.h);
+                }
+              } else {
+                glyph(k.ch, x, w, g.y, g.h, false, color[k.fg], g.y, g.h);
+              }
+            }
+          }
+        }
+
+        function glyph(ch, x, w, top, rowH, dh, fill, clipTop, clipH) {
+          const span = dh ? rowH * 2 : rowH;
+          const sx = (w * 0.9) / metrics.adv;
+          const sy = (rowH * 0.68 * (dh ? 2 : 1)) / metrics.cap;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x, clipTop, w, clipH);
+          ctx.clip();
+          ctx.fillStyle = fill;
+          ctx.translate(x + w / 2, top + span * 0.79);
+          ctx.scale(sx, sy);
+          ctx.fillText(ch, 0, 0);
+          ctx.restore();
+        }
+
+        /* ---------- Header and fastext rows ---------- */
+
+        const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        const pad = (n) => String(n).padStart(2, "0");
+
+        function header(s) {
+          for (let c = 0; c < COLS; c++) {
+            Object.assign(s.c[0][c], blank());
+          }
+          const typed = state.entry ? `P${state.entry.padEnd(3, "-")}` : state.held ? "HOLD" : `P${state.rolling ? state.rolling.target : state.page}`;
+          s.text(0, 1, typed, { fg: state.held && !state.entry ? "attention" : "ink" });
+          s.text(0, 7, "loopy", { fg: "lamp" });
+          s.text(0, 13, state.counter, { fg: "ink" });
+          const d = new Date();
+          s.text(0, 18, `${DAYS[d.getDay()]} ${pad(d.getDate())} ${MONTHS[d.getMonth()]}`, { fg: "ink" });
+          s.text(0, 31, `${pad(d.getHours())}:${pad(d.getMinutes())}/${pad(d.getSeconds())}`, { fg: "ink" });
+        }
+
+        const FAST_TONES = ["danger", "success", "attention", "lamp"];
+
+        function footer(s, page) {
+          page.fast.forEach(([label, to], i) => {
+            s.text(24, i * 10 + 1, label, { fg: FAST_TONES[i] });
+            s.link(24, i * 10, 10, to, `${["Red", "Green", "Yellow", "Cyan"][i]} key: ${label}, page ${to}`);
+          });
+          if (page.subs.length > 1) {
+            s.text(23, 35, `${state.sub + 1}/${page.subs.length}`, { fg: "muted" });
+          }
+        }
+
+        function compose(n, sub, only = false) {
+          const page = pageOf(n);
+          const s = new Screen();
+          page.subs[sub](s, only);
+          footer(s, page);
+          return s;
+        }
+
+        /* ---------- Links and readout ---------- */
+
+        function hrefFor(to) {
+          if (typeof to === "string") {
+            return to;
+          }
+          const url = new URL(location.href);
+          url.searchParams.set("page", String(to));
+          url.searchParams.delete("sub");
+          return url.search;
+        }
+
+        function placeLinks() {
+          // Keep keyboard focus on the same link when the overlay is rebuilt for a resize or Size.
+          const focused = [...hitsEl.children].indexOf(document.activeElement);
+          hitsEl.replaceChildren();
+          const rows = rowGeometry();
+          const H = canvas.height;
+          for (const l of screen.links) {
+            const g = rows[l.r];
+            if (!g) {
+              continue;
+            }
+            const last = rows[l.r + l.rows - 1] ?? g;
+            const a = document.createElement("a");
+            a.href = hrefFor(l.to);
+            a.textContent = l.label;
+            a.setAttribute("aria-label", l.label);
+            a.style.left = `${(l.c / COLS) * 100}%`;
+            a.style.width = `${(l.len / COLS) * 100}%`;
+            a.style.top = `${(g.y / H) * 100}%`;
+            a.style.height = `${((last.y + last.h - g.y) / H) * 100}%`;
+            if (typeof l.to === "string") {
+              a.target = "_blank";
+              a.rel = "noopener";
+            } else {
+              a.addEventListener("click", (event) => {
+                event.preventDefault();
+                // detail is 0 for keyboard activation: land focus on the new page's first link.
+                state.refocus = event.detail === 0;
+                go(l.to);
+              });
+            }
+            hitsEl.append(a);
+          }
+          if (focused >= 0) {
+            hitsEl.children[Math.min(focused, hitsEl.children.length - 1)]?.focus();
+          }
+        }
+
+        function lineText(s, r) {
+          let out = "";
+          for (let c = 0; c < COLS; c++) {
+            const k = s.c[r][c];
+            out += k.mos || k.dh === 2 || k.conceal ? " " : k.ch;
+          }
+          return out.replace(/\.{3,}/g, " ");
+        }
+
+        // Rows join back into sentences for screen readers. Indented rows (commands) stand alone.
+        function paragraphs(s) {
+          const out = [];
+          let current = "";
+          const flush = () => {
+            if (current.trim()) {
+              out.push(current.replace(/\s+/g, " ").trim());
+            }
+            current = "";
+          };
+          for (let r = 1; r < 24; r++) {
+            const raw = lineText(s, r);
+            const text = raw.trim();
+            if (!text || /^\d+\/\d+$/.test(text)) {
+              flush();
+            } else if (raw.search(/\S/) >= 3) {
+              flush();
+              out.push(text.replace(/\s+/g, " "));
+            } else {
+              current += ` ${text}`;
+            }
+          }
+          flush();
+          return out;
+        }
+
+        function updateReadout() {
+          const page = pageOf(state.page);
+          const parts = [];
+          const heading = document.createElement("h2");
+          heading.textContent = `Page ${state.page}: ${page.name}`;
+          parts.push(heading);
+          page.subs.forEach((_, i) => {
+            const s = compose(state.page, i, true);
+            for (const t of [...paragraphs(s), ...s.say]) {
+              const p = document.createElement("p");
+              p.textContent = t;
+              parts.push(p);
+            }
+          });
+          const keys = document.createElement("p");
+          keys.textContent = `Coloured keys: ${page.fast.map(([label, to]) => `${label} ${to}`).join(", ")}.`;
+          parts.push(keys);
+          readoutEl.replaceChildren(...parts);
+        }
+
+        function updateRemote() {
+          const page = pageOf(state.page);
+          document.querySelectorAll(".fk").forEach((button, i) => {
+            const [label, to] = page.fast[i];
+            button.querySelector("span").textContent = label;
+            button.setAttribute("aria-label", `${["Red", "Green", "Yellow", "Cyan"][i]} key: ${label}, page ${to}`);
+          });
+          $('[data-act="hold"]').setAttribute("aria-pressed", String(state.held));
+          $('[data-act="reveal"]').setAttribute("aria-pressed", String(state.revealed));
+          $('[data-act="size"]').setAttribute("aria-pressed", String(state.size > 0));
+        }
+
+        /* ---------- Navigation ---------- */
+
+        function land(n, { push = true, sub = 0 } = {}) {
+          const page = pageOf(n);
+          state.page = n;
+          state.sub = Math.min(Math.max(sub, 0), page.subs.length - 1);
+          state.subSince = performance.now();
+          state.counter = String(n);
+          state.rolling = null;
+          state.size = 0;
+          screen = compose(n, state.sub);
+          if (push) {
+            const url = new URL(location.href);
+            url.searchParams.set("page", String(n));
+            url.searchParams.delete("sub");
+            history.pushState({ page: n }, "", url);
+          }
+          document.title = n === 100 ? "Loopy teletext" : `${page.name}, page ${n}. Loopy teletext`;
+          updateReadout();
+          updateRemote();
+          if (n === 100 && !still) {
+            startBuild();
+          } else {
+            state.build = Infinity;
+          }
+          render();
+          placeLinks();
+          if (state.refocus) {
+            state.refocus = false;
+            hitsEl.firstElementChild?.focus();
+          }
+        }
+
+        // The header counter rolls through the pages going past before the one you asked for lands.
+        function go(n, opts = {}) {
+          if (!Number.isInteger(n) || n < 100 || n > 899) {
+            return;
+          }
+          state.entry = "";
+          if (still) {
+            land(n, opts);
+            return;
+          }
+          let v = n - 22 - Math.floor(Math.random() * 12);
+          if (v < 100) {
+            v += 800;
+          }
+          const seq = [];
+          while (seq.length < 11) {
+            v += 1 + Math.floor(Math.random() * 3);
+            if (v > 899) {
+              v -= 800;
+            }
+            if (v !== n) {
+              seq.push(v);
+            }
+          }
+          state.rolling = { target: n, seq, i: 0, opts };
+          const tick = () => {
+            if (!state.rolling || state.rolling.target !== n) {
+              return;
+            }
+            const roll = state.rolling;
+            if (roll.i >= roll.seq.length) {
+              land(n, roll.opts);
+              return;
+            }
+            state.counter = String(roll.seq[roll.i++]);
+            render();
+            setTimeout(tick, 42);
+          };
+          tick();
+        }
+
+        function startBuild() {
+          state.build = -0.02;
+          const started = performance.now();
+          const duration = 1700;
+          const step = (now) => {
+            if (state.page !== 100) {
+              state.build = Infinity;
+              return;
+            }
+            state.build = (now - started) / duration;
+            if (state.build >= 1.05) {
+              state.build = Infinity;
+              render();
+              return;
+            }
+            render();
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }
+
+        function setSub(i) {
+          const page = pageOf(state.page);
+          if (page.subs.length < 2) {
+            return;
+          }
+          state.sub = (i + page.subs.length) % page.subs.length;
+          state.subSince = performance.now();
+          screen = compose(state.page, state.sub);
+          render();
+          placeLinks();
+        }
+
+        function step(dir) {
+          const i = ORDER.indexOf(state.page);
+          const next = i === -1 ? 100 : ORDER[(i + dir + ORDER.length) % ORDER.length];
+          go(next);
+        }
+
+        function digit(d) {
+          if (!state.entry && d === "0") {
+            return;
+          }
+          if (!state.entry && d === "9") {
+            return;
+          }
+          state.entry += d;
+          state.entryAt = performance.now();
+          if (state.entry.length === 3) {
+            go(Number(state.entry));
+          } else {
+            render();
+          }
+        }
+
+        function fast(i) {
+          const target = pageOf(state.page).fast[i]?.[1];
+          if (target) {
+            go(target);
+          }
+        }
+
+        function act(name) {
+          if (name === "index") {
+            go(100);
+          } else if (name === "hold") {
+            state.held = !state.held;
+            state.subSince = performance.now();
+          } else if (name === "reveal") {
+            state.revealed = !state.revealed;
+          } else if (name === "size") {
+            state.size = (state.size + 1) % 3;
+            placeLinks();
+          } else if (name === "prev") {
+            step(-1);
+          } else if (name === "next") {
+            step(1);
+          }
+          updateRemote();
+          render();
+        }
+
+        document.querySelectorAll("[data-digit]").forEach((b) => b.addEventListener("click", () => digit(b.dataset.digit)));
+        document.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => act(b.dataset.act)));
+        document.querySelectorAll("[data-fast]").forEach((b) => b.addEventListener("click", () => fast(Number(b.dataset.fast))));
+
+        document.addEventListener("keydown", (event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey) {
+            return;
+          }
+          const key = event.key;
+          if (/^\d$/.test(key)) {
+            digit(key);
+          } else if (key === "Escape" && state.entry) {
+            state.entry = "";
+            render();
+          } else if ("rgyc".includes(key) && key.length === 1) {
+            fast("rgyc".indexOf(key));
+          } else if (key === "h") {
+            act("hold");
+          } else if (key === "v") {
+            act("reveal");
+          } else if (key === "s") {
+            act("size");
+          } else if (key === "i") {
+            act("index");
+          } else if (key === "ArrowRight") {
+            setSub(state.sub + 1);
+          } else if (key === "ArrowLeft") {
+            setSub(state.sub - 1);
+          } else if (key === "PageDown") {
+            step(1);
+          } else if (key === "PageUp") {
+            step(-1);
+          } else {
+            return;
+          }
+          event.preventDefault();
+        });
+
+        window.addEventListener("popstate", () => {
+          const n = Number(new URLSearchParams(location.search).get("page")) || 100;
+          land(n, { push: false });
+        });
+
+        motionQuery.addEventListener("change", () => {
+          still = params.get("still") === "1" || motionQuery.matches;
+          if (still) {
+            state.build = Infinity;
+            render();
+          }
+        });
+
+        /* ---------- Clock, flash, subpages and the live log ---------- */
+
+        let lastSecond = -1;
+        let tickCount = 0;
+        let lastLog = performance.now();
+        setInterval(() => {
+          tickCount++;
+          const now = performance.now();
+          let dirty = false;
+          const second = new Date().getSeconds();
+          if (second !== lastSecond) {
+            lastSecond = second;
+            dirty = true;
+          }
+          const flashOn = tickCount % 4 !== 0;
+          if (flashOn !== state.flashOn) {
+            state.flashOn = flashOn;
+            dirty = true;
+          }
+          if (state.entry && now - state.entryAt > 5000) {
+            state.entry = "";
+            dirty = true;
+          }
+          const page = pageOf(state.page);
+          // A focused link holds the subpage, so rotation never pulls the page out from under the keyboard.
+          const linkFocused = hitsEl.contains(document.activeElement);
+          if (!still && !state.held && !linkFocused && !state.rolling && page.subs.length > 1 && now - state.subSince > 14000) {
+            setSub(state.sub + 1);
+          }
+          if (page.live && !still && !state.held && now - lastLog > (logAt === RUN_LOG.length - 1 ? 5200 : 1700)) {
+            lastLog = now;
+            logAt = (logAt + 1) % RUN_LOG.length;
+            screen = compose(state.page, state.sub);
+            dirty = true;
+          }
+          if (dirty && !state.rolling) {
+            render();
+          }
+        }, 250);
+
+        /* ---------- Start ---------- */
+
+        resolveColors();
+        measure();
+        MARK = rasterMark(11, 6, 3.6);
+        new ResizeObserver(resize).observe(screenEl);
+
+        const startPage = Number(params.get("page")) || 100;
+        const startSub = Math.max(0, (Number(params.get("sub")) || 1) - 1);
+        history.replaceState({ page: startPage }, "", location.href);
+
+        const startSize = Number(params.get("size")) % 3 || 0;
+        const begin = () => {
+          if (still) {
+            land(startPage, { push: false, sub: startSub });
+            if (startSize) {
+              state.size = startSize;
+              updateRemote();
+              render();
+              placeLinks();
+            }
+            return;
+          }
+          state.counter = "100";
+          screen = new Screen();
+          render();
+          go(startPage, { push: false, sub: startSub });
+        };
+
+        if (document.fonts?.load) {
+          document.fonts
+            .load(`40px ${FONT}`)
+            .catch(() => null)
+            .then(() => {
+              measure();
+              begin();
+            });
+        } else {
+          begin();
+        }
+      })();
+    </script>
+  </body>
+</html>

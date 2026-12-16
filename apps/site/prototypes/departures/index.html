@@ -1,0 +1,2042 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy: departures</title>
+    <meta
+      name="description"
+      content="Loopy runs your TypeScript workflows on your own machine, on a timetable if you like, and records every step."
+    />
+    <script>
+      // ?theme=light|dark forces a theme; otherwise the page opens in its default, dark.
+      (() => {
+        const theme = new URLSearchParams(location.search).get("theme");
+        if (theme === "light" || theme === "dark") {
+          document.documentElement.dataset.theme = theme;
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;700;800&family=Overpass+Mono:wght@500;700&display=swap"
+    />
+    <style id="palette">
+      /* Copied from ../palettes.css: the color-scheme rules and the dusk block, selector set to :root. */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root {
+        --page: light-dark(#f6f6fa, #131726);
+        --panel: light-dark(#ffffff, #181d2f);
+        --sunken: light-dark(#f1f1f7, #10131f);
+        --raised: light-dark(#e9eaf3, #222840);
+        --hover: light-dark(#f3f3f9, #1c2135);
+        --selected: light-dark(rgb(84 94 224 / 0.07), rgb(163 173 247 / 0.09));
+        --ink: light-dark(#161a2b, #e7e8f1);
+        --muted: light-dark(#5a5f78, #a0a5bd);
+        --faint: light-dark(#6b7089, #81869f);
+        --line: light-dark(#e5e6ef, #252b42);
+        --line-strong: light-dark(#cdd0e0, #343b57);
+        --track: light-dark(#858aa3, #5d6482);
+        --grid: light-dark(#d5d8e6, #282e47);
+        --active: light-dark(#4b54d6, #a3adf7);
+        --lamp: light-dark(#545ee0, #a3adf7);
+        --lamp-strong: light-dark(#3c45c4, #c5cbfb);
+        --success: light-dark(#1d7a52, #7dd3a6);
+        --danger: light-dark(#c2413a, #f0948a);
+        --attention: light-dark(#8a5c00, #f0c67e);
+        --neutral: light-dark(#61667d, #9298b0);
+        --success-soft: light-dark(rgb(29 122 82 / 0.09), rgb(125 211 166 / 0.12));
+        --danger-soft: light-dark(rgb(194 65 58 / 0.08), rgb(240 148 138 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 198 126 / 0.13));
+        --active-soft: light-dark(rgb(84 94 224 / 0.1), rgb(163 173 247 / 0.13));
+        --neutral-soft: light-dark(rgb(97 102 125 / 0.09), rgb(146 152 176 / 0.14));
+        --chart-ok: light-dark(#7cc19f, #4f9a78);
+        --chart-bad: light-dark(#d24b42, #f0948a);
+        --chart-cancel: light-dark(#adb1c4, #5f6580);
+        --chart-live: light-dark(#545ee0, #a3adf7);
+        --shadow: 0 14px 36px -17px light-dark(rgb(22 26 43 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(22 26 43 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(22 26 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+    <style>
+      :root {
+        --sans: "Overpass", system-ui, sans-serif;
+        --mono: "Overpass Mono", ui-monospace, "SF Mono", Menlo, monospace;
+        --pad: 32px;
+        --wrap: 1240px;
+        /* Split-flap tile size. Width per tile, height, gap between tiles, gap between fields. */
+        --tw: 24px;
+        --th: 36px;
+        --tg: 2px;
+        --fg: 22px;
+        /* Sign surfaces: an enamel panel, its glyph squares and the plate mounted below it. */
+        /* Signs invert the page, like enamel: ink-coloured panels with page-coloured lettering. */
+        --sign: var(--ink);
+        --sign-ink: var(--page);
+        --sign-muted: color-mix(in oklab, var(--sign-ink) 66%, var(--sign));
+        --sign-line: color-mix(in oklab, var(--sign-ink) 20%, var(--sign));
+        --plate: color-mix(in oklab, var(--panel) 70%, var(--page));
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        background: var(--page);
+        color: var(--ink);
+        -webkit-text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        font-family: var(--sans);
+        font-size: 18px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      code,
+      kbd {
+        font-family: var(--mono);
+        font-size: 0.9em;
+        font-weight: 500;
+      }
+
+      :focus-visible {
+        outline: 3px solid var(--lamp);
+        outline-offset: 3px;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .wrap {
+        max-width: calc(var(--wrap) + 2 * var(--pad));
+        margin: 0 auto;
+        padding: 0 var(--pad);
+      }
+
+      /* The operator plate above the board. */
+      .operator {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 56px;
+      }
+
+      .operator h1 {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .operator h1 svg {
+        width: 28px;
+        height: 28px;
+        color: var(--lamp);
+      }
+
+      .operator a {
+        font-size: 16px;
+        font-weight: 600;
+        text-decoration: none;
+        color: var(--muted);
+      }
+
+      .operator a:hover {
+        color: var(--ink);
+      }
+
+      /* Departures board. */
+      .board {
+        background: var(--sunken);
+        border: 1px solid var(--line-strong);
+        border-radius: 4px;
+        padding: 18px 28px 0;
+      }
+
+      .board-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding-bottom: 14px;
+      }
+
+      .board-head h2 {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin: 0;
+        font-size: 34px;
+        line-height: 1;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .glyph {
+        display: inline-grid;
+        place-items: center;
+        flex: none;
+        width: 48px;
+        height: 48px;
+        border-radius: 3px;
+        background: var(--sign-ink);
+        color: var(--sign);
+      }
+
+      .glyph svg {
+        width: 78%;
+        height: 78%;
+      }
+
+      .board-head .glyph {
+        width: 44px;
+        height: 44px;
+        background: var(--ink);
+        color: var(--sunken);
+      }
+
+      .clock {
+        --tw: 30px;
+        --th: 48px;
+        display: flex;
+        gap: 3px;
+        color: var(--ink);
+      }
+
+      .cols,
+      .row {
+        display: grid;
+        grid-template-columns: auto auto auto auto;
+        grid-template-areas: "time name every status";
+        column-gap: var(--fg);
+        justify-content: start;
+      }
+
+      .cols {
+        padding: 10px 0 8px;
+        border-top: 2px solid var(--line-strong);
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+
+      .f-time {
+        grid-area: time;
+        width: calc(5 * var(--tw) + 4 * var(--tg));
+      }
+
+      .f-name {
+        grid-area: name;
+        width: calc(14 * var(--tw) + 13 * var(--tg));
+      }
+
+      .f-every {
+        grid-area: every;
+        width: calc(7 * var(--tw) + 6 * var(--tg));
+      }
+
+      .f-status {
+        grid-area: status;
+        width: calc(17 * var(--tw) + 16 * var(--tg));
+      }
+
+      .rows {
+        display: grid;
+        gap: 8px;
+        padding-bottom: 18px;
+      }
+
+      .row .field {
+        display: flex;
+        gap: var(--tg);
+        color: var(--ink);
+      }
+
+      .row .f-status {
+        color: var(--muted);
+      }
+
+      .row .f-status[data-tone="ok"] {
+        color: var(--success);
+      }
+
+      .row .f-status[data-tone="bad"] {
+        color: var(--danger);
+      }
+
+      .row .f-status[data-tone="warn"] {
+        color: var(--attention);
+      }
+
+      .row .f-status[data-tone="live"] {
+        color: var(--lamp);
+      }
+
+      /* One split-flap tile: static upper and lower halves, plus two leaves that fold during a flip. */
+      .t {
+        position: relative;
+        flex: none;
+        width: var(--tw);
+        height: var(--th);
+        perspective: calc(var(--th) * 6);
+        font-family: var(--mono);
+        font-weight: 700;
+        font-size: calc(var(--th) * 0.6);
+      }
+
+      .t > span {
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 50%;
+        overflow: hidden;
+        backface-visibility: hidden;
+        background: var(--raised);
+      }
+
+      .t > .u,
+      .t > .fu {
+        top: 0;
+        border-radius: 2px 2px 0 0;
+      }
+
+      .t > .l,
+      .t > .fl {
+        top: 50%;
+        border-radius: 0 0 2px 2px;
+        background: color-mix(in oklab, var(--raised) 84%, var(--sunken));
+      }
+
+      .t > span > b {
+        display: block;
+        height: var(--th);
+        line-height: var(--th);
+        padding-top: calc(var(--th) * 0.06);
+        text-align: center;
+        font-weight: inherit;
+      }
+
+      .t > .l > b,
+      .t > .fl > b {
+        margin-top: calc(var(--th) / -2);
+      }
+
+      /* At rest both leaves stand edge-on, so they draw nothing until a flip animates them. */
+      .t > .fu {
+        z-index: 2;
+        transform-origin: 50% 100%;
+        transform: rotateX(-90deg);
+      }
+
+      .t > .fl {
+        z-index: 2;
+        transform-origin: 50% 0;
+        transform: rotateX(90deg);
+      }
+
+      .t::after {
+        content: "";
+        position: absolute;
+        z-index: 3;
+        left: 0;
+        right: 0;
+        top: calc(50% - 1px);
+        height: 2px;
+        background: var(--sunken);
+      }
+
+      .t.colon > span {
+        background: transparent;
+      }
+
+      .t.colon::after {
+        display: none;
+      }
+
+      .board-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 24px;
+        margin: 0 -28px;
+        padding: 12px 28px;
+        border-top: 1px solid var(--line-strong);
+        font-size: 15px;
+        color: var(--muted);
+      }
+
+      .board-foot p {
+        margin: 0;
+      }
+
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 16px;
+      }
+
+      .approve {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        color: var(--attention);
+        font-weight: 600;
+      }
+
+      .approve[hidden] {
+        display: none;
+      }
+
+      button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+
+      .btn {
+        min-height: 36px;
+        padding: 6px 14px 4px;
+        border: 2px solid var(--line-strong);
+        border-radius: 3px;
+        background: transparent;
+        color: var(--ink);
+        font-size: 15px;
+        font-weight: 700;
+      }
+
+      .btn:hover {
+        border-color: var(--ink);
+      }
+
+      .btn.go {
+        border-color: var(--attention);
+        color: var(--attention);
+      }
+
+      .btn.go:hover {
+        background: var(--attention-soft);
+      }
+
+      .station,
+      .platforms,
+      .interchange,
+      .sign,
+      .wayout-sign {
+        color: var(--sign-ink);
+      }
+
+      .station :focus-visible,
+      .platforms :focus-visible,
+      .sign :focus-visible,
+      .wayout-sign :focus-visible {
+        outline-color: var(--sign-ink);
+      }
+
+      .platforms .btn {
+        border-color: var(--sign-line);
+        color: var(--sign-ink);
+      }
+
+      .platforms .btn:hover {
+        border-color: var(--sign-ink);
+      }
+
+      /* Station sign. */
+      .station {
+        position: relative;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 14px 40px;
+        margin-top: 16px;
+        padding: 30px 32px 22px;
+        background: var(--sign);
+        border-radius: 4px;
+      }
+
+      .station::before,
+      .interchange::before,
+      .sign::before,
+      .platforms::before,
+      .wayout-sign::before {
+        content: "";
+        position: absolute;
+        left: 12px;
+        right: 12px;
+        top: 12px;
+        height: 2px;
+        background: var(--sign-ink);
+        opacity: 0.85;
+      }
+
+      .station-name {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        margin: 0;
+        font-size: 68px;
+        line-height: 0.9;
+        font-weight: 800;
+        letter-spacing: -0.035em;
+      }
+
+      .station-name .bullet {
+        width: 68px;
+        height: 68px;
+      }
+
+      .station-name .bullet svg {
+        width: 64%;
+        height: 64%;
+      }
+
+      .bullet {
+        display: inline-grid;
+        place-items: center;
+        flex: none;
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: var(--sign-ink);
+        color: var(--sign);
+        font-family: var(--mono);
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1;
+      }
+
+      .station-text {
+        align-self: center;
+        max-width: 42ch;
+        margin: 0;
+        font-size: 25px;
+        line-height: 1.3;
+        font-weight: 600;
+        letter-spacing: -0.005em;
+      }
+
+      .interchange {
+        position: relative;
+        margin-top: 16px;
+        padding: 30px 32px 22px;
+        background: var(--sign);
+        border-radius: 4px;
+      }
+
+      .lines {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px 36px;
+      }
+
+      .lines dl {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        margin: 0;
+      }
+
+      .lines dt {
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--sign-muted);
+      }
+
+      .lines dd {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 0;
+      }
+
+      .lines ul {
+        display: contents;
+        list-style: none;
+      }
+
+      .route-bullet {
+        width: auto;
+        min-width: 34px;
+        padding: 0 9px;
+        border-radius: 17px;
+      }
+
+      .transfer {
+        display: inline-block;
+        padding: 6px 10px 4px;
+        border: 2px solid var(--sign-ink);
+        border-radius: 3px;
+        font-family: var(--mono);
+        font-size: 14px;
+        font-weight: 700;
+        line-height: 1.2;
+      }
+
+      .lines small {
+        flex-basis: 100%;
+        font-size: 15px;
+        color: var(--sign-muted);
+      }
+
+      /* Platform signs: install, save, run. */
+      .platforms {
+        position: relative;
+        display: grid;
+        grid-template-columns: 1fr 1.3fr 1fr;
+        margin: 16px 0 0;
+        padding: 28px 0 0;
+        list-style: none;
+        background: var(--sign);
+        border-radius: 4px;
+      }
+
+      .platforms li {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        grid-template-rows: auto 1fr;
+        column-gap: 16px;
+        padding: 4px 24px 20px;
+        min-width: 0;
+      }
+
+      .platforms li + li {
+        border-left: 1px solid var(--sign-line);
+      }
+
+      .platform-no {
+        grid-row: 1 / 3;
+        display: grid;
+        place-items: center;
+        width: 52px;
+        height: 52px;
+        border-radius: 3px;
+        background: var(--sign-ink);
+        color: var(--sign);
+        font-size: 34px;
+        font-weight: 800;
+        line-height: 1;
+        padding-top: 4px;
+      }
+
+      .platform-cmd {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        min-height: 36px;
+      }
+
+      .platform-cmd code {
+        font-size: 16px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .platform-note {
+        margin: 2px 0 0;
+        font-size: 15px;
+        line-height: 1.4;
+        color: var(--sign-muted);
+      }
+
+      .copy {
+        flex: none;
+        min-height: 30px;
+        padding: 3px 10px 1px;
+        font-size: 13px;
+      }
+
+      /* Along the line: a strip map down the left, one sign per stop. */
+      .line {
+        margin-top: 120px;
+      }
+
+      .line-head {
+        display: grid;
+        grid-template-columns: 72px 1fr;
+        align-items: end;
+      }
+
+      .line-head h2 {
+        grid-column: 2;
+        margin: 0;
+        font-size: 52px;
+        line-height: 1;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+      }
+
+      .line-head p {
+        grid-column: 2;
+        max-width: 52ch;
+        margin: 14px 0 0;
+        color: var(--muted);
+      }
+
+      .line-body {
+        display: grid;
+        grid-template-columns: 72px 1fr;
+        margin-top: 48px;
+      }
+
+      .route {
+        position: relative;
+      }
+
+      .route::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 22px;
+        width: 8px;
+        border-radius: 4px;
+        background: var(--lamp);
+      }
+
+      .here {
+        position: sticky;
+        top: 46vh;
+        z-index: 2;
+        display: block;
+        width: 40px;
+        height: 40px;
+        margin-top: -44px;
+        margin-left: 6px;
+        border-radius: 50%;
+        background: var(--ink);
+        box-shadow:
+          0 0 0 6px var(--page),
+          inset 0 0 0 9px var(--ink),
+          inset 0 0 0 40px var(--lamp);
+      }
+
+      .here span {
+        position: absolute;
+        left: 50%;
+        top: 46px;
+        transform: translateX(-50%);
+        padding: 3px 6px 1px;
+        border-radius: 2px;
+        background: var(--ink);
+        color: var(--page);
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .stops {
+        display: grid;
+        gap: 56px;
+        margin: 0;
+        padding: 0 0 8px;
+        list-style: none;
+      }
+
+      .stop {
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 0.78fr);
+        column-gap: 0;
+        max-width: 1100px;
+      }
+
+      .stop::before {
+        content: "";
+        position: absolute;
+        left: -62px;
+        top: 36px;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: var(--page);
+        border: 6px solid var(--ink);
+      }
+
+      .sign {
+        position: relative;
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        align-items: center;
+        gap: 22px;
+        padding: 30px 20px 18px 20px;
+        background: var(--sign);
+        border-radius: 4px 4px 0 0;
+      }
+
+      .sign .glyph {
+        width: 60px;
+        height: 60px;
+      }
+
+      .sign h3 {
+        margin: 0;
+        font-size: 44px;
+        line-height: 1;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        padding-top: 6px;
+      }
+
+      .sign .next {
+        display: grid;
+        place-items: center;
+        width: 52px;
+        height: 52px;
+        border-radius: 3px;
+        color: var(--sign-ink);
+      }
+
+      .sign .next:hover {
+        background: var(--sign-line);
+      }
+
+      .sign .next svg {
+        width: 44px;
+        height: 44px;
+        transform: rotate(90deg);
+      }
+
+      .sign .next.up svg {
+        transform: rotate(-90deg);
+      }
+
+      .plate {
+        display: contents;
+      }
+
+      .plate p {
+        grid-column: 1;
+        margin: 0;
+        padding: 22px 28px 26px 102px;
+        background: var(--plate);
+        border-radius: 0 0 0 4px;
+        max-width: none;
+      }
+
+      .plate p code {
+        color: var(--ink);
+      }
+
+      .plate .cmds {
+        grid-column: 2;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 10px;
+        margin: 0;
+        padding: 22px 24px 26px;
+        background: var(--plate);
+        border-left: 1px solid var(--line);
+        border-radius: 0 0 4px 0;
+        list-style: none;
+      }
+
+      .cmds li {
+        display: grid;
+        gap: 2px;
+      }
+
+      .cmds code {
+        display: block;
+        padding: 8px 12px 6px;
+        border-radius: 2px;
+        background: var(--sunken);
+        color: var(--ink);
+        font-size: 15px;
+        line-height: 1.45;
+        overflow-wrap: break-word;
+      }
+
+      /* Commands wrap between arguments, never inside a flag or a name. */
+      .cmds code span,
+      .platform-cmd code span {
+        white-space: nowrap;
+      }
+
+      .cmds li > span {
+        font-size: 14px;
+        color: var(--muted);
+      }
+
+      /* Way out. */
+      .wayout {
+        margin-top: 120px;
+        padding-bottom: 72px;
+      }
+
+      .wayout-sign {
+        position: relative;
+        display: grid;
+        grid-template-columns: auto auto 1fr;
+        align-items: center;
+        gap: 22px 28px;
+        padding: 34px 28px 28px;
+        background: var(--sign);
+        border-radius: 4px;
+      }
+
+      .wayout-sign h2 {
+        margin: 0;
+        font-size: 52px;
+        line-height: 1;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        padding-top: 6px;
+      }
+
+      .wayout-sign .arrow {
+        width: 56px;
+        height: 56px;
+        color: var(--sign-ink);
+      }
+
+      .wayout-links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 10px 28px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        font-size: 18px;
+        font-weight: 600;
+      }
+
+      .wayout-links a {
+        text-underline-offset: 4px;
+        text-decoration-thickness: 2px;
+      }
+
+      .fine {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px 24px;
+        margin: 18px 0 0;
+        font-size: 15px;
+        color: var(--muted);
+      }
+
+      .fine p {
+        margin: 0;
+      }
+
+      .all {
+        position: fixed;
+        right: 14px;
+        bottom: 14px;
+        z-index: 10;
+        padding: 6px 10px 4px;
+        border: 1px solid var(--line-strong);
+        border-radius: 3px;
+        background: var(--page);
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .all:hover {
+        color: var(--ink);
+      }
+
+      /* Medium screens: each board row takes two lines, status under the workflow. */
+      @media (max-width: 1179px) {
+        :root {
+          --tw: min(24px, calc((100vw - 2 * var(--pad) - 58px - 2 * var(--fg) - 25 * var(--tg)) / 26));
+          --th: calc(var(--tw) * 1.6);
+        }
+
+        .cols {
+          display: none;
+        }
+
+        .row {
+          grid-template-columns: auto auto auto;
+          grid-template-areas:
+            "time name every"
+            ". status status";
+          row-gap: 6px;
+          padding-bottom: 10px;
+          border-bottom: 1px solid var(--line);
+        }
+
+        .rows {
+          gap: 10px;
+          padding-top: 12px;
+          border-top: 2px solid var(--line-strong);
+        }
+
+        .row:last-child {
+          border-bottom: 0;
+        }
+
+        .station {
+          grid-template-columns: 1fr;
+        }
+
+        .platforms {
+          grid-template-columns: 1fr;
+        }
+
+        .platforms li + li {
+          border-left: 0;
+          border-top: 1px solid var(--sign-line);
+          padding-top: 20px;
+        }
+
+        .stop {
+          grid-template-columns: 1fr;
+        }
+
+        .plate p {
+          grid-column: 1;
+          border-radius: 0;
+        }
+
+        .plate .cmds {
+          grid-column: 1;
+          border-left: 0;
+          border-top: 1px solid var(--line);
+          border-radius: 0 0 4px 4px;
+          padding-left: 102px;
+        }
+
+        .wayout-sign {
+          grid-template-columns: auto auto;
+        }
+
+        .wayout-links {
+          grid-column: 1 / -1;
+          justify-content: flex-start;
+        }
+      }
+
+      /* Phones: the board keeps time, workflow and status. */
+      @media (max-width: 699px) {
+        :root {
+          --pad: 16px;
+          --fg: 10px;
+          --tw: min(22px, calc((100vw - 2 * var(--pad) - 26px - var(--fg) - 18 * var(--tg)) / 19));
+          --th: calc(var(--tw) * 1.62);
+        }
+
+        body {
+          font-size: 17px;
+        }
+
+        .operator {
+          height: 52px;
+        }
+
+        .board {
+          padding: 14px 12px 0;
+        }
+
+        .board-head h2 {
+          font-size: 24px;
+          gap: 10px;
+        }
+
+        .board-head .glyph {
+          width: 34px;
+          height: 34px;
+        }
+
+        .clock {
+          --tw: 22px;
+          --th: 36px;
+        }
+
+        .row {
+          grid-template-columns: auto auto;
+          grid-template-areas:
+            "time name"
+            "status status";
+        }
+
+        .f-every {
+          display: none !important;
+        }
+
+        /* A phone shows the next four rows; the screen-reader table keeps all six. */
+        .row:nth-child(n + 5) {
+          display: none;
+        }
+
+        .interchange {
+          padding: 28px 18px 20px;
+        }
+
+        .board-foot {
+          margin: 0 -12px;
+          padding: 12px;
+          font-size: 14px;
+        }
+
+        .station {
+          padding: 30px 18px 20px;
+          gap: 16px;
+        }
+
+        .station-name {
+          font-size: 56px;
+          gap: 14px;
+        }
+
+        .station-name .bullet {
+          width: 56px;
+          height: 56px;
+        }
+
+        .station-text {
+          font-size: 20px;
+        }
+
+        .lines {
+          gap: 14px;
+        }
+
+        .platforms li {
+          padding: 6px 18px 20px;
+        }
+
+        .platform-no {
+          width: 44px;
+          height: 44px;
+          font-size: 28px;
+        }
+
+        .platform-cmd {
+          flex-wrap: wrap;
+        }
+
+        .platform-cmd code {
+          font-size: 15px;
+          white-space: normal;
+        }
+
+        .line {
+          margin-top: 80px;
+        }
+
+        .line-head,
+        .line-body {
+          grid-template-columns: 34px 1fr;
+        }
+
+        .line-head h2 {
+          font-size: 38px;
+        }
+
+        .route::before {
+          left: 10px;
+          width: 6px;
+        }
+
+        .here {
+          width: 26px;
+          height: 26px;
+          margin-top: -34px;
+          margin-left: 0;
+          box-shadow:
+            0 0 0 4px var(--page),
+            inset 0 0 0 6px var(--ink),
+            inset 0 0 0 26px var(--lamp);
+        }
+
+        .here span {
+          display: none;
+        }
+
+        .stops {
+          gap: 40px;
+        }
+
+        .stop::before {
+          left: -32px;
+          top: 26px;
+          width: 22px;
+          height: 22px;
+          border-width: 5px;
+        }
+
+        .sign {
+          gap: 14px;
+          padding: 26px 12px 14px;
+        }
+
+        .sign .glyph {
+          width: 44px;
+          height: 44px;
+        }
+
+        .sign h3 {
+          font-size: 28px;
+        }
+
+        .sign .next {
+          width: 40px;
+          height: 40px;
+        }
+
+        .sign .next svg {
+          width: 32px;
+          height: 32px;
+        }
+
+        .plate p,
+        .plate .cmds {
+          padding: 18px 16px 20px;
+        }
+
+        .cmds code {
+          font-size: 14px;
+        }
+
+        .wayout {
+          margin-top: 80px;
+        }
+
+        .wayout-sign {
+          padding: 30px 18px 22px;
+        }
+
+        .wayout-sign h2 {
+          font-size: 40px;
+        }
+
+        .wayout-sign .arrow {
+          width: 44px;
+          height: 44px;
+        }
+
+        .all {
+          right: 10px;
+          bottom: 10px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .here {
+          position: static;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-mark" viewBox="0 0 40 40">
+          <path
+            d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3.5"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-arrow" viewBox="0 0 48 48">
+          <path d="M6 20h22.5l-8.5-8.5h9.5L41.5 24 29.5 36.5H20l8.5-8.5H6Z" fill="currentColor" />
+        </symbol>
+        <symbol id="i-train" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 6h18a5 5 0 0 1 5 5v19a4 4 0 0 1-4 4H14a4 4 0 0 1-4-4V11a5 5 0 0 1 5-5Z" />
+            <path d="M10 20h28" />
+            <path d="M17 34l-5 8M31 34l5 8" />
+          </g>
+          <circle cx="17" cy="27" r="2.4" fill="currentColor" />
+          <circle cx="31" cy="27" r="2.4" fill="currentColor" />
+        </symbol>
+        <symbol id="i-clock" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="24" cy="24" r="17" />
+            <path d="M24 13v11l7.5 5" />
+          </g>
+        </symbol>
+        <symbol id="i-retry" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M38.5 26A14.5 14.5 0 1 1 33 13.4" />
+            <path d="M35 5.5v9.5h-9.5" />
+          </g>
+        </symbol>
+        <symbol id="i-hand" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 25V11.5M23.5 23V8M29 23V9.5M34.5 25V14" />
+            <path d="M34.5 22v8.5c0 6.4-4.6 11-11 11h-.8c-3.6 0-6.4-1.6-8.4-4.4L8.5 29c-1.2-1.7-.8-3.9 1-4.9 1.6-.9 3.6-.4 4.7 1L18 29.5V24" />
+          </g>
+        </symbol>
+        <symbol id="i-umbrella" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 24C5 13.5 13.5 6 24 6s19 7.5 19 18c-2.5-2.6-5.6-2.6-8 0-2.5-2.6-5.6-2.6-8 0-2.5-2.6-5.6-2.6-8 0-2.5-2.6-5.6-2.6-8 0-2.5-2.6-5.6-2.6-8 0Z" />
+            <path d="M24 24v13a4.5 4.5 0 0 1-9 0" />
+          </g>
+        </symbol>
+        <symbol id="i-lock" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="10" y="21" width="28" height="21" rx="3" />
+            <path d="M16 21v-5a8 8 0 0 1 16 0v5" />
+            <path d="M24 29.5v5" />
+          </g>
+        </symbol>
+        <symbol id="i-screen" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="8" width="36" height="25" rx="2.5" />
+            <path d="M12.5 15.5h13M12.5 21h19M12.5 26.5h9" />
+            <path d="M17 41h14M24 33v8" />
+          </g>
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="24" cy="24" r="17" />
+            <path d="M24 22v11" />
+          </g>
+          <circle cx="24" cy="15.5" r="2.6" fill="currentColor" />
+        </symbol>
+        <symbol id="i-depot" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 21 24 8l18 13v20H6Z" />
+            <path d="M15 41V28h18v13M15 34h18" />
+          </g>
+        </symbol>
+        <symbol id="i-exit" viewBox="0 0 48 48">
+          <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 6h18v36H8Z" />
+            <path d="M21 24h21M35 17l7 7-7 7" />
+          </g>
+        </symbol>
+      </defs>
+    </svg>
+
+    <div class="wrap">
+      <header class="operator">
+        <h1>
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          loopy
+        </h1>
+        <a href="https://github.com/hatim-s/loopy">GitHub</a>
+      </header>
+
+      <main>
+        <section class="board" id="board" aria-labelledby="board-title">
+          <div class="board-head">
+            <h2 id="board-title">
+              <span class="glyph"><svg aria-hidden="true"><use href="#i-train" /></svg></span>
+              Departures
+            </h2>
+            <div class="clock" id="clock" aria-hidden="true"></div>
+          </div>
+          <div class="cols" aria-hidden="true">
+            <span class="f-time">TIME</span>
+            <span class="f-name">WORKFLOW</span>
+            <span class="f-every">EVERY</span>
+            <span class="f-status">STATUS</span>
+          </div>
+          <div class="rows" id="rows" aria-hidden="true"></div>
+          <table class="sr-only">
+            <caption>
+              Example departures board. Board time
+              <span id="sr-clock">05:31</span>.
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Time</th>
+                <th scope="col">Workflow</th>
+                <th scope="col">Every</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody id="sr-rows"></tbody>
+          </table>
+          <div class="board-foot">
+            <p>Example board for one laptop. The workflows are made up and the clock runs fast.</p>
+            <div class="controls">
+              <div class="approve" id="approve" hidden>
+                <span>inbox-digest is waiting for you.</span>
+                <button class="btn go" type="button" id="approve-btn">Approve</button>
+              </div>
+              <button class="btn" type="button" id="hold" aria-pressed="false">Hold board</button>
+            </div>
+            <p class="sr-only" id="announce" aria-live="polite"></p>
+          </div>
+        </section>
+
+        <section class="station" aria-label="About Loopy">
+          <p class="station-name">
+            <span class="bullet"><svg aria-hidden="true"><use href="#i-mark" /></svg></span>
+            loopy
+          </p>
+          <p class="station-text">
+            Runs your TypeScript workflows on your own machine, on a timetable if you like, and
+            records every step.
+          </p>
+        </section>
+
+        <h2 class="sr-only">Get started</h2>
+        <ol class="platforms">
+          <li>
+            <span class="platform-no" aria-label="Platform 1">1</span>
+            <div class="platform-cmd">
+              <code id="install">bun add -g loopy</code>
+              <button class="btn copy" type="button" data-copy="install">Copy</button>
+            </div>
+            <p class="platform-note">Needs Bun 1.4 or newer. Linux also needs bubblewrap.</p>
+          </li>
+          <li>
+            <span class="platform-no" aria-label="Platform 2">2</span>
+            <div class="platform-cmd">
+              <code>loopy save <span>morning-digest.loopy.ts</span></code>
+            </div>
+            <p class="platform-note">Compiles the file into a graph and saves it.</p>
+          </li>
+          <li>
+            <span class="platform-no" aria-label="Platform 3">3</span>
+            <div class="platform-cmd"><code>loopy run morning-digest</code></div>
+            <p class="platform-note">
+              Runs it by name from any directory. The run keeps the graph it started with.
+            </p>
+          </li>
+        </ol>
+
+        <section class="interchange" aria-label="Steps and agent CLIs">
+          <div class="lines">
+            <dl>
+              <dt>Steps</dt>
+              <dd>
+                <ul>
+                  <li class="bullet route-bullet">sh</li>
+                  <li class="bullet route-bullet">git</li>
+                  <li class="bullet route-bullet">fs</li>
+                  <li class="bullet route-bullet">text</li>
+                  <li class="bullet route-bullet">net</li>
+                  <li class="bullet route-bullet">archive</li>
+                  <li class="bullet route-bullet">code</li>
+                </ul>
+              </dd>
+            </dl>
+            <dl>
+              <dt>Change here for</dt>
+              <dd>
+                <ul>
+                  <li class="transfer">codex</li>
+                  <li class="transfer">claude</li>
+                  <li class="transfer">opencode</li>
+                  <li class="transfer">pi</li>
+                </ul>
+              </dd>
+            </dl>
+            <small>Command steps call the agent CLIs already on your machine.</small>
+          </div>
+        </section>
+
+        <section class="line" aria-labelledby="line-title">
+          <div class="line-head">
+            <h2 id="line-title">Along the line</h2>
+            <p>Each stop is one thing Loopy does for a workflow after you save it.</p>
+          </div>
+          <div class="line-body">
+            <div class="route" aria-hidden="true">
+              <span class="here"><span>You are here</span></span>
+            </div>
+            <ol class="stops">
+              <li class="stop" id="timetable">
+                <div class="sign">
+                  <span class="glyph"><svg aria-hidden="true"><use href="#i-clock" /></svg></span>
+                  <h3>Timetable</h3>
+                  <a class="next" href="#retries" aria-label="Next stop: Retries"
+                    ><svg aria-hidden="true"><use href="#i-arrow" /></svg
+                  ></a>
+                </div>
+                <div class="plate">
+                  <p>
+                    Put a saved workflow on cron, in your time zone. A slot that fires up to a minute
+                    late runs once. Older slots are skipped, so a laptop that slept through the night
+                    wakes up without a pile of runs.
+                  </p>
+                  <ul class="cmds">
+                    <li>
+                      <code
+                        ><span>loopy schedule morning-digest</span> <span>--cron '0 9 * * 1-5'</span>
+                        <span>--tz Asia/Kolkata</span></code
+                      >
+                    </li>
+                    <li>
+                      <code>loopy schedules</code>
+                      <span>Lists each schedule with its next slot and its failures.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+
+              <li class="stop" id="retries">
+                <div class="sign">
+                  <span class="glyph"><svg aria-hidden="true"><use href="#i-retry" /></svg></span>
+                  <h3>Retries</h3>
+                  <a class="next" href="#holds" aria-label="Next stop: Holds"
+                    ><svg aria-hidden="true"><use href="#i-arrow" /></svg
+                  ></a>
+                </div>
+                <div class="plate">
+                  <p>
+                    When a step fails, Loopy tries it again after 1 second, then 2, then 4, doubling
+                    up to a minute between tries. You choose how many attempts a step gets.
+                  </p>
+                  <ul class="cmds">
+                    <li>
+                      <code><span>retry: { attempts: 3,</span> <span>retryOnExit: true }</span></code>
+                      <span>Set on a step in your .loopy.ts file.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+
+              <li class="stop" id="holds">
+                <div class="sign">
+                  <span class="glyph"><svg aria-hidden="true"><use href="#i-hand" /></svg></span>
+                  <h3>Holds</h3>
+                  <a class="next" href="#lost-property" aria-label="Next stop: Lost property"
+                    ><svg aria-hidden="true"><use href="#i-arrow" /></svg
+                  ></a>
+                </div>
+                <div class="plate">
+                  <p>
+                    <code>wait</code> holds a run until a hook fires or someone approves it.
+                    <code>sleep</code> holds it for a set time. <code>loopy stop</code> pauses any run
+                    and <code>loopy resume</code> picks it up again, even after a restart.
+                  </p>
+                  <ul class="cmds">
+                    <li>
+                      <code>loopy hook &lt;run&gt; approve</code>
+                      <span>Answers a wait named approve.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+
+              <li class="stop" id="lost-property">
+                <div class="sign">
+                  <span class="glyph"><svg aria-hidden="true"><use href="#i-umbrella" /></svg></span>
+                  <h3>Lost property</h3>
+                  <a class="next" href="#secrets" aria-label="Next stop: Secrets"
+                    ><svg aria-hidden="true"><use href="#i-arrow" /></svg
+                  ></a>
+                </div>
+                <div class="plate">
+                  <p>
+                    If your machine crashes in the middle of a step, the daemon checks that step's
+                    execution receipt when it comes back. When the result is gone, Loopy marks the
+                    step uncertain. It never runs it a second time.
+                  </p>
+                  <ul class="cmds">
+                    <li>
+                      <code>loopy inspect &lt;run&gt; --result</code>
+                      <span>Shows the run's status and whether any step is uncertain.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+
+              <li class="stop" id="secrets">
+                <div class="sign">
+                  <span class="glyph"><svg aria-hidden="true"><use href="#i-lock" /></svg></span>
+                  <h3>Secrets</h3>
+                  <a class="next" href="#live-logs" aria-label="Next stop: Live logs"
+                    ><svg aria-hidden="true"><use href="#i-arrow" /></svg
+                  ></a>
+                </div>
+                <div class="plate">
+                  <p>
+                    Workflows run in a sandbox by default. Each one gets only the secrets it declares,
+                    from the daemon's vault, and the logs mask their values.
+                  </p>
+                  <ul class="cmds">
+                    <li>
+                      <code>loopy secrets set GH_TOKEN</code>
+                      <span>Asks for the value without echoing it.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+
+              <li class="stop" id="live-logs">
+                <div class="sign">
+                  <span class="glyph"><svg aria-hidden="true"><use href="#i-screen" /></svg></span>
+                  <h3>Live logs</h3>
+                  <a class="next" href="#information" aria-label="Next stop: Information"
+                    ><svg aria-hidden="true"><use href="#i-arrow" /></svg
+                  ></a>
+                </div>
+                <div class="plate">
+                  <p>Read stdout and stderr while the step is still running.</p>
+                  <ul class="cmds">
+                    <li><code>loopy logs &lt;run&gt; --follow</code></li>
+                  </ul>
+                </div>
+              </li>
+
+              <li class="stop" id="information">
+                <div class="sign">
+                  <span class="glyph"><svg aria-hidden="true"><use href="#i-info" /></svg></span>
+                  <h3>Information</h3>
+                  <a class="next" href="#depot" aria-label="Next stop: Depot"
+                    ><svg aria-hidden="true"><use href="#i-arrow" /></svg
+                  ></a>
+                </div>
+                <div class="plate">
+                  <p>
+                    The dashboard shows the source, the graph, each run with the revision it started
+                    on, every attempt, logs and schedules. It updates live.
+                  </p>
+                  <ul class="cmds">
+                    <li>
+                      <code>loopy ui</code>
+                      <span>Prints the dashboard address and starts the daemon if needed.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+
+              <li class="stop" id="depot">
+                <div class="sign">
+                  <span class="glyph"><svg aria-hidden="true"><use href="#i-depot" /></svg></span>
+                  <h3>Depot</h3>
+                  <a class="next" href="#wayout" aria-label="Next: Way out"
+                    ><svg aria-hidden="true"><use href="#i-arrow" /></svg
+                  ></a>
+                </div>
+                <div class="plate">
+                  <p>
+                    The daemon keeps the timetable and every record in SQLite on your machine. Register
+                    it with launchd on macOS or systemd on Linux and you never start it by hand.
+                  </p>
+                  <ul class="cmds">
+                    <li><code>loopy daemon install</code></li>
+                  </ul>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+      </main>
+
+      <footer class="wayout" id="wayout">
+        <div class="wayout-sign">
+          <span class="glyph"><svg aria-hidden="true"><use href="#i-exit" /></svg></span>
+          <h2>Way out</h2>
+          <ul class="wayout-links">
+            <li><a href="https://github.com/hatim-s/loopy">Source on GitHub</a></li>
+            <li><a href="#board">Back to the board</a></li>
+          </ul>
+        </div>
+        <div class="fine">
+          <p>Apache-2.0. Install with <code>bun add -g loopy</code>.</p>
+          <p>The board, workflow names and times on this page are examples.</p>
+        </div>
+      </footer>
+    </div>
+
+    <a class="all" href="../index.html">All directions</a>
+
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const still = params.has("still") || reduced;
+
+        // The flap drum. A tile turns through these in order until it reaches its target.
+        const DRUM = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:-.";
+        const DIGITS = "0123456789";
+        const STEP = 64;
+        const FIELDS = [
+          ["time", 5],
+          ["name", 14],
+          ["every", 7],
+          ["status", 17],
+        ];
+
+        function el(tag, cls) {
+          const node = document.createElement(tag);
+          if (cls) {
+            node.className = cls;
+          }
+          return node;
+        }
+
+        // One shared ticker turns every moving tile by one flap per STEP. Timers, not animation
+        // events, drive the sequence, so the board keeps its pace even when frames are dropped.
+        const moving = new Set();
+        let ticker = 0;
+
+        function tick() {
+          const now = performance.now();
+          for (const tile of moving) {
+            if (now >= tile.wake) {
+              tile.step();
+            }
+          }
+          if (moving.size === 0) {
+            clearInterval(ticker);
+            ticker = 0;
+          }
+        }
+
+        class Tile {
+          constructor(drum) {
+            this.drum = drum;
+            this.ch = " ";
+            this.target = " ";
+            this.wake = 0;
+            this.landing = null;
+            this.node = el("span", "t");
+            this.halves = {};
+            for (const part of ["u", "l", "fu", "fl"]) {
+              const half = el("span", part);
+              const glyph = el("b");
+              glyph.textContent = " ";
+              half.append(glyph);
+              this.node.append(half);
+              this.halves[part] = { half, glyph };
+            }
+          }
+
+          paint(ch) {
+            this.ch = ch;
+            this.target = ch;
+            this.halves.u.glyph.textContent = ch;
+            this.halves.l.glyph.textContent = ch;
+          }
+
+          set(target, delay) {
+            this.target = target;
+            if (still) {
+              this.paint(target);
+              return;
+            }
+            if (moving.has(this) || this.ch === target) {
+              return;
+            }
+            this.wake = performance.now() + delay;
+            moving.add(this);
+            if (!ticker) {
+              ticker = setInterval(tick, STEP);
+            }
+          }
+
+          step() {
+            const { u, l, fu, fl } = this.halves;
+            // The lower half catches up with the flap that landed on the previous tick.
+            l.glyph.textContent = this.ch;
+            if (this.ch === this.target) {
+              this.landing?.cancel();
+              this.landing = null;
+              moving.delete(this);
+              return;
+            }
+            const prev = this.ch;
+            const next = this.drum[(this.drum.indexOf(prev) + 1) % this.drum.length];
+            this.ch = next;
+            u.glyph.textContent = next;
+            fu.glyph.textContent = prev;
+            fl.glyph.textContent = next;
+            fu.half.animate([{ transform: "rotateX(0deg)" }, { transform: "rotateX(-90deg)" }], {
+              duration: STEP / 2,
+              easing: "ease-in",
+            });
+            this.landing?.cancel();
+            this.landing = fl.half.animate(
+              [{ transform: "rotateX(90deg)" }, { transform: "rotateX(0deg)" }],
+              { delay: STEP / 2, duration: STEP / 2, easing: "ease-out", fill: "both" },
+            );
+          }
+        }
+
+        // Board rows. Example data only.
+        const R = (time, name, every, status, tone) => ({ time, name, every, status, tone });
+        const INITIAL = [
+          R("00:00", "rotate-logs", "daily", "departed", "ok"),
+          R("01:00", "nightly-backup", "daily", "on time", ""),
+          R("03:00", "deps-audit", "daily", "on time", ""),
+          R("04:00", "prune-branches", "daily", "on time", ""),
+          R("05:30", "inbox-digest", "daily", "on time", ""),
+          R("09:00", "morning-digest", "mon-fri", "on time", ""),
+        ];
+        const STILL = [
+          R("01:00", "nightly-backup", "daily", "departed", "ok"),
+          R("03:00", "deps-audit", "daily", "departed 3 tries", "ok"),
+          R("04:00", "prune-branches", "daily", "failed see logs", "bad"),
+          R("05:30", "inbox-digest", "daily", "awaiting approval", "warn"),
+          R("09:00", "morning-digest", "mon-fri", "on time", ""),
+          R("17:00", "weekly-report", "fridays", "on time", ""),
+        ];
+
+        // Each step sets the clock, changes the board, then holds for `hold` milliseconds.
+        const SCRIPT = [
+          { clock: "00:58", hold: 2400, reset: true },
+          { clock: "01:00", hold: 2600, set: ["nightly-backup", "now running", "live"] },
+          { clock: "01:03", hold: 2600, set: ["nightly-backup", "departed", "ok"] },
+          { clock: "01:04", hold: 4200, shift: R("17:00", "weekly-report", "fridays", "on time", "") },
+          { clock: "03:00", hold: 2400, set: ["deps-audit", "now running", "live"] },
+          { clock: "03:01", hold: 3000, set: ["deps-audit", "retry 2 of 3", "warn"] },
+          { clock: "03:03", hold: 3000, set: ["deps-audit", "retry 3 of 3", "warn"] },
+          { clock: "03:06", hold: 3000, set: ["deps-audit", "departed 3 tries", "ok"] },
+          { clock: "04:00", hold: 2400, set: ["prune-branches", "now running", "live"] },
+          { clock: "04:01", hold: 3600, set: ["prune-branches", "failed see logs", "bad"] },
+          { clock: "04:02", hold: 4200, shift: R("00:00", "rotate-logs", "daily", "on time", "") },
+          { clock: "05:30", hold: 2400, set: ["inbox-digest", "now running", "live"] },
+          { clock: "05:31", hold: 6500, set: ["inbox-digest", "awaiting approval", "warn"], ask: true },
+          { clock: "09:00", hold: 2600, set: ["morning-digest", "now running", "live"] },
+          { clock: "09:04", hold: 6000, set: ["morning-digest", "departed", "ok"] },
+        ];
+
+        const rowsEl = document.getElementById("rows");
+        const clockEl = document.getElementById("clock");
+        const srRows = document.getElementById("sr-rows");
+        const srClock = document.getElementById("sr-clock");
+        const announce = document.getElementById("announce");
+        const approveBox = document.getElementById("approve");
+        const approveBtn = document.getElementById("approve-btn");
+        const holdBtn = document.getElementById("hold");
+
+        const board = [];
+        let rows = [];
+
+        for (let r = 0; r < 6; r++) {
+          const rowEl = el("div", "row");
+          const fields = {};
+          for (const [key, size] of FIELDS) {
+            const fieldEl = el("span", `field f-${key}`);
+            const tiles = [];
+            for (let k = 0; k < size; k++) {
+              const tile = new Tile(DRUM);
+              tiles.push(tile);
+              fieldEl.append(tile.node);
+            }
+            rowEl.append(fieldEl);
+            fields[key] = { el: fieldEl, tiles };
+          }
+          rowsEl.append(rowEl);
+          board.push(fields);
+        }
+
+        const clockTiles = [];
+        for (let k = 0; k < 5; k++) {
+          const tile = new Tile(k === 2 ? ":" : DIGITS);
+          if (k === 2) {
+            tile.node.classList.add("colon");
+            tile.paint(":");
+          } else {
+            tile.paint("0");
+          }
+          clockTiles.push(tile);
+          clockEl.append(tile.node);
+        }
+
+        function setClock(text) {
+          srClock.textContent = text;
+          [...text].forEach((ch, k) => {
+            if (k !== 2) {
+              clockTiles[k].set(ch, k * 40);
+            }
+          });
+        }
+
+        function paintRow(r, row, stagger) {
+          const fields = board[r];
+          let column = 0;
+          for (const [key, size] of FIELDS) {
+            const text = String(row[key]).toUpperCase().padEnd(size, " ").slice(0, size);
+            fields[key].tiles.forEach((tile, k) => {
+              const delay = stagger ? r * 80 + (column + k) * 14 + Math.random() * 70 : Math.random() * 90;
+              tile.set(text[k], delay);
+            });
+            column += size;
+          }
+          fields.status.el.dataset.tone = row.tone;
+        }
+
+        function syncTable() {
+          srRows.replaceChildren(
+            ...rows.map((row) => {
+              const tr = el("tr");
+              for (const value of [row.time, row.name, row.every, row.status]) {
+                const td = el("td");
+                td.textContent = value;
+                tr.append(td);
+              }
+              return tr;
+            }),
+          );
+        }
+
+        function showBoard(next, stagger) {
+          rows = next.map((row) => ({ ...row }));
+          rows.forEach((row, r) => paintRow(r, row, stagger));
+          syncTable();
+        }
+
+        function setStatus(name, status, tone) {
+          const r = rows.findIndex((row) => row.name === name);
+          if (r < 0) {
+            return;
+          }
+          rows[r] = { ...rows[r], status, tone };
+          paintRow(r, rows[r], false);
+          syncTable();
+        }
+
+        let waiting = false;
+
+        function askApproval(on) {
+          waiting = on;
+          approveBox.hidden = !on;
+          approveBtn.disabled = false;
+        }
+
+        approveBtn.addEventListener("click", () => {
+          if (!waiting) {
+            return;
+          }
+          askApproval(false);
+          announce.textContent =
+            "Approved inbox-digest. On the command line this is loopy hook <run> approve.";
+          setStatus("inbox-digest", "now running", "live");
+          setTimeout(() => {
+            setStatus("inbox-digest", "departed", "ok");
+            announce.textContent = "inbox-digest departed.";
+          }, still ? 0 : 2600);
+        });
+
+        // A timer that only counts down while the board is not held and the tab is visible.
+        let held = false;
+        function wait(ms) {
+          return new Promise((resolve) => {
+            let left = ms;
+            const tick = () => {
+              if (!held && !document.hidden) {
+                left -= 100;
+              }
+              if (left <= 0) {
+                resolve();
+              } else {
+                setTimeout(tick, 100);
+              }
+            };
+            setTimeout(tick, 100);
+          });
+        }
+
+        holdBtn.addEventListener("click", () => {
+          held = !held;
+          holdBtn.setAttribute("aria-pressed", String(held));
+          holdBtn.textContent = held ? "Resume board" : "Hold board";
+        });
+
+        async function play() {
+          let first = true;
+          while (true) {
+            for (const step of SCRIPT) {
+              setClock(step.clock);
+              if (step.reset) {
+                askApproval(false);
+                showBoard(INITIAL, true);
+                if (first) {
+                  first = false;
+                  await wait(1200);
+                }
+              } else if (step.shift) {
+                showBoard([...rows.slice(1), step.shift], false);
+              } else if (step.set) {
+                const [name, status, tone] = step.set;
+                setStatus(name, status, tone);
+                if (step.ask) {
+                  askApproval(true);
+                }
+              }
+              await wait(step.hold);
+            }
+          }
+        }
+
+        if (still) {
+          holdBtn.hidden = true;
+          setClock("05:31");
+          showBoard(STILL, false);
+          askApproval(true);
+        } else {
+          const start = () => play();
+          if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(start, start);
+          } else {
+            start();
+          }
+        }
+
+        // Copy the install line. Clipboard access can fail on file:// pages, so fall back to a selection.
+        for (const button of document.querySelectorAll("[data-copy]")) {
+          button.addEventListener("click", async () => {
+            const text = document.getElementById(button.dataset.copy).textContent;
+            try {
+              await navigator.clipboard.writeText(text);
+            } catch {
+              const area = el("textarea");
+              area.value = text;
+              area.style.position = "fixed";
+              area.style.opacity = "0";
+              document.body.append(area);
+              area.select();
+              document.execCommand("copy");
+              area.remove();
+            }
+            button.textContent = "Copied";
+            setTimeout(() => {
+              button.textContent = "Copy";
+            }, 1600);
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

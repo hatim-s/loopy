@@ -1,0 +1,1435 @@
+<!doctype html>
+<html lang="en" data-palette="paper" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy trace</title>
+    <meta
+      name="description"
+      content="Loopy runs TypeScript workflows on your machine. Save a workflow once, run it by name, and the local daemon records every step."
+    />
+    <script>
+      // Pick the theme before first paint: ?theme= for screenshots, then the visitor's choice, then light.
+      (() => {
+        let theme = new URLSearchParams(location.search).get("theme");
+
+        if (theme !== "light" && theme !== "dark") {
+          try {
+            theme = localStorage.getItem("loopy-trace-theme");
+          } catch {
+            theme = null;
+          }
+        }
+
+        document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@200..700&family=Geist+Mono:wght@400;500&display=swap"
+    />
+    <style id="palette">
+      /* Copied from ../palettes.css so this file opens on its own. */
+      /*
+       * Loopy palettes, written in the dashboard's own token names (apps/dashboard/src/style.css).
+       * Every landing prototype reads these, and the same block can replace the dashboard's :root
+       * tokens unchanged. Each value is light-dark(light, dark): the system setting picks one, and
+       * data-theme="light" or "dark" on <html> forces it.
+       *
+       * All three keep the same brand blue family and the same status hues (green done, coral failed,
+       * amber held on a person or a clock). They differ in the temperature of the neutrals.
+       *   slate  cool blue-grey. The current dashboard, unchanged.
+       *   dusk   neutrals pulled toward indigo, a softer periwinkle lamp.
+       *   paper  near-neutral grey with a trace of green, a deeper ink blue.
+       */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root,
+      :root[data-palette="slate"] {
+        --page: light-dark(#f7f8fa, #0e1116);
+        --panel: light-dark(#ffffff, #13171d);
+        --sunken: light-dark(#f3f5f8, #0f1318);
+        --raised: light-dark(#eceff3, #1b2129);
+        --hover: light-dark(#f5f7f9, #171c23);
+        --selected: light-dark(rgb(67 96 230 / 0.07), rgb(143 168 255 / 0.08));
+        --ink: light-dark(#14181e, #e8ecf1);
+        --muted: light-dark(#5b6673, #98a2ae);
+        --faint: light-dark(#6a7480, #7d8793);
+        --line: light-dark(#e6e9ee, #222a33);
+        --line-strong: light-dark(#cfd6df, #303a46);
+        --track: light-dark(#838d99, #5a6573);
+        --grid: light-dark(#d3d9e1, #262d36);
+        --active: light-dark(#3653dc, #8fa8ff);
+        --lamp: light-dark(#4360e6, #8fa8ff);
+        --lamp-strong: light-dark(#2f4bd1, #b7c6ff);
+        --success: light-dark(#16774a, #5cd39b);
+        --danger: light-dark(#c43a2f, #f2877e);
+        --attention: light-dark(#8a5d00, #f0c46c);
+        --neutral: light-dark(#5f6975, #8e98a4);
+        --success-soft: light-dark(rgb(22 119 74 / 0.09), rgb(92 211 155 / 0.12));
+        --danger-soft: light-dark(rgb(196 58 47 / 0.08), rgb(242 135 126 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 196 108 / 0.13));
+        --active-soft: light-dark(rgb(67 96 230 / 0.1), rgb(143 168 255 / 0.13));
+        --neutral-soft: light-dark(rgb(95 105 117 / 0.09), rgb(142 152 164 / 0.14));
+        --chart-ok: light-dark(#7bbf9c, #3f8f6b);
+        --chart-bad: light-dark(#d4483c, #f2877e);
+        --chart-cancel: light-dark(#aab3be, #5d6672);
+        --chart-live: light-dark(#4360e6, #8fa8ff);
+        --shadow: 0 14px 36px -17px light-dark(rgb(21 25 31 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(21 25 31 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(21 25 31 / 0.04), rgb(255 255 255 / 0.02));
+      }
+
+      :root[data-palette="dusk"] {
+        --page: light-dark(#f6f6fa, #131726);
+        --panel: light-dark(#ffffff, #181d2f);
+        --sunken: light-dark(#f1f1f7, #10131f);
+        --raised: light-dark(#e9eaf3, #222840);
+        --hover: light-dark(#f3f3f9, #1c2135);
+        --selected: light-dark(rgb(84 94 224 / 0.07), rgb(163 173 247 / 0.09));
+        --ink: light-dark(#161a2b, #e7e8f1);
+        --muted: light-dark(#5a5f78, #a0a5bd);
+        --faint: light-dark(#6b7089, #81869f);
+        --line: light-dark(#e5e6ef, #252b42);
+        --line-strong: light-dark(#cdd0e0, #343b57);
+        --track: light-dark(#858aa3, #5d6482);
+        --grid: light-dark(#d5d8e6, #282e47);
+        --active: light-dark(#4b54d6, #a3adf7);
+        --lamp: light-dark(#545ee0, #a3adf7);
+        --lamp-strong: light-dark(#3c45c4, #c5cbfb);
+        --success: light-dark(#1d7a52, #7dd3a6);
+        --danger: light-dark(#c2413a, #f0948a);
+        --attention: light-dark(#8a5c00, #f0c67e);
+        --neutral: light-dark(#61667d, #9298b0);
+        --success-soft: light-dark(rgb(29 122 82 / 0.09), rgb(125 211 166 / 0.12));
+        --danger-soft: light-dark(rgb(194 65 58 / 0.08), rgb(240 148 138 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 198 126 / 0.13));
+        --active-soft: light-dark(rgb(84 94 224 / 0.1), rgb(163 173 247 / 0.13));
+        --neutral-soft: light-dark(rgb(97 102 125 / 0.09), rgb(146 152 176 / 0.14));
+        --chart-ok: light-dark(#7cc19f, #4f9a78);
+        --chart-bad: light-dark(#d24b42, #f0948a);
+        --chart-cancel: light-dark(#adb1c4, #5f6580);
+        --chart-live: light-dark(#545ee0, #a3adf7);
+        --shadow: 0 14px 36px -17px light-dark(rgb(22 26 43 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(22 26 43 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(22 26 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+
+      :root[data-palette="paper"] {
+        --page: light-dark(#eef0ee, #121416);
+        --panel: light-dark(#fafbfa, #171a1d);
+        --sunken: light-dark(#e7e9e6, #0f1113);
+        --raised: light-dark(#e2e5e1, #20242a);
+        --hover: light-dark(#f3f4f2, #1a1e22);
+        --selected: light-dark(rgb(58 85 200 / 0.07), rgb(154 170 240 / 0.08));
+        --ink: light-dark(#191f2b, #e8eae7);
+        --muted: light-dark(#586170, #9ca3aa);
+        --faint: light-dark(#666e7b, #7f868e);
+        --line: light-dark(#dadeda, #23282d);
+        --line-strong: light-dark(#c4c9c4, #323940);
+        --track: light-dark(#868d97, #5c636b);
+        --grid: light-dark(#d0d4cf, #262b30);
+        --active: light-dark(#2f4bbf, #9aaaf0);
+        --lamp: light-dark(#3a55c8, #9aaaf0);
+        --lamp-strong: light-dark(#2a43aa, #bcc7f6);
+        --success: light-dark(#24704b, #6fcf9a);
+        --danger: light-dark(#b9433a, #ee8a80);
+        --attention: light-dark(#855c00, #e9c06f);
+        --neutral: light-dark(#5d6570, #8f969d);
+        --success-soft: light-dark(rgb(36 112 75 / 0.09), rgb(111 207 154 / 0.12));
+        --danger-soft: light-dark(rgb(185 67 58 / 0.08), rgb(238 138 128 / 0.13));
+        --attention-soft: light-dark(rgb(160 112 0 / 0.1), rgb(233 192 111 / 0.13));
+        --active-soft: light-dark(rgb(58 85 200 / 0.1), rgb(154 170 240 / 0.13));
+        --neutral-soft: light-dark(rgb(93 101 112 / 0.09), rgb(143 150 157 / 0.14));
+        --chart-ok: light-dark(#7db89a, #3f8a66);
+        --chart-bad: light-dark(#c9493f, #ee8a80);
+        --chart-cancel: light-dark(#adb3b0, #5c636b);
+        --chart-live: light-dark(#3a55c8, #9aaaf0);
+        --shadow: 0 14px 36px -17px light-dark(rgb(25 31 43 / 0.28), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(25 31 43 / 0.2), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(25 31 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+    <style>
+      :root {
+        --sans: "Geist", "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+        --mono: "Geist Mono", "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+        --gutter: clamp(16px, 4vw, 56px);
+        --cols: 24px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font: 400 16px / 1.6 var(--sans);
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      ::selection {
+        background: var(--active-soft);
+      }
+
+      a {
+        color: inherit;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--lamp);
+        outline-offset: 3px;
+        border-radius: 3px;
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      ol {
+        margin: 0;
+      }
+
+      code {
+        font-family: var(--mono);
+        font-size: 0.875em;
+      }
+
+      .wrap {
+        max-width: 1360px;
+        margin: 0 auto;
+        padding-inline: var(--gutter);
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        column-gap: var(--cols);
+      }
+
+      /* Top bar */
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 72px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 17px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        text-decoration: none;
+      }
+
+      .brand svg {
+        width: 24px;
+        height: 24px;
+        color: var(--lamp);
+      }
+
+      .top-links {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .top-links a {
+        padding: 6px 10px;
+        color: var(--muted);
+        text-decoration: none;
+        font-size: 14px;
+      }
+
+      .top-links a:hover {
+        color: var(--ink);
+      }
+
+      .theme {
+        display: inline-grid;
+        place-items: center;
+        width: 34px;
+        height: 34px;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+      }
+
+      .theme:hover {
+        color: var(--ink);
+        background: var(--raised);
+      }
+
+      .theme svg {
+        width: 16px;
+        height: 16px;
+      }
+
+      /* Hero */
+      .hero-head {
+        align-items: end;
+        padding-block: clamp(28px, 6vh, 72px) clamp(28px, 4.5vh, 48px);
+        row-gap: 28px;
+      }
+
+      h1 {
+        grid-column: 1 / span 8;
+        font-weight: 250;
+        font-size: clamp(46px, 7.2vw, 106px);
+        line-height: 0.98;
+        letter-spacing: -0.045em;
+      }
+
+      .lede {
+        grid-column: 9 / span 4;
+        padding-bottom: 6px;
+      }
+
+      .lede p {
+        color: var(--muted);
+        font-size: 17px;
+        line-height: 1.55;
+        max-width: 40ch;
+        margin-bottom: 22px;
+      }
+
+      .install {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        max-width: 400px;
+        padding: 8px 8px 8px 14px;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        background: var(--panel);
+        font: 14px / 1.4 var(--mono);
+      }
+
+      .install .p {
+        color: var(--faint);
+        user-select: none;
+      }
+
+      .btn {
+        flex-shrink: 0;
+        height: 30px;
+        padding: 0 12px;
+        border: 1px solid var(--line-strong);
+        border-radius: 5px;
+        background: transparent;
+        color: var(--ink);
+        font: 500 13px / 1 var(--sans);
+        cursor: pointer;
+      }
+
+      .btn:hover {
+        background: var(--raised);
+      }
+
+      /* The plotted sheet */
+      .sheet {
+        position: relative;
+        height: clamp(400px, calc(100svh - 430px), 720px);
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 3px;
+        overflow: hidden;
+      }
+
+      .sheet canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        cursor: crosshair;
+        touch-action: manipulation;
+        transition: opacity 1.2s ease;
+      }
+
+      .plotlog {
+        position: absolute;
+        top: 18px;
+        left: 20px;
+        padding: 0;
+        list-style: none;
+        font: 12px / 1.8 var(--mono);
+        color: var(--faint);
+        pointer-events: none;
+      }
+
+      .plotlog li {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        white-space: nowrap;
+      }
+
+      .plotlog li:nth-child(n + 2) {
+        opacity: 0.75;
+      }
+
+      .plotlog .slug {
+        color: var(--muted);
+        min-width: 15ch;
+      }
+
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--track);
+        flex-shrink: 0;
+      }
+
+      .dot.succeeded {
+        background: var(--ink);
+        opacity: 0.55;
+      }
+
+      .dot.running {
+        background: var(--lamp);
+      }
+
+      .dot.failed {
+        background: var(--danger);
+      }
+
+      .dot.waiting {
+        background: transparent;
+        box-shadow: inset 0 0 0 1.5px var(--attention);
+      }
+
+      .caption {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 28px;
+        padding-top: 14px;
+        font: 12px / 1.6 var(--mono);
+        color: var(--faint);
+      }
+
+      .caption .label {
+        flex: 1 1 320px;
+        max-width: 72ch;
+      }
+
+      .caption-end {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 24px;
+      }
+
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 16px;
+        padding: 0;
+        list-style: none;
+      }
+
+      .legend li {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      /* Notes on control flow */
+      .notes {
+        padding-top: clamp(96px, 15vh, 168px);
+      }
+
+      .notes > h2,
+      .record h2 {
+        font-weight: 300;
+        font-size: clamp(30px, 3.6vw, 48px);
+        line-height: 1.08;
+        letter-spacing: -0.03em;
+        max-width: 18ch;
+      }
+
+      .notes > h2 {
+        margin-bottom: clamp(40px, 7vh, 80px);
+      }
+
+      .note {
+        align-items: start;
+        padding-block: clamp(28px, 5vh, 52px);
+      }
+
+      .fig {
+        grid-column: 1 / span 4;
+        width: 100%;
+        max-width: 280px;
+        height: auto;
+        color: var(--ink);
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.1;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        overflow: visible;
+      }
+
+      .fig .faint {
+        opacity: 0.32;
+      }
+
+      .fig .ok {
+        fill: var(--success);
+        stroke: none;
+      }
+
+      .fig .bad {
+        fill: var(--danger);
+        stroke: none;
+      }
+
+      .fig .held {
+        fill: var(--attention);
+        stroke: none;
+      }
+
+      .fig .ring {
+        stroke: var(--attention);
+        opacity: 0.45;
+      }
+
+      .fig .lamp {
+        stroke: var(--lamp);
+        stroke-width: 1.6;
+      }
+
+      .fig .lampdot {
+        fill: var(--lamp);
+        stroke: none;
+      }
+
+      .fig .ink {
+        fill: currentColor;
+        stroke: none;
+      }
+
+      .fig text {
+        fill: var(--faint);
+        stroke: none;
+        font: 11px var(--mono);
+      }
+
+      .note .text {
+        grid-column: 6 / span 6;
+        padding-top: 18px;
+      }
+
+      .note h3 {
+        font-weight: 400;
+        font-size: 22px;
+        line-height: 1.3;
+        letter-spacing: -0.012em;
+        margin-bottom: 10px;
+      }
+
+      .note p {
+        color: var(--muted);
+        max-width: 52ch;
+      }
+
+      .note p code,
+      .record p code {
+        color: var(--ink);
+      }
+
+      /* Commands and local facts */
+      .record {
+        padding-block: clamp(96px, 15vh, 168px) clamp(72px, 10vh, 120px);
+        row-gap: 40px;
+      }
+
+      .record .intro {
+        grid-column: 1 / span 4;
+      }
+
+      .record .intro p {
+        margin-top: 20px;
+        color: var(--muted);
+        max-width: 40ch;
+      }
+
+      .cmds {
+        grid-column: 6 / span 7;
+        padding: 0;
+        list-style: none;
+      }
+
+      .cmds li {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+        gap: 6px 24px;
+        padding: 13px 0;
+        border-top: 1px solid var(--line);
+      }
+
+      .cmds li:last-child {
+        border-bottom: 1px solid var(--line);
+      }
+
+      .cmds code {
+        font-size: 13.5px;
+        color: var(--ink);
+        overflow-wrap: anywhere;
+      }
+
+      .cmds span {
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .local {
+        grid-column: 6 / span 7;
+        color: var(--muted);
+        max-width: 62ch;
+      }
+
+      .local code {
+        color: var(--ink);
+      }
+
+      footer {
+        border-top: 1px solid var(--line);
+      }
+
+      .foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 28px;
+        padding-block: 28px 72px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+
+      .foot .brand {
+        color: var(--ink);
+        margin-right: auto;
+      }
+
+      .foot a {
+        color: var(--muted);
+      }
+
+      .foot a:hover {
+        color: var(--ink);
+      }
+
+      .proto-back {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        z-index: 10;
+        padding: 6px 12px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--panel);
+        color: var(--muted);
+        font-size: 12px;
+        text-decoration: none;
+      }
+
+      .proto-back:hover {
+        color: var(--ink);
+      }
+
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      @media (max-width: 960px) {
+        h1,
+        .lede,
+        .record .intro,
+        .cmds,
+        .local {
+          grid-column: 1 / -1;
+        }
+
+        .lede p {
+          font-size: 16px;
+        }
+
+        .note .text {
+          grid-column: 6 / -1;
+          padding-top: 4px;
+        }
+      }
+
+      @media (max-width: 1100px) {
+        .plotlog {
+          display: none;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .sheet {
+          height: 320px;
+        }
+
+        .notes {
+          padding-top: 96px;
+        }
+
+        .note {
+          row-gap: 14px;
+          padding-block: 32px;
+        }
+
+        .record {
+          padding-block: 96px 72px;
+        }
+
+        .fig {
+          grid-column: 1 / -1;
+          max-width: 220px;
+        }
+
+        .note .text {
+          grid-column: 1 / -1;
+          padding-top: 0;
+        }
+
+        .cmds li {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .top-links a.anchor {
+          display: none;
+        }
+
+        .install {
+          max-width: none;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .sheet canvas {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <a class="brand" href="#top" aria-label="Loopy home">
+          <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <path
+              d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+              stroke="currentColor"
+              stroke-width="3.5"
+              stroke-linejoin="round"
+            />
+          </svg>
+          loopy
+        </a>
+        <nav class="top-links" aria-label="Main">
+          <a class="anchor" href="#notes">How runs move</a>
+          <a class="anchor" href="#record">Commands</a>
+          <a class="gh" href="https://github.com/hatim-s/loopy">GitHub</a>
+          <button class="theme" type="button" id="theme" aria-label="Switch to dark theme">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5" />
+              <path d="M8 1.75a6.25 6.25 0 0 1 0 12.5Z" fill="currentColor" />
+            </svg>
+          </button>
+        </nav>
+      </header>
+    </div>
+
+    <main id="top">
+      <section class="wrap" aria-labelledby="hero-h">
+        <div class="grid hero-head">
+          <h1 id="hero-h">Every run leaves<br />a trace.</h1>
+          <div class="lede">
+            <p>
+              Save a TypeScript workflow once and run it by name from any directory. A local daemon
+              records every step in SQLite, so each run leaves a record you can read.
+            </p>
+            <div class="install">
+              <span><span class="p">$ </span>bun add -g loopy</span>
+              <button class="btn" type="button" id="copy" data-text="bun add -g loopy">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <figure style="margin: 0">
+          <div class="sheet" id="sheet">
+            <canvas
+              id="plot"
+              role="img"
+              aria-label="A pen plotter draws one loop for each run of example workflows. Most loops are faint ink for runs that succeeded. A few stop early in red for failures or end in an amber dot for runs waiting on approval."
+            ></canvas>
+            <ol class="plotlog" id="plotlog" aria-hidden="true"></ol>
+          </div>
+          <figcaption class="caption">
+            <span class="label" id="label">Example data.</span>
+            <div class="caption-end">
+              <ul class="legend" aria-label="Line colours">
+                <li><span class="dot succeeded"></span>succeeded</li>
+                <li><span class="dot running"></span>running</li>
+                <li><span class="dot failed"></span>failed</li>
+                <li><span class="dot waiting"></span>waiting</li>
+              </ul>
+              <button class="btn" type="button" id="start">Start a run</button>
+            </div>
+          </figcaption>
+          <p class="sr" id="announce" aria-live="polite"></p>
+        </figure>
+      </section>
+
+      <section class="wrap notes" id="notes" aria-labelledby="notes-h">
+        <h2 id="notes-h">Between the steps, Loopy follows rules you can read.</h2>
+
+        <div class="grid note">
+          <svg class="fig" viewBox="0 0 240 120" aria-hidden="true">
+            <path d="M8 60H92" />
+            <path d="M92 60c34 0 38-34 72-34h68" />
+            <path class="faint" d="M92 60c34 0 38 34 72 34h68" stroke-dasharray="2 5" />
+            <circle class="ink" cx="92" cy="60" r="2.6" />
+            <circle class="ok" cx="232" cy="26" r="3.2" />
+          </svg>
+          <div class="text">
+            <h3>Conditions choose the path.</h3>
+            <p>
+              <code>branch</code> and <code>switch_</code> send a run down one edge. <code>map</code>
+              runs the same steps for every item in a list, and <code>parallel</code> waits for all of
+              its branches.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid note">
+          <svg class="fig" viewBox="0 0 240 120" aria-hidden="true">
+            <path d="M8 80H98c26 0 36-20 30-38-6-18-30-18-34 0-4 18 12 38 38 38h100" />
+            <circle class="bad" cx="111" cy="28.5" r="3" />
+            <circle class="ok" cx="232" cy="80" r="3.2" />
+          </svg>
+          <div class="text">
+            <h3>A failed step tries again.</h3>
+            <p>
+              Retries back off within the limits you set. If the daemon loses a step's result in a
+              crash, it marks that step uncertain instead of running it twice.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid note">
+          <svg class="fig" viewBox="0 0 240 120" aria-hidden="true">
+            <path d="M8 60H108" />
+            <circle class="ring" cx="124" cy="60" r="11" />
+            <circle class="ring" cx="124" cy="60" r="6.5" />
+            <circle class="held" cx="124" cy="60" r="3" />
+            <path class="faint" d="M140 60h92" stroke-dasharray="2 5" />
+          </svg>
+          <div class="text">
+            <h3>A run can wait for a person.</h3>
+            <p>
+              <code>wait</code> holds the run until <code>loopy hook</code> or the dashboard answers it.
+              <code>sleep</code> holds it until a time. Neither keeps a process alive while it waits.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid note">
+          <svg class="fig" viewBox="0 0 240 120" aria-hidden="true" id="dial">
+            <circle class="faint" cx="64" cy="60" r="50" />
+            <g id="ticks"></g>
+            <circle class="ink" cx="64" cy="60" r="2" />
+            <text x="140" y="56">0 9 * * 1-5</text>
+            <text x="140" y="74">Asia/Kolkata</text>
+          </svg>
+          <div class="text">
+            <h3>Put it on cron.</h3>
+            <p>
+              <code>loopy schedule</code> runs a saved workflow on a cron expression in your time zone.
+              A slot up to a minute late fires once. Older slots are skipped.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="wrap grid record" id="record" aria-labelledby="record-h">
+        <div class="intro">
+          <h2 id="record-h">Read every run.</h2>
+          <p>
+            <code>loopy logs</code> streams stdout and stderr while a step runs.
+            <code>loopy ui</code> prints the dashboard's address. The dashboard shows source, graphs,
+            attempts, logs and schedules, updated live.
+          </p>
+        </div>
+        <ol class="cmds">
+          <li><code>bun add -g loopy</code><span>Install the CLI</span></li>
+          <li><code>loopy save hello.loopy.ts</code><span>Compile the file and store its graph</span></li>
+          <li><code>loopy run hello --name Ada</code><span>Start a run from any directory</span></li>
+          <li><code>loopy logs &lt;run&gt; --follow</code><span>Stream its output as it runs</span></li>
+          <li><code>loopy hook &lt;run&gt; approve</code><span>Answer a wait</span></li>
+          <li>
+            <code>loopy schedule hello --cron '0 9 * * 1-5' --tz Asia/Kolkata</code
+            ><span>Run it on weekday mornings</span>
+          </li>
+          <li><code>loopy ui</code><span>Open the local dashboard</span></li>
+        </ol>
+        <p class="local">
+          Runs stay on your machine. Sandbox mode is the default, a workflow gets only the secrets it
+          declares, and logs mask their values. Command steps call the agent CLIs you already have,
+          such as <code>codex</code>, <code>claude</code>, <code>opencode</code> and <code>pi</code>.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap foot">
+        <a class="brand" href="#top">
+          <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <path
+              d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+              stroke="currentColor"
+              stroke-width="3.5"
+              stroke-linejoin="round"
+            />
+          </svg>
+          loopy
+        </a>
+        <span>Needs Bun 1.4 or newer. Linux also needs bubblewrap.</span>
+        <span>Apache-2.0</span>
+        <a href="https://github.com/hatim-s/loopy">GitHub</a>
+      </div>
+    </footer>
+
+    <a class="proto-back" href="../index.html">All directions</a>
+
+    <script>
+      "use strict";
+      {
+        const root = document.documentElement;
+        const params = new URLSearchParams(location.search);
+        const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        // ?plot=full draws a finished sheet at once, which headless screenshots need.
+        const still = params.get("plot") === "full" || reduce;
+
+        /* Theme toggle */
+        const themeBtn = document.getElementById("theme");
+        const syncThemeLabel = () => {
+          const next = root.dataset.theme === "dark" ? "light" : "dark";
+          themeBtn.setAttribute("aria-label", `Switch to ${next} theme`);
+        };
+        syncThemeLabel();
+        themeBtn.addEventListener("click", () => {
+          const next = root.dataset.theme === "dark" ? "light" : "dark";
+          root.dataset.theme = next;
+          try {
+            localStorage.setItem("loopy-trace-theme", next);
+          } catch {
+            // Storage can be blocked; the toggle still works for this visit.
+          }
+          syncThemeLabel();
+        });
+
+        /* Copy button */
+        const copyBtn = document.getElementById("copy");
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(copyBtn.dataset.text);
+            copyBtn.textContent = "Copied";
+          } catch {
+            copyBtn.textContent = "Select and copy";
+          }
+          setTimeout(() => {
+            copyBtn.textContent = "Copy";
+          }, 1600);
+        });
+
+        /* Schedule dial: 24 hour ticks, with 09:00 marked */
+        const ticks = document.getElementById("ticks");
+        const ns = "http://www.w3.org/2000/svg";
+        for (let h = 0; h < 24; h++) {
+          const a = (h / 24) * Math.PI * 2 - Math.PI / 2;
+          const nine = h === 9;
+          const r0 = nine ? 40 : h % 6 === 0 ? 38 : 43;
+          const r1 = nine ? 58 : 47;
+          const line = document.createElementNS(ns, "line");
+          line.setAttribute("x1", (64 + Math.cos(a) * r0).toFixed(2));
+          line.setAttribute("y1", (60 + Math.sin(a) * r0).toFixed(2));
+          line.setAttribute("x2", (64 + Math.cos(a) * r1).toFixed(2));
+          line.setAttribute("y2", (60 + Math.sin(a) * r1).toFixed(2));
+          if (nine) {
+            line.setAttribute("class", "lamp");
+            const dot = document.createElementNS(ns, "circle");
+            dot.setAttribute("cx", (64 + Math.cos(a) * 58).toFixed(2));
+            dot.setAttribute("cy", (60 + Math.sin(a) * 58).toFixed(2));
+            dot.setAttribute("r", "2.6");
+            dot.setAttribute("class", "lampdot");
+            ticks.append(dot);
+          }
+          ticks.append(line);
+        }
+
+        /* Colours: resolve light-dark() tokens through a probe element */
+        const probe = document.createElement("span");
+        probe.style.display = "none";
+        document.body.append(probe);
+        const colors = {};
+        const readToken = (name) => {
+          probe.style.color = `var(--${name})`;
+          const raw = getComputedStyle(probe).color;
+          const nums = (raw.match(/[\d.]+/g) || ["0", "0", "0"]).map(Number);
+          const scale = raw.startsWith("color(") ? 255 : 1;
+          return nums.slice(0, 3).map((n) => Math.round(n * scale));
+        };
+        const readColors = () => {
+          for (const name of ["ink", "lamp", "danger", "attention", "panel"]) {
+            colors[name] = readToken(name);
+          }
+        };
+        const rgba = (c, a) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
+        readColors();
+
+        /* Example run history */
+        const SLUGS = ["nightly-backup", "review", "hello", "triage-inbox", "daily-digest"];
+        const WEIGHTS = [5, 4, 3, 2, 2];
+        // Sheet 1 is a 1:2 figure, the loopy mark, so the first view draws the logo out of runs.
+        // span is how far the phase drifts across a sheet; ax and ay scale the figure to the sheet height.
+        const FIGURES = [
+          { ratio: [1, 2], span: 0.8, center: 0, ax: 0.86, ay: 0.38, turn: 0.0003 },
+          { ratio: [3, 2], span: Math.PI, center: null, ax: 0.62, ay: 0.4, turn: 0.0019 },
+          { ratio: [4, 3], span: Math.PI * 0.85, center: null, ax: 0.62, ay: 0.4, turn: 0.0019 },
+        ];
+        const SHEET_RUNS = 150;
+        const SAMPLES = 720;
+        const TAU = Math.PI * 2;
+
+        const mulberry = (seed) => () => {
+          seed |= 0;
+          seed = (seed + 0x6d2b79f5) | 0;
+          let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+
+        const pickSlug = (rng) => {
+          const total = WEIGHTS.reduce((s, w) => s + w, 0);
+          let u = rng() * total;
+          for (let i = 0; i < SLUGS.length; i++) {
+            u -= WEIGHTS[i];
+            if (u <= 0) {
+              return SLUGS[i];
+            }
+          }
+          return SLUGS[0];
+        };
+
+        const newSheet = (n) => {
+          const rng = mulberry(4021 + n * 7919);
+          const fig = FIGURES[(n - 1) % FIGURES.length];
+          const center = fig.center ?? rng() * Math.PI;
+          // A fixed handful of failures and one wait per sheet, at seeded positions.
+          const failed = new Set();
+          const failures = 2 + (n % 2);
+          while (failed.size < failures) {
+            failed.add(12 + Math.floor(rng() * (SHEET_RUNS - 24)));
+          }
+          let waiting = 12 + Math.floor(rng() * (SHEET_RUNS - 24));
+          while (failed.has(waiting)) {
+            waiting++;
+          }
+          return {
+            n,
+            rng,
+            fig,
+            ratio: fig.ratio,
+            d0: center - fig.span / 2,
+            dd: fig.span / SHEET_RUNS,
+            rot0: fig.center === 0 ? 0 : (rng() - 0.5) * 0.2,
+            failed,
+            waiting,
+            planned: 0,
+            loops: [],
+          };
+        };
+
+        // One loop is one run. Planned runs drift in phase so the sheet weaves into a ribbon.
+        const planRun = (sheet, seed) => {
+          const k = sheet.loops.length;
+          const loop = {
+            delta: sheet.d0 + sheet.planned * sheet.dd,
+            scale: 1 - sheet.planned * 0.0017,
+            rot: sheet.rot0 + sheet.planned * sheet.fig.turn,
+            outcome: "succeeded",
+            frac: 1,
+            slug: pickSlug(sheet.rng),
+            yours: false,
+            k,
+          };
+          if (seed) {
+            loop.delta = seed.x * TAU;
+            loop.scale = 0.48 + seed.r * 0.6;
+            loop.slug = "hello";
+            loop.yours = true;
+            return loop;
+          }
+          const i = sheet.planned++;
+          if (sheet.failed.has(i)) {
+            loop.outcome = "failed";
+            loop.frac = 0.2 + sheet.rng() * 0.35;
+          } else if (sheet.waiting === i) {
+            loop.outcome = "waiting";
+            loop.frac = 0.35 + sheet.rng() * 0.4;
+          }
+          return loop;
+        };
+
+        /* Canvas */
+        const canvas = document.getElementById("plot");
+        const ctx = canvas.getContext("2d");
+        const paper = document.createElement("canvas");
+        const pctx = paper.getContext("2d");
+        let W = 0;
+        let H = 0;
+        let dpr = 1;
+        let g = { cx: 0, cy: 0, ax: 0, ay: 0 };
+
+        const point = (loop, t, ratio) => {
+          const [a, b] = ratio;
+          const damp = Math.exp(-0.0065 * t);
+          const x = Math.sin(a * t + loop.delta) * damp * g.ax * loop.scale;
+          const y = Math.sin(b * t) * damp * g.ay * loop.scale;
+          const c = Math.cos(loop.rot);
+          const s = Math.sin(loop.rot);
+          return [g.cx + x * c - y * s, g.cy + x * s + y * c];
+        };
+
+        const trace = (c, loop, upto, ratio) => {
+          const end = Math.max(1, Math.floor(SAMPLES * upto));
+          c.beginPath();
+          for (let i = 0; i <= end; i++) {
+            const [x, y] = point(loop, (i / SAMPLES) * TAU, ratio);
+            if (i === 0) {
+              c.moveTo(x, y);
+            } else {
+              c.lineTo(x, y);
+            }
+          }
+          c.stroke();
+          return point(loop, (end / SAMPLES) * TAU, ratio);
+        };
+
+        const paintFinal = (loop, ratio) => {
+          pctx.lineWidth = 1;
+          if (loop.outcome === "succeeded") {
+            const base = root.dataset.theme === "dark" ? 0.17 : 0.14;
+            pctx.strokeStyle = rgba(colors.ink, loop.yours ? 0.6 : base);
+            trace(pctx, loop, 1, ratio);
+            return;
+          }
+          const tone = loop.outcome === "failed" ? colors.danger : colors.attention;
+          pctx.strokeStyle = rgba(tone, 0.8);
+          const [x, y] = trace(pctx, loop, loop.frac, ratio);
+          if (loop.outcome === "failed") {
+            pctx.fillStyle = rgba(tone, 1);
+            pctx.beginPath();
+            pctx.arc(x, y, 2.4, 0, TAU);
+            pctx.fill();
+          } else {
+            pctx.lineWidth = 1.2;
+            pctx.beginPath();
+            pctx.arc(x, y, 3.6, 0, TAU);
+            pctx.stroke();
+          }
+        };
+
+        const firstSheet = Math.min(99, Math.max(1, Number.parseInt(params.get("sheet") || "1", 10) || 1));
+        let sheet = newSheet(firstSheet);
+        let active = null;
+        let queue = [];
+        let phase = "drawing";
+        let nextAt = 0;
+        let holdUntil = 0;
+        const recent = [];
+
+        const fitFigure = () => {
+          const narrow = W < 640;
+          const ax = Math.min(W * (narrow ? 0.43 : 0.38), H * sheet.fig.ax);
+          // Keep each figure's proportions when the sheet is narrow, so the 1:2 loop stays wide.
+          const ay = Math.min(H * sheet.fig.ay, ax * (sheet.fig.ay / sheet.fig.ax) * 1.05);
+          g = { cx: W / 2, cy: H / 2, ax, ay };
+        };
+
+        const repaintPaper = () => {
+          pctx.setTransform(1, 0, 0, 1, 0, 0);
+          pctx.clearRect(0, 0, paper.width, paper.height);
+          pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          for (const loop of sheet.loops) {
+            paintFinal(loop, sheet.ratio);
+          }
+        };
+
+        const composite = (now) => {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(paper, 0, 0);
+          if (!active) {
+            return;
+          }
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const p = Math.min(1, (now - active.start) / active.dur);
+          ctx.lineWidth = 1.15;
+          ctx.strokeStyle = rgba(colors.lamp, 0.95);
+          const [x, y] = trace(ctx, active.loop, p * active.loop.frac, sheet.ratio);
+          ctx.fillStyle = rgba(colors.lamp, 0.18);
+          ctx.beginPath();
+          ctx.arc(x, y, 7, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = rgba(colors.lamp, 1);
+          ctx.beginPath();
+          ctx.arc(x, y, 2.6, 0, TAU);
+          ctx.fill();
+        };
+
+        const resize = () => {
+          const rect = canvas.getBoundingClientRect();
+          dpr = Math.min(window.devicePixelRatio || 1, 2);
+          W = Math.max(1, rect.width);
+          H = Math.max(1, rect.height);
+          for (const c of [canvas, paper]) {
+            c.width = Math.round(W * dpr);
+            c.height = Math.round(H * dpr);
+          }
+          fitFigure();
+          repaintPaper();
+          composite(performance.now());
+        };
+
+        /* Plot log, caption and announcements */
+        const plotlog = document.getElementById("plotlog");
+        const label = document.getElementById("label");
+        const announce = document.getElementById("announce");
+
+        const renderLog = () => {
+          const rows = [];
+          if (active) {
+            rows.push({ slug: active.loop.yours ? "hello (yours)" : active.loop.slug, state: "running" });
+          }
+          for (const r of recent) {
+            if (rows.length >= 5) {
+              break;
+            }
+            rows.push(r);
+          }
+          plotlog.replaceChildren(
+            ...rows.map((r) => {
+              const li = document.createElement("li");
+              const dot = document.createElement("span");
+              dot.className = `dot ${r.state}`;
+              const slug = document.createElement("span");
+              slug.className = "slug";
+              slug.textContent = r.slug;
+              const state = document.createElement("span");
+              state.textContent = r.state;
+              li.append(dot, slug, state);
+              return li;
+            }),
+          );
+        };
+
+        const listNames = (names) => {
+          if (names.length <= 1) {
+            return names.join("");
+          }
+          return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+        };
+
+        const renderLabel = () => {
+          const counts = new Map();
+          let failed = 0;
+          let waiting = 0;
+          for (const loop of sheet.loops) {
+            counts.set(loop.slug, (counts.get(loop.slug) || 0) + 1);
+            failed += loop.outcome === "failed" ? 1 : 0;
+            waiting += loop.outcome === "waiting" ? 1 : 0;
+          }
+          const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([s]) => s);
+          const names = top.length > 3 ? `${top.slice(0, 3).join(", ")} and ${top.length - 3} more` : listNames(top);
+          const n = sheet.loops.length;
+          const runs = n === 1 ? "1 run" : `${n} runs`;
+          label.textContent =
+            n === 0
+              ? `Example data, sheet ${sheet.n}. Plotting the first run.`
+              : `Example data, sheet ${sheet.n}. ${runs} of ${names}. ${failed} failed, ${waiting} waiting.`;
+        };
+
+        const finish = (loop) => {
+          paintFinal(loop, sheet.ratio);
+          sheet.loops.push(loop);
+          recent.unshift({ slug: loop.yours ? "hello (yours)" : loop.slug, state: loop.outcome });
+          recent.length = Math.min(recent.length, 6);
+          if (loop.yours) {
+            announce.textContent = "Your run succeeded. Its loop is now part of the sheet.";
+          }
+          renderLabel();
+        };
+
+        /* Animation */
+        const startNext = (now) => {
+          let loop = null;
+          if (queue.length) {
+            loop = planRun(sheet, queue.shift());
+          } else if (sheet.planned < SHEET_RUNS) {
+            loop = planRun(sheet, null);
+          }
+          if (!loop) {
+            return false;
+          }
+          const dur = loop.yours ? 1500 : 520 + loop.frac * 160;
+          active = { loop, start: now, dur };
+          renderLog();
+          return true;
+        };
+
+        const frame = (now) => {
+          if (active) {
+            composite(now);
+            if (now - active.start >= active.dur) {
+              finish(active.loop);
+              active = null;
+              nextAt = now + 110;
+              composite(now);
+              renderLog();
+            }
+          } else if (phase === "drawing" && now >= nextAt) {
+            if (!startNext(now)) {
+              phase = "holding";
+              holdUntil = now + 6500;
+            }
+          } else if (phase === "holding") {
+            if (queue.length) {
+              phase = "drawing";
+            } else if (now >= holdUntil) {
+              phase = "fading";
+              canvas.style.opacity = "0";
+              setTimeout(() => {
+                sheet = newSheet(sheet.n + 1);
+                fitFigure();
+                recent.length = 0;
+                repaintPaper();
+                composite(performance.now());
+                renderLabel();
+                renderLog();
+                canvas.style.opacity = "1";
+                phase = "drawing";
+                nextAt = performance.now() + 900;
+              }, 1300);
+            }
+          }
+          requestAnimationFrame(frame);
+        };
+
+        // Plot a share of the sheet at once so the first view already shows a figure.
+        const prefill = (count) => {
+          for (let i = 0; i < count; i++) {
+            const loop = planRun(sheet, null);
+            sheet.loops.push(loop);
+            recent.unshift({ slug: loop.slug, state: loop.outcome });
+          }
+          recent.length = Math.min(recent.length, 6);
+        };
+
+        /* Visitor runs */
+        const startRun = (seed) => {
+          announce.textContent = "Your run started. The plotter draws it next.";
+          if (still) {
+            const loop = planRun(sheet, seed);
+            finish(loop);
+            composite(performance.now());
+            renderLog();
+            return;
+          }
+          if (queue.length < 4) {
+            queue.push(seed);
+          }
+          if (phase === "holding") {
+            phase = "drawing";
+          }
+        };
+
+        canvas.addEventListener("click", (e) => {
+          const rect = canvas.getBoundingClientRect();
+          const x = (e.clientX - rect.left) / rect.width;
+          const dx = (e.clientX - rect.left - rect.width / 2) / (rect.width / 2);
+          const dy = (e.clientY - rect.top - rect.height / 2) / (rect.height / 2);
+          startRun({ x, r: Math.min(1, Math.hypot(dx, dy)) });
+        });
+
+        document.getElementById("start").addEventListener("click", () => {
+          startRun({ x: Math.random(), r: 0.55 + Math.random() * 0.4 });
+        });
+
+        new MutationObserver(() => {
+          readColors();
+          repaintPaper();
+          composite(performance.now());
+        }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+
+        prefill(still ? SHEET_RUNS : 58);
+        renderLabel();
+        renderLog();
+        new ResizeObserver(resize).observe(canvas);
+        resize();
+
+        if (!still) {
+          requestAnimationFrame(frame);
+        }
+
+        // Webfonts change nothing on the canvas, but re-read colours once styles settle.
+        document.fonts?.ready.then(() => {
+          readColors();
+          repaintPaper();
+          composite(performance.now());
+        });
+      }
+    </script>
+  </body>
+</html>

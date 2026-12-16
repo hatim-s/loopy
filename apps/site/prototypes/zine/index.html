@@ -1,0 +1,2452 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>How to keep a script. A Loopy zine, issue 1</title>
+    <meta
+      name="description"
+      content="An eight-page zine about Loopy, which runs TypeScript workflows on your own machine and writes down every step."
+    />
+    <script>
+      // Theme and layout are decided before first paint so the page never flashes the wrong one.
+      (function () {
+        var root = document.documentElement;
+        var query = new URLSearchParams(location.search);
+        root.dataset.theme = query.get("theme") === "dark" ? "dark" : "light";
+        // Page width for the open book: two A5 pages across, with room for the controls below.
+        window.zineFit = function () {
+          var chrome = innerHeight >= 760 ? 160 : 124;
+          var pw = Math.floor(Math.min((innerWidth - 96) / 2, (innerHeight - chrome) / 1.414, 640));
+          return { pw: pw, book: innerWidth >= 860 && pw >= 360 };
+        };
+        var fit = window.zineFit();
+        root.style.setProperty("--pw", fit.pw + "px");
+        root.classList.add(fit.book ? "mode-book" : "mode-strip");
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,200..800&family=Geist+Mono:wght@400..600&family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,300..700&display=swap"
+    />
+    <style id="palette">
+      /* Copied from apps/site/prototypes/palettes.css: the colour-scheme rules and the paper palette. */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root {
+        --page: light-dark(#eef0ee, #121416);
+        --panel: light-dark(#fafbfa, #171a1d);
+        --sunken: light-dark(#e7e9e6, #0f1113);
+        --raised: light-dark(#e2e5e1, #20242a);
+        --hover: light-dark(#f3f4f2, #1a1e22);
+        --selected: light-dark(rgb(58 85 200 / 0.07), rgb(154 170 240 / 0.08));
+        --ink: light-dark(#191f2b, #e8eae7);
+        --muted: light-dark(#586170, #9ca3aa);
+        --faint: light-dark(#666e7b, #7f868e);
+        --line: light-dark(#dadeda, #23282d);
+        --line-strong: light-dark(#c4c9c4, #323940);
+        --track: light-dark(#868d97, #5c636b);
+        --grid: light-dark(#d0d4cf, #262b30);
+        --active: light-dark(#2f4bbf, #9aaaf0);
+        --lamp: light-dark(#3a55c8, #9aaaf0);
+        --lamp-strong: light-dark(#2a43aa, #bcc7f6);
+        --success: light-dark(#24704b, #6fcf9a);
+        --danger: light-dark(#b9433a, #ee8a80);
+        --attention: light-dark(#855c00, #e9c06f);
+        --neutral: light-dark(#5d6570, #8f969d);
+        --success-soft: light-dark(rgb(36 112 75 / 0.09), rgb(111 207 154 / 0.12));
+        --danger-soft: light-dark(rgb(185 67 58 / 0.08), rgb(238 138 128 / 0.13));
+        --attention-soft: light-dark(rgb(160 112 0 / 0.1), rgb(233 192 111 / 0.13));
+        --active-soft: light-dark(rgb(58 85 200 / 0.1), rgb(154 170 240 / 0.13));
+        --neutral-soft: light-dark(rgb(93 101 112 / 0.09), rgb(143 150 157 / 0.14));
+        --chart-ok: light-dark(#7db89a, #3f8a66);
+        --chart-bad: light-dark(#c9493f, #ee8a80);
+        --chart-cancel: light-dark(#adb3b0, #5c636b);
+        --chart-live: light-dark(#3a55c8, #9aaaf0);
+        --shadow: 0 14px 36px -17px light-dark(rgb(25 31 43 / 0.28), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(25 31 43 / 0.2), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(25 31 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+    <style>
+      /*
+       * Two inks on paper. --lamp is the riso blue and --ink is the black. Ink layers overprint with
+       * multiply on light stock and with screen on dark stock, where the inks are the light ones.
+       */
+      :root {
+        --ratio: 1.414;
+        --blend: multiply;
+        --mis-x: 1.1px;
+        --mis-y: -0.8px;
+        --ease: cubic-bezier(0.5, 0.05, 0.2, 1);
+        --turn: 0.9s;
+        --display: "Bricolage Grotesque", "Arial Narrow", sans-serif;
+        --text: "Source Serif 4", Georgia, serif;
+        --mono: "Geist Mono", ui-monospace, Menlo, monospace;
+        --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2.2 0 0 0 -0.75'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+        --speckle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.55' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 0 0 0 -1.35'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23s)'/%3E%3C/svg%3E");
+      }
+
+      :root[data-theme="dark"] {
+        --blend: screen;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+      }
+
+      body {
+        min-height: 100vh;
+        min-height: 100dvh;
+        background: var(--page);
+        color: var(--ink);
+        font-family: var(--text);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* The desk has a little tooth too. */
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: var(--ink);
+        opacity: 0.035;
+        -webkit-mask-image: var(--grain);
+        mask-image: var(--grain);
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--lamp);
+        outline-offset: 3px;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      .back-link {
+        position: fixed;
+        top: 14px;
+        left: 16px;
+        z-index: 200;
+        font: 500 13px/1 var(--display);
+        color: var(--muted);
+        text-decoration: none;
+        padding: 6px 2px;
+      }
+
+      .back-link:hover {
+        color: var(--ink);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      /* ---------- Pages, in every mode ---------- */
+
+      .page {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        container-type: inline-size;
+        background: var(--panel);
+        overflow: hidden;
+      }
+
+      .sheet {
+        --u: 1cqw;
+        --k: 1cqw;
+        position: relative;
+        isolation: isolate;
+        flex: 1;
+        padding: calc(var(--u) * 7) calc(var(--u) * 7.5) calc(var(--u) * 11);
+        font-size: calc(var(--k) * 3.3);
+        line-height: 1.42;
+      }
+
+      /* Narrow pages (phones) set text larger relative to the page and let the page grow. */
+      @container (max-width: 400px) {
+        .sheet {
+          --k: 1.24cqw;
+        }
+      }
+
+      .sheet::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background: var(--ink);
+        opacity: 0.045;
+        -webkit-mask-image: var(--grain);
+        mask-image: var(--grain);
+        pointer-events: none;
+      }
+
+      .sheet > * {
+        margin: 0;
+      }
+
+      .sheet > * + * {
+        margin-top: calc(var(--u) * 3.2);
+      }
+
+      h1,
+      h2 {
+        font-family: var(--display);
+        font-weight: 800;
+        font-stretch: 76%;
+        font-optical-sizing: auto;
+        letter-spacing: -0.012em;
+        text-wrap: balance;
+      }
+
+      h2 {
+        font-size: calc(var(--k) * 8.2);
+        line-height: 0.9;
+      }
+
+      .sheet p {
+        text-wrap: pretty;
+        hyphens: manual;
+      }
+
+      code,
+      pre {
+        font-family: var(--mono);
+        font-size: 0.84em;
+      }
+
+      p code {
+        font-size: 0.8em;
+        white-space: nowrap;
+      }
+
+      pre {
+        display: flow-root;
+        overflow: hidden;
+        white-space: pre;
+        font-size: calc(var(--k) * 2.3);
+        line-height: 1.5;
+      }
+
+      /* File contents print in the blue ink beside a dot-screen bar. Typed commands print in black. */
+      pre.code {
+        position: relative;
+        padding: calc(var(--u) * 0.4) 0 calc(var(--u) * 0.4) calc(var(--u) * 3.6);
+        color: var(--lamp);
+      }
+
+      pre.code::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: calc(var(--u) * 1.4);
+        background-image: radial-gradient(circle, var(--lamp) 0 1.05px, transparent 1.3px);
+        background-size: 3.8px 3.8px;
+      }
+
+      pre.term {
+        padding: calc(var(--u) * 0.4) 0 calc(var(--u) * 0.4) calc(var(--u) * 3.6);
+        border-left: 1.5px solid var(--ink);
+      }
+
+      .p {
+        color: var(--lamp);
+      }
+
+      pre.code .s {
+        color: var(--ink);
+      }
+
+      .mode-strip pre {
+        overflow-x: auto;
+      }
+
+      .small {
+        font-size: calc(var(--k) * 2.55);
+        line-height: 1.4;
+        color: var(--muted);
+      }
+
+      .folio {
+        position: absolute;
+        bottom: calc(var(--u) * 5);
+        font: 700 calc(var(--u) * 2.6) / 1 var(--display);
+        font-stretch: 80%;
+        color: var(--ink);
+        display: flex;
+        gap: calc(var(--u) * 2.5);
+        align-items: baseline;
+      }
+
+      .folio span {
+        font-weight: 500;
+        color: var(--muted);
+      }
+
+      .back .folio {
+        left: calc(var(--u) * 7.5);
+      }
+
+      .front .folio {
+        right: calc(var(--u) * 7.5);
+        flex-direction: row-reverse;
+      }
+
+      a {
+        color: inherit;
+        text-decoration-color: var(--lamp);
+        text-decoration-thickness: 1.5px;
+        text-underline-offset: 0.18em;
+      }
+
+      /* ---------- Art: halftone canvases plus vector line work, one stack per ink ---------- */
+
+      .art {
+        position: relative;
+        width: 100%;
+        isolation: isolate;
+      }
+
+      .ink {
+        position: absolute;
+        inset: 0;
+        -webkit-mask-image: var(--speckle);
+        mask-image: var(--speckle);
+        -webkit-mask-size: 300px;
+        mask-size: 300px;
+      }
+
+      .ink canvas,
+      .ink svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        overflow: visible;
+      }
+
+      .ink.blue {
+        color: var(--lamp);
+      }
+
+      .ink.black {
+        color: var(--ink);
+        mix-blend-mode: var(--blend);
+        transform: translate(var(--mis-x), var(--mis-y));
+        -webkit-mask-position: 120px 70px;
+        mask-position: 120px 70px;
+      }
+
+      .ink svg text {
+        font-family: var(--mono);
+        fill: currentColor;
+        stroke: none;
+      }
+
+      .ink svg .zz {
+        font-family: var(--display);
+        font-weight: 800;
+        font-stretch: 80%;
+      }
+
+      .art.centred {
+        margin-inline: auto;
+      }
+
+      /* Runs off both edges of the page, the way a printed plate bleeds. */
+      .art.bleed {
+        width: calc(100% + var(--u) * 15);
+        margin-left: calc(var(--u) * -7.5);
+      }
+
+      /* The back cover pushes its mark and colophon to the foot of the page. */
+      .finale .sheet {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .finale .push {
+        margin-top: auto;
+        padding-top: calc(var(--u) * 4);
+      }
+
+      /* ---------- Cover ---------- */
+
+      .cover .sheet {
+        height: 100%;
+        padding-bottom: 0;
+      }
+
+      .cover-top {
+        display: flex;
+        justify-content: space-between;
+        font: 600 calc(var(--u) * 2.6) / 1.2 var(--display);
+        font-stretch: 85%;
+      }
+
+      .cover-title {
+        position: relative;
+        z-index: 2;
+        font-size: calc(var(--u) * 23);
+        line-height: 0.82;
+        letter-spacing: -0.02em;
+        margin-top: calc(var(--u) * 5) !important;
+        mix-blend-mode: var(--blend);
+      }
+
+      .cover .art {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: calc(var(--u) * 19.5);
+        margin: 0;
+      }
+
+      .cover-foot {
+        position: absolute;
+        left: calc(var(--u) * 7.5);
+        right: calc(var(--u) * 7.5);
+        bottom: calc(var(--u) * 4.5);
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: calc(var(--u) * 6);
+      }
+
+      .cover-foot p {
+        margin: 0;
+        max-width: 30ch;
+        font-size: calc(var(--u) * 3.3);
+        line-height: 1.32;
+      }
+
+      .wordmark {
+        display: flex;
+        align-items: center;
+        gap: calc(var(--u) * 1.2);
+        font: 750 calc(var(--u) * 5.2) / 1 var(--display);
+        font-stretch: 90%;
+        letter-spacing: -0.02em;
+        flex: none;
+      }
+
+      .wordmark svg {
+        width: calc(var(--u) * 7.4);
+        height: auto;
+        color: var(--lamp);
+        overflow: visible;
+      }
+
+      /* ---------- Ledger ---------- */
+
+      .ledger {
+        width: 100%;
+        border-collapse: collapse;
+        font-family: var(--mono);
+        font-size: calc(var(--k) * 2.25);
+        line-height: 1.25;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ledger caption {
+        caption-side: bottom;
+        text-align: left;
+        padding-top: calc(var(--u) * 1.6);
+        font-family: var(--text);
+        font-size: calc(var(--k) * 2.55);
+        color: var(--muted);
+      }
+
+      .ledger th {
+        font: 700 calc(var(--k) * 2.3) / 1 var(--display);
+        font-stretch: 85%;
+        text-align: left;
+        padding: 0 calc(var(--u) * 1) calc(var(--u) * 1.4) 0;
+        border-bottom: 1.5px solid var(--ink);
+      }
+
+      .ledger td {
+        padding: calc(var(--u) * 1.15) calc(var(--u) * 1) calc(var(--u) * 1.15) 0;
+        border-bottom: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+        vertical-align: top;
+      }
+
+      .ledger td:nth-child(3) {
+        text-align: center;
+      }
+
+      /* The row still in progress prints in blue, with a dot-screen tab in the margin. */
+      .ledger .held td {
+        color: var(--lamp);
+        font-weight: 600;
+      }
+
+      .ledger .held td:first-child {
+        position: relative;
+      }
+
+      .ledger .held td:first-child::before {
+        content: "";
+        position: absolute;
+        left: calc(var(--u) * -3.4);
+        top: calc(var(--u) * 1);
+        bottom: calc(var(--u) * 1);
+        width: calc(var(--u) * 2);
+        background-image: radial-gradient(circle, var(--lamp) 0 1.05px, transparent 1.3px);
+        background-size: 3.8px 3.8px;
+      }
+
+      .cmds {
+        margin-top: calc(var(--u) * 4.4) !important;
+      }
+
+      .cmds dt {
+        font-family: var(--mono);
+        font-size: calc(var(--k) * 2.3);
+      }
+
+      .cmds dd {
+        margin: calc(var(--u) * 0.6) 0 calc(var(--u) * 2.4) calc(var(--u) * 4);
+      }
+
+      .colophon {
+        border-top: 1.5px solid var(--ink);
+        padding-top: calc(var(--u) * 2);
+      }
+
+      /* ---------- Stack: no script. One page after another. ---------- */
+
+      .zine {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 40px;
+        padding: 64px 16px 48px;
+      }
+
+      .leaf {
+        display: contents;
+      }
+
+      /* Outside the book a page keeps its A5 proportion as a minimum and grows if its text needs more. */
+      .zine .page {
+        width: min(600px, 100%);
+        min-height: calc(min(600px, 100vw - 32px) * 1.414);
+        box-shadow: var(--shadow);
+      }
+
+      .controls,
+      .hint,
+      .edges,
+      .staples,
+      .book-shadow {
+        display: none;
+      }
+
+      /* ---------- Shared chrome for book and strip ---------- */
+
+      .mode-book .controls,
+      .mode-strip .controls {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        font-family: var(--display);
+      }
+
+      .mode-book .hint,
+      .mode-strip .hint {
+        display: block;
+        margin: 10px 0 0;
+        text-align: center;
+        font: 400 13px/1.4 var(--display);
+        color: var(--muted);
+      }
+
+      .step {
+        appearance: none;
+        background: none;
+        border: 0;
+        padding: 8px 4px;
+        font: 650 15px/1 var(--display);
+        font-stretch: 85%;
+        color: var(--ink);
+        cursor: pointer;
+        text-decoration: underline;
+        text-decoration-color: transparent;
+        text-underline-offset: 4px;
+      }
+
+      .step:hover:not(:disabled) {
+        text-decoration-color: var(--lamp);
+      }
+
+      .step:disabled {
+        color: var(--faint);
+        cursor: default;
+      }
+
+      .markers {
+        display: flex;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
+      .markers li + li {
+        margin-left: 1px;
+      }
+
+      /* A spread starts on every even page, so a gap opens before it. */
+      .mode-book .markers li:nth-child(even) {
+        margin-left: 9px;
+      }
+
+      .mode-strip .markers li + li {
+        margin-left: 6px;
+      }
+
+      .markers button {
+        appearance: none;
+        width: 22px;
+        height: 30px;
+        padding: 0;
+        border: 1px solid var(--line-strong);
+        background: var(--panel);
+        color: var(--muted);
+        font: 600 11px/1 var(--display);
+        cursor: pointer;
+      }
+
+      .markers button:hover {
+        border-color: var(--ink);
+        color: var(--ink);
+      }
+
+      .markers button[aria-current="true"] {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--panel);
+      }
+
+      /* ---------- Book: spreads that turn ---------- */
+
+      .mode-book body {
+        overflow: hidden;
+      }
+
+      .mode-book .desk {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 30px 0 12px;
+      }
+
+      @media (max-height: 759px) {
+        .mode-book .hint {
+          display: none;
+        }
+      }
+
+      .mode-book .stage {
+        --shift: 0px;
+        position: relative;
+        width: calc(var(--pw) * 2);
+        height: calc(var(--pw) * var(--ratio));
+        margin-bottom: 22px;
+        touch-action: pan-y;
+      }
+
+      .mode-book .stage[data-pos="front"] {
+        --shift: calc(var(--pw) * -0.5);
+      }
+
+      .mode-book .stage[data-pos="back"] {
+        --shift: calc(var(--pw) * 0.5);
+      }
+
+      .mode-book .zine,
+      .mode-book .edges,
+      .mode-book .staples,
+      .mode-book .book-shadow {
+        transition: transform 0.75s var(--ease), opacity 0.4s;
+      }
+
+      .mode-book .zine {
+        position: absolute;
+        inset: 0;
+        display: block;
+        padding: 0;
+        perspective: calc(var(--pw) * 7);
+        transform: translateX(var(--shift));
+      }
+
+      .mode-book .leaf {
+        display: block;
+        position: absolute;
+        top: 0;
+        left: 50%;
+        width: 50%;
+        height: 100%;
+        transform-origin: 0 50%;
+        transform-style: preserve-3d;
+        transition: transform var(--turn) var(--ease);
+      }
+
+      .mode-book .leaf.flipped {
+        transform: rotateY(-180deg);
+      }
+
+      .mode-book .zine .page {
+        position: absolute;
+        inset: 0;
+        width: auto;
+        min-height: 0;
+        box-shadow: none;
+        -webkit-backface-visibility: hidden;
+        backface-visibility: hidden;
+      }
+
+      .mode-book .zine .page.back {
+        transform: rotateY(180deg);
+      }
+
+      /* In the book every page is the same fixed sheet, so text scales with the page alone. */
+      .mode-book .sheet {
+        --k: 1cqw;
+        height: 100%;
+      }
+
+      /* The fold. Right-hand pages darken toward their left edge, left-hand pages toward their right. */
+      .mode-book .page::before,
+      .mode-book .page::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 5;
+        pointer-events: none;
+      }
+
+      .mode-book .page.front::before {
+        background: linear-gradient(
+          to right,
+          color-mix(in srgb, var(--ink) 11%, transparent),
+          transparent 6%
+        );
+      }
+
+      .mode-book .page.back::before {
+        background: linear-gradient(
+          to left,
+          color-mix(in srgb, var(--ink) 11%, transparent),
+          transparent 6%
+        );
+      }
+
+      .mode-book .page::after {
+        opacity: 0;
+      }
+
+      .mode-book .page.front::after {
+        background: linear-gradient(
+          to right,
+          color-mix(in srgb, var(--ink) 30%, transparent),
+          color-mix(in srgb, var(--ink) 6%, transparent) 55%,
+          transparent
+        );
+      }
+
+      .mode-book .page.back::after {
+        background: linear-gradient(
+          to left,
+          color-mix(in srgb, var(--ink) 30%, transparent),
+          color-mix(in srgb, var(--ink) 6%, transparent) 55%,
+          transparent
+        );
+      }
+
+      .mode-book .leaf.turning .page::after {
+        animation: shade var(--turn) var(--ease);
+      }
+
+      .mode-book .leaf.dragging .page::after {
+        opacity: calc(var(--lift, 0) * 0.9);
+      }
+
+      @keyframes shade {
+        50% {
+          opacity: 0.95;
+        }
+      }
+
+      .mode-book .book-shadow {
+        display: block;
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 50%;
+        box-shadow: var(--shadow-pop);
+        background: var(--panel);
+        transform: translateX(var(--shift));
+      }
+
+      .mode-book .book-shadow.left {
+        left: 0;
+      }
+
+      .mode-book .book-shadow.right {
+        left: 50%;
+      }
+
+      .mode-book .stage[data-pos="front"] .book-shadow.left,
+      .mode-book .stage[data-pos="back"] .book-shadow.right {
+        opacity: 0;
+      }
+
+      /* Saddle stitches, seen only when the zine lies open. */
+      .mode-book .staples {
+        display: block;
+        position: absolute;
+        inset: 0;
+        z-index: 60;
+        pointer-events: none;
+        transform: translateX(var(--shift));
+      }
+
+      .mode-book .staples i {
+        position: absolute;
+        left: 50%;
+        width: 2.5px;
+        height: calc(var(--pw) * 0.075);
+        margin-left: -1.25px;
+        border-radius: 1px;
+        background: linear-gradient(
+          to right,
+          color-mix(in srgb, var(--track) 70%, var(--panel)),
+          var(--track)
+        );
+      }
+
+      .mode-book .staples i:first-child {
+        top: 22%;
+      }
+
+      .mode-book .staples i:last-child {
+        bottom: 22%;
+      }
+
+      .mode-book .stage:is([data-pos="front"], [data-pos="back"]) .staples {
+        opacity: 0;
+      }
+
+      /* Page corners. The outer strip of each visible page turns it, by click or by drag. */
+      .mode-book .edges {
+        display: block;
+        position: absolute;
+        inset: 0;
+        z-index: 80;
+        pointer-events: none;
+        transform: translateX(var(--shift));
+      }
+
+      .edge {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: calc(var(--pw) * 0.17);
+        appearance: none;
+        border: 0;
+        padding: 0;
+        background: none;
+        pointer-events: auto;
+        cursor: grab;
+        touch-action: none;
+      }
+
+      .edge:active {
+        cursor: grabbing;
+      }
+
+      .edge.prev {
+        left: 0;
+      }
+
+      .edge.next {
+        right: 0;
+      }
+
+      .edge[hidden] {
+        display: none;
+      }
+
+      .edge:focus-visible {
+        outline-offset: -6px;
+      }
+
+      .edge::after {
+        content: "";
+        position: absolute;
+        bottom: 0;
+        width: calc(var(--pw) * 0.085);
+        height: calc(var(--pw) * 0.085);
+        transform: scale(0);
+        transition: transform 0.22s var(--ease);
+      }
+
+      .edge.next::after {
+        right: 0;
+        transform-origin: 100% 100%;
+        background: linear-gradient(
+          to top left,
+          var(--page) 50%,
+          color-mix(in srgb, var(--panel), var(--ink) 13%) 50%,
+          var(--panel)
+        );
+        box-shadow: -3px -3px 8px -4px color-mix(in srgb, var(--ink) 35%, transparent);
+      }
+
+      .edge.prev::after {
+        left: 0;
+        transform-origin: 0 100%;
+        background: linear-gradient(
+          to top right,
+          var(--page) 50%,
+          color-mix(in srgb, var(--panel), var(--ink) 13%) 50%,
+          var(--panel)
+        );
+        box-shadow: 3px -3px 8px -4px color-mix(in srgb, var(--ink) 35%, transparent);
+      }
+
+      .edge:hover::after,
+      .edge:focus-visible::after {
+        transform: scale(1);
+      }
+
+      .mode-book.is-dragging .edge::after {
+        transform: scale(0);
+      }
+
+      .no-anim .zine,
+      .no-anim .leaf,
+      .no-anim .edges,
+      .no-anim .staples,
+      .no-anim .book-shadow {
+        transition: none !important;
+      }
+
+      /* ---------- Strip: one page at a time, swiped ---------- */
+
+      .mode-strip .desk {
+        padding: 52px 0 28px;
+      }
+
+      .mode-strip .zine {
+        position: relative;
+        flex-direction: row;
+        align-items: flex-start;
+        gap: 14px;
+        padding: 0 0 22px;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+      }
+
+      .mode-strip .zine::-webkit-scrollbar {
+        display: none;
+      }
+
+      .mode-strip .zine::before,
+      .mode-strip .zine::after {
+        content: "";
+        flex: 0 0 calc((100vw - min(520px, 100vw - 44px)) / 2 - 14px);
+      }
+
+      .mode-strip .zine .page {
+        flex: 0 0 min(520px, calc(100vw - 44px));
+        width: auto;
+        min-height: calc(min(520px, 100vw - 44px) * 1.414);
+        scroll-snap-align: center;
+        scroll-snap-stop: always;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .mode-book .zine,
+        .mode-book .leaf,
+        .mode-book .edges,
+        .mode-book .staples,
+        .mode-book .book-shadow,
+        .edge::after {
+          transition: none !important;
+        }
+
+        .mode-book .leaf.turning .page::after {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="back-link" href="../index.html">All directions</a>
+    <span id="probe" hidden></span>
+
+    <div class="desk">
+      <div class="stage" id="stage" data-pos="front">
+        <div class="book-shadow left" aria-hidden="true"></div>
+        <div class="book-shadow right" aria-hidden="true"></div>
+
+        <main class="zine" id="zine" aria-label="How to keep a script. A Loopy zine in eight pages.">
+          <!-- Each leaf is one sheet: an odd page on its front, the next even page on its back. -->
+          <div class="leaf">
+            <section class="page front cover" data-title="Cover" aria-label="Page 1, the cover">
+              <div class="sheet">
+                <header class="cover-top">
+                  <span>No. 1, December 2026</span>
+                  <span>Apache-2.0</span>
+                </header>
+                <h1 class="cover-title">How to<br />keep a<br />script.</h1>
+                <figure
+                  class="art"
+                  data-art="lamp"
+                  role="img"
+                  aria-label="A desk lamp lights a laptop on a desk at night. A mug sits in the dark beside it and a crescent moon shows through the window."
+                ></figure>
+                <footer class="cover-foot">
+                  <p>Loopy runs TypeScript workflows on your own machine and writes down every step.</p>
+                  <span class="wordmark">
+                    <svg viewBox="2 9 36 22" aria-hidden="true">
+                      <path
+                        d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="3.5"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                    loopy
+                  </span>
+                </footer>
+              </div>
+            </section>
+
+            <section class="page back" data-title="Save it once" aria-label="Page 2">
+              <div class="sheet">
+                <h2>Save it once.<br />Run it by name.</h2>
+                <p>
+                  Write a workflow in a <code>.loopy.ts</code> file. <code>loopy save</code> compiles it into a graph
+                  and keeps it. After that you run it by name, from any directory.
+                </p>
+                <figure
+                  class="art"
+                  data-art="wires"
+                  role="img"
+                  aria-label="A tangle of wires passes through a ring labelled loopy save and comes out as one clean line of steps. The line splits into two lanes that run side by side and join again."
+                ></figure>
+                <p class="small">
+                  A step runs a command, such as <code>sh</code>, <code>git</code> or <code>fs</code>, or a TypeScript
+                  module of your own. <code>branch</code>, <code>map</code> and <code>parallel</code> give the graph its
+                  shape.
+                </p>
+                <pre class="code"><code>export default loopy(<span class="s">"greet"</span>, {
+  input: { name: <span class="s">"string"</span> },
+  run: ({ input }) =&gt; {
+    const name = input.get(<span class="s">"name"</span>);
+    const greeting = format(<span class="s">"Hello, {name}!"</span>, { name });
+    log(greeting);
+    return { greeting };
+  },
+});</code></pre>
+                <pre class="term"><code><span class="p">$</span> loopy save greet.loopy.ts
+<span class="p">$</span> loopy run greet --name Ada</code></pre>
+                <footer class="folio">2<span>How to keep a script</span></footer>
+              </div>
+            </section>
+          </div>
+
+          <div class="leaf">
+            <section class="page front" data-title="It writes everything down" aria-label="Page 3">
+              <div class="sheet">
+                <h2>It writes<br />everything down.</h2>
+                <p>
+                  A daemon on your machine runs the graph and records every step in SQLite: when it started, each
+                  attempt, what it printed and how it ended.
+                </p>
+                <p>
+                  Each run pins the graph it started with. Saving a new version never changes a run that is already
+                  going.
+                </p>
+                <table class="ledger">
+                  <caption>
+                    An example run of a workflow called morning-digest.
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Time</th>
+                      <th scope="col">Step</th>
+                      <th scope="col">Try</th>
+                      <th scope="col">Result</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>09:00:00</td>
+                      <td>fetch</td>
+                      <td>1</td>
+                      <td>failed, exit 128</td>
+                    </tr>
+                    <tr>
+                      <td>09:00:02</td>
+                      <td>fetch</td>
+                      <td>2</td>
+                      <td>done in 3.1 s</td>
+                    </tr>
+                    <tr>
+                      <td>09:00:05</td>
+                      <td>commits</td>
+                      <td>1</td>
+                      <td>done in 0.4 s</td>
+                    </tr>
+                    <tr>
+                      <td>09:00:06</td>
+                      <td>summarise</td>
+                      <td>1</td>
+                      <td>done in 38 s</td>
+                    </tr>
+                    <tr class="held">
+                      <td>09:00:44</td>
+                      <td>approve</td>
+                      <td>1</td>
+                      <td>waiting for a person</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <dl class="cmds">
+                  <dt><span class="p">$</span> loopy logs &lt;run&gt; --follow</dt>
+                  <dd>prints a step's output while it runs.</dd>
+                  <dt><span class="p">$</span> loopy ui</dt>
+                  <dd>prints the dashboard's address. The dashboard shows the source, the graph, every run, attempt and log, updated live.</dd>
+                </dl>
+                <footer class="folio">3<span>Issue 1</span></footer>
+              </div>
+            </section>
+
+            <section class="page back" data-title="When a step fails" aria-label="Page 4">
+              <div class="sheet">
+                <h2>When a step fails, or needs you.</h2>
+                <p>A failed step retries with backoff, up to the number of attempts you allow.</p>
+                <pre class="code"><code>retry: { attempts: 3 }</code></pre>
+                <figure
+                  class="art centred"
+                  data-art="bell"
+                  style="width: 76%"
+                  role="img"
+                  aria-label="A service bell on a counter, ringing."
+                ></figure>
+                <p>
+                  A <code>wait</code> step holds the run until someone answers it, in the dashboard or from a
+                  terminal.
+                </p>
+                <pre class="term"><code><span class="p">$</span> loopy hook &lt;run&gt; approve</code></pre>
+                <p>
+                  <code>loopy stop</code> pauses a run and <code>loopy resume</code> picks it up again, even after a
+                  restart.
+                </p>
+                <footer class="folio">4<span>How to keep a script</span></footer>
+              </div>
+            </section>
+          </div>
+
+          <div class="leaf">
+            <section class="page front" data-title="On a schedule" aria-label="Page 5">
+              <div class="sheet">
+                <h2>On a schedule.</h2>
+                <p>Give a saved workflow a cron line and a time zone.</p>
+                <pre class="term"><code><span class="p">$</span> loopy schedule morning-digest \
+    --cron '0 9 * * 1-5' --tz Asia/Kolkata</code></pre>
+                <figure
+                  class="art centred"
+                  data-art="clock"
+                  style="width: 60%"
+                  role="img"
+                  aria-label="A clock at nine. The first minute after nine is shaded and labelled: up to a minute late."
+                ></figure>
+                <p>
+                  The daemon fires each slot once. A slot that comes up to a minute late still fires. Older slots are
+                  skipped, so a laptop that slept through the night does not run a backlog at breakfast.
+                </p>
+                <p><code>loopy daemon install</code> registers the daemon as a user service with launchd or systemd.</p>
+                <footer class="folio">5<span>Issue 1</span></footer>
+              </div>
+            </section>
+
+            <section class="page back" data-title="Secrets stay declared" aria-label="Page 6">
+              <div class="sheet">
+                <h2>Secrets stay declared.</h2>
+                <p>
+                  Workflows run in a sandbox by default. Each one lists the secrets it needs, and the daemon hands over
+                  those and no others, from its own vault.
+                </p>
+                <pre class="code"><code>secrets: [<span class="s">"SLACK_WEBHOOK"</span>],</code></pre>
+                <figure
+                  class="art"
+                  data-art="key"
+                  role="img"
+                  aria-label="An old key with a paper tag tied to it. The tag reads SLACK_WEBHOOK."
+                ></figure>
+                <pre class="term"><code><span class="p">$</span> loopy secrets set SLACK_WEBHOOK</code></pre>
+                <p>If a secret's value turns up in a log, the log prints <code>[redacted]</code> in its place.</p>
+                <footer class="folio">6<span>How to keep a script</span></footer>
+              </div>
+            </section>
+          </div>
+
+          <div class="leaf">
+            <section class="page front" data-title="The night the laptop slept" aria-label="Page 7">
+              <div class="sheet">
+                <h2>The night the laptop slept.</h2>
+                <p>
+                  Lids close and machines restart in the middle of runs. When the daemon comes back, it reads each
+                  step's receipt before it starts anything new.
+                </p>
+                <figure
+                  class="art bleed"
+                  data-art="laptop"
+                  role="img"
+                  aria-label="A closed laptop asleep on a desk at night, light leaking from under the lid. Taped to the wall is a receipt: fetch finished, commits finished, summarise started, marked uncertain."
+                ></figure>
+                <p>
+                  A step that finished keeps its result. A step whose result was lost does not run a second time.
+                  Loopy marks it uncertain, so a person can look before anything runs it again.
+                </p>
+                <footer class="folio">7<span>Issue 1</span></footer>
+              </div>
+            </section>
+
+            <section class="page back finale" data-title="Get a copy" aria-label="Page 8, the back cover">
+              <div class="sheet">
+                <h2>Get a copy.</h2>
+                <pre class="term"><code><span class="p">$</span> bun add -g loopy</code></pre>
+                <p>Needs Bun 1.4 or newer. On Linux it also needs bubblewrap. The first save or run starts the daemon.</p>
+                <p>From a clone of the repository, try the hello example:</p>
+                <pre class="term"><code><span class="p">$</span> loopy save examples/hello.loopy.ts
+<span class="p">$</span> loopy run hello --name Ada
+<span class="p">$</span> loopy ui</code></pre>
+                <p>Source and issues at <a href="https://github.com/hatim-s/loopy">github.com/hatim-s/loopy</a>.</p>
+                <figure
+                  class="art centred push"
+                  data-art="mark"
+                  style="width: 78%"
+                  role="img"
+                  aria-label="The Loopy mark, a rounded figure of eight, printed large."
+                ></figure>
+                <p class="small colophon">
+                  Printed in two inks, lamp and ink, both from the Loopy dashboard's palette. morning-digest and its
+                  runs are examples. Apache-2.0.
+                </p>
+              </div>
+            </section>
+          </div>
+        </main>
+
+        <div class="staples" aria-hidden="true"><i></i><i></i></div>
+        <div class="edges">
+          <button class="edge prev" type="button" data-dir="-1" aria-label="Previous page" hidden></button>
+          <button class="edge next" type="button" data-dir="1" aria-label="Next page"></button>
+        </div>
+      </div>
+
+      <nav class="controls" aria-label="Pages">
+        <button class="step" type="button" data-dir="-1">Back</button>
+        <ol class="markers">
+          <li><button type="button" data-page="1" aria-label="Page 1, cover">1</button></li>
+          <li><button type="button" data-page="2" aria-label="Page 2">2</button></li>
+          <li><button type="button" data-page="3" aria-label="Page 3">3</button></li>
+          <li><button type="button" data-page="4" aria-label="Page 4">4</button></li>
+          <li><button type="button" data-page="5" aria-label="Page 5">5</button></li>
+          <li><button type="button" data-page="6" aria-label="Page 6">6</button></li>
+          <li><button type="button" data-page="7" aria-label="Page 7">7</button></li>
+          <li><button type="button" data-page="8" aria-label="Page 8, back cover">8</button></li>
+        </ol>
+        <button class="step" type="button" data-dir="1">Next</button>
+      </nav>
+      <p class="hint" id="hint">Turn the pages with the arrow keys, a page corner or a swipe.</p>
+      <p class="sr-only" aria-live="polite" id="status"></p>
+    </div>
+
+    <script>
+      (function () {
+        "use strict";
+
+        /* ---------- Art ---------- */
+
+        // Small deterministic generator, so every visit prints the same plate.
+        function rng(seed) {
+          return function () {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            return seed / 4294967296;
+          };
+        }
+
+        // Tone painter. Alpha is the amount of ink; "erase" removes ink, as bare paper.
+        function painter(ctx) {
+          var p = {
+            ink: function () {
+              ctx.globalCompositeOperation = "source-over";
+              return p;
+            },
+            erase: function () {
+              ctx.globalCompositeOperation = "destination-out";
+              return p;
+            },
+            tone: function (a) {
+              ctx.fillStyle = "rgba(0,0,0," + a + ")";
+              return p;
+            },
+            lin: function (x0, y0, x1, y1, stops) {
+              var g = ctx.createLinearGradient(x0, y0, x1, y1);
+              stops.forEach(function (s) {
+                g.addColorStop(s[0], "rgba(0,0,0," + s[1] + ")");
+              });
+              ctx.fillStyle = g;
+              return p;
+            },
+            rad: function (x, y, r, stops) {
+              var g = ctx.createRadialGradient(x, y, 0, x, y, r);
+              stops.forEach(function (s) {
+                g.addColorStop(s[0], "rgba(0,0,0," + s[1] + ")");
+              });
+              ctx.fillStyle = g;
+              return p;
+            },
+            rect: function (x, y, w, h) {
+              ctx.fillRect(x, y, w, h);
+              return p;
+            },
+            path: function (d, rule, m) {
+              ctx.save();
+              if (m) {
+                ctx.setTransform(ctx.getTransform().multiply(m));
+              }
+              ctx.fill(new Path2D(d), rule || "nonzero");
+              ctx.restore();
+              return p;
+            },
+            circle: function (x, y, r) {
+              ctx.beginPath();
+              ctx.arc(x, y, r, 0, Math.PI * 2);
+              ctx.fill();
+              return p;
+            },
+            // A soft elliptical pool: radial falloff squashed to rx by ry.
+            pool: function (x, y, rx, ry, stops) {
+              ctx.save();
+              ctx.translate(x, y);
+              ctx.scale(1, ry / rx);
+              var g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+              stops.forEach(function (s) {
+                g.addColorStop(s[0], "rgba(0,0,0," + s[1] + ")");
+              });
+              ctx.fillStyle = g;
+              ctx.beginPath();
+              ctx.arc(0, 0, rx, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+              return p;
+            },
+            stroke: function (d, width, a, transform) {
+              ctx.save();
+              if (transform) {
+                ctx.setTransform(ctx.getTransform().multiply(transform));
+              }
+              ctx.lineWidth = width;
+              ctx.lineJoin = "round";
+              ctx.lineCap = "round";
+              if (typeof a === "number") {
+                ctx.strokeStyle = "rgba(0,0,0," + a + ")";
+              } else {
+                var g = ctx.createLinearGradient(a.x0, 0, a.x1, 0);
+                a.stops.forEach(function (s) {
+                  g.addColorStop(s[0], "rgba(0,0,0," + s[1] + ")");
+                });
+                ctx.strokeStyle = g;
+              }
+              ctx.stroke(new Path2D(d));
+              ctx.restore();
+              return p;
+            },
+          };
+          return p;
+        }
+
+        function catmull(points) {
+          var d = "M" + points[0][0].toFixed(1) + " " + points[0][1].toFixed(1);
+          for (var i = 0; i < points.length - 1; i++) {
+            var p0 = points[i - 1] || points[i];
+            var p1 = points[i];
+            var p2 = points[i + 1];
+            var p3 = points[i + 2] || p2;
+            var c1x = p1[0] + (p2[0] - p0[0]) / 6;
+            var c1y = p1[1] + (p2[1] - p0[1]) / 6;
+            var c2x = p2[0] - (p3[0] - p1[0]) / 6;
+            var c2y = p2[1] - (p3[1] - p1[1]) / 6;
+            d +=
+              " C" +
+              [c1x, c1y, c2x, c2y, p2[0], p2[1]]
+                .map(function (n) {
+                  return n.toFixed(1);
+                })
+                .join(" ");
+          }
+          return d;
+        }
+
+        var MARK =
+          "M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z";
+
+        var SHADE = "M139.3 50.2L177 77.7Q163 95 143 102.3L128.7 57.8Z";
+        var SCREEN_IN = "M181 150L188 108H259L252 150Z";
+
+        // Each plate: a size in design units, a tone painter per ink, and vector line work per ink.
+        var ARTS = {
+          lamp: {
+            w: 320,
+            h: 200,
+            blue: function (p) {
+              p.ink().lin(0, 0, 0, 156, [
+                [0, 0.66],
+                [1, 0.5],
+              ]).rect(0, 0, 320, 157);
+              p.lin(0, 156, 0, 200, [
+                [0, 0.62],
+                [1, 0.74],
+              ]).rect(0, 156, 320, 44);
+              p.tone(0.9).rect(233, 15, 66, 58);
+              p.erase().tone(1).circle(283, 30, 10.5);
+              p.ink().tone(0.9).circle(288.2, 25.8, 9.4);
+              p.erase().tone(1);
+              [
+                [246, 24],
+                [257, 37],
+                [276, 62],
+                [292, 50],
+                [243, 58],
+              ].forEach(function (s) {
+                p.circle(s[0], s[1], 1.15);
+              });
+              p.erase().rad(160, 90, 62, [
+                [0, 0.55],
+                [1, 0],
+              ]).circle(160, 90, 62);
+              for (var i = 0; i < 4; i++) {
+                var s = i * 3.2;
+                p.lin(160, 90, 214, 156, [
+                  [0, 0.34],
+                  [1, 0.24],
+                ]).path(
+                  "M" +
+                    (177 - s * 0.3) +
+                    " " +
+                    (77.7 + s * 0.2) +
+                    "L" +
+                    (308 - s * 2.4) +
+                    " 157L" +
+                    (118 + s * 2.4) +
+                    " 157L" +
+                    (143 + s * 0.3) +
+                    " " +
+                    (102.3 - s * 0.2) +
+                    "Z",
+                );
+              }
+              p.pool(214, 159, 104, 13, [
+                [0, 0.92],
+                [0.7, 0.5],
+                [1, 0],
+              ]);
+              p.tone(1).path(SCREEN_IN);
+              p.pool(220, 128, 70, 44, [
+                [0, 0.3],
+                [1, 0],
+              ]);
+            },
+            black: function (p) {
+              p.ink().rad(0, 0, 190, [
+                [0, 0.34],
+                [1, 0],
+              ]).rect(0, 0, 320, 200);
+              p.lin(0, 156, 0, 200, [
+                [0, 0.2],
+                [1, 0.38],
+              ]).rect(0, 157, 320, 43);
+              p.pool(244, 158, 52, 4.6, [
+                [0, 0.62],
+                [1, 0],
+              ]);
+              p.pool(63, 157, 30, 3.8, [
+                [0, 0.5],
+                [1, 0],
+              ]);
+              p.pool(103, 157, 13, 2.6, [
+                [0, 0.5],
+                [1, 0],
+              ]);
+              p.tone(0.32).path("M168 158H266L262 154H172Z");
+              p.tone(0.22).path("M93 139V152Q93 156 97 156H105Q109 156 109 152V139Z");
+              p.erase().pool(214, 159, 104, 13, [
+                [0, 0.55],
+                [1, 0],
+              ]);
+            },
+            lines: {
+              black:
+                '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
+                '<path d="M0 156.6H320" stroke-width="1.3"/>' +
+                '<path d="M60 150L80 90L132 58" stroke-width="3.1"/>' +
+                '<rect x="232" y="14" width="68" height="60" stroke-width="2.3"/>' +
+                '<path d="M266 14V74M232 44H300" stroke-width="1.5"/>' +
+                '<path d="M176 154L184 104H264L256 154Z" stroke-width="1.8"/>' +
+                '<path d="' +
+                SCREEN_IN +
+                '" stroke-width=".8"/>' +
+                '<path d="M168 158H266L262 154H172Z" stroke-width="1.5"/>' +
+                '<path d="M194.5 116H226M193.6 121.5H240M192.6 127H216M191.7 132.5H233M190.8 138H206" stroke-width="1.5"/>' +
+                '<path d="M93 139V152Q93 156 97 156H105Q109 156 109 152V139Z" stroke-width="1.4"/>' +
+                '<path d="M109 142.5Q116 142.5 116 147.5Q116 152 109 151.5" stroke-width="1.4"/>' +
+                '<path d="M98 134q-3-4 0-8t0-8M104 133q-3-4 0-8t0-8" stroke-width=".9"/>' +
+                "</g>" +
+                '<g fill="currentColor">' +
+                '<path d="M40 152.5Q40 148.5 60 148.5Q80 148.5 80 152.5Z"/>' +
+                '<circle cx="80" cy="90" r="3.7"/><circle cx="132" cy="58" r="3.7"/>' +
+                '<path d="' +
+                SHADE +
+                '"/></g>',
+              blue:
+                '<path d="M189.9 143.5H232" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>' +
+                '<rect x="234" y="140.6" width="3.4" height="5" fill="currentColor"/>',
+            },
+          },
+
+          wires: {
+            w: 320,
+            h: 88,
+            blue: function (p) {
+              p.ink().rad(66, 44, 62, [
+                [0, 0.74],
+                [0.55, 0.38],
+                [1, 0],
+              ]).circle(66, 44, 62);
+              p.rad(150, 44, 18, [
+                [0, 0.45],
+                [1, 0],
+              ]).circle(150, 44, 18);
+            },
+            black: function (p) {
+              p.ink().rad(60, 44, 40, [
+                [0, 0.14],
+                [1, 0],
+              ]).circle(60, 44, 40);
+            },
+            lines: (function () {
+              var r = rng(11);
+              var strands = "";
+              for (var s = 0; s < 8; s++) {
+                var pts = [[-6, 6 + r() * 76]];
+                for (var i = 0; i < 5; i++) {
+                  var a = r() * Math.PI * 2;
+                  var d = Math.sqrt(r()) * 40;
+                  pts.push([62 + Math.cos(a) * d * 1.15, 44 + Math.sin(a) * d * 0.9]);
+                }
+                pts.push([126, 44 + (r() - 0.5) * 10]);
+                pts.push([143, 44]);
+                strands += '<path d="' + catmull(pts) + '"/>';
+              }
+              var node = function (x, y) {
+                return '<circle cx="' + x + '" cy="' + y + '" r="4.4"/>';
+              };
+              var nodes = [
+                [184, 44],
+                [214, 44],
+                [251, 29],
+                [251, 59],
+                [286, 44],
+                [313, 44],
+              ];
+              return {
+                black:
+                  '<g fill="none" stroke="currentColor" stroke-linecap="round">' +
+                  '<g stroke-width="1.05">' +
+                  strands +
+                  "</g>" +
+                  '<circle cx="150" cy="44" r="7" stroke-width="2.2"/>' +
+                  '<path d="M157 44H179.6M188.4 44H209.6M218 44C228 44 230 29 240 29H246.6M255.4 29H262C272 29 272 44 281.6 44M218 44C228 44 230 59 240 59H246.6M255.4 59H262C272 59 272 44 281.6 44M290.4 44H308.6" stroke-width="1.5"/>' +
+                  '<g stroke-width="1.3">' +
+                  nodes.map(function (n) {
+                    return node(n[0], n[1]);
+                  }).join("") +
+                  '<circle cx="313" cy="44" r="7"/></g></g>' +
+                  '<text x="150" y="72" font-size="6.6" text-anchor="middle">loopy save</text>',
+                blue:
+                  '<g fill="currentColor">' +
+                  nodes.map(function (n) {
+                    return node(n[0], n[1]);
+                  }).join("") +
+                  "</g>",
+              };
+            })(),
+          },
+
+          bell: {
+            w: 240,
+            h: 156,
+            blue: function (p) {
+              var dome = "M48 124A72 66 0 0 1 192 124Z";
+              p.ink().lin(48, 0, 192, 0, [
+                [0, 0.22],
+                [0.55, 0.55],
+                [1, 0.92],
+              ]).path(dome);
+              p.erase().rad(92, 84, 26, [
+                [0, 1],
+                [1, 0],
+              ]).circle(92, 84, 26);
+              p.ink().tone(0.9).path("M46 124A74 7 0 0 0 194 124A74 7 0 0 0 46 124Z");
+            },
+            black: function (p) {
+              p.ink().lin(28, 0, 212, 0, [
+                [0, 0.35],
+                [1, 0.7],
+              ]).path("M28 132V140A92 13 0 0 0 212 140V132A92 13 0 0 1 28 132Z");
+              p.tone(0.12).path("M28 132A92 13 0 0 1 212 132A92 13 0 0 1 28 132Z");
+              p.lin(140, 0, 192, 0, [
+                [0, 0],
+                [1, 0.26],
+              ]).path("M48 124A72 66 0 0 1 192 124Z");
+            },
+            lines: {
+              black:
+                '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
+                '<path d="M28 132A92 13 0 0 1 212 132A92 13 0 0 1 28 132ZM28 132V140A92 13 0 0 0 212 140V132" stroke-width="1.6"/>' +
+                '<path d="M48 124A72 66 0 0 1 192 124" stroke-width="2"/>' +
+                '<path d="M46 124A74 7 0 0 0 194 124" stroke-width="1.5"/>' +
+                '<path d="M150 26L160 12M164 36L178 28M170 50L186 48M90 26L80 12M76 36L62 28M70 50L54 48" stroke-width="2.2"/>' +
+                "</g>" +
+                '<g fill="currentColor"><rect x="115.5" y="47" width="9" height="12" rx="1"/>' +
+                '<ellipse cx="120" cy="45" rx="13" ry="5.5"/></g>',
+              blue: "",
+            },
+          },
+
+          clock: {
+            w: 220,
+            h: 240,
+            blue: function (p) {
+              var cx = 110;
+              var cy = 130;
+              p.ink().tone(0.68).circle(cx + 9, cy + 9, 94);
+              p.erase().tone(1).circle(cx, cy, 94);
+              p.ink().rad(cx, cy, 94, [
+                [0, 0.04],
+                [0.7, 0.12],
+                [1, 0.32],
+              ]).circle(cx, cy, 94);
+              p.tone(1).path(
+                "M" +
+                  cx +
+                  " " +
+                  cy +
+                  "L" +
+                  cx +
+                  " " +
+                  (cy - 89) +
+                  "A89 89 0 0 1 " +
+                  (cx + 89 * Math.sin((6 * Math.PI) / 180)).toFixed(2) +
+                  " " +
+                  (cy - 89 * Math.cos((6 * Math.PI) / 180)).toFixed(2) +
+                  "Z",
+              );
+            },
+            black: function (p) {
+              p.ink().tone(0.16).circle(119, 139, 94);
+              p.erase().tone(1).circle(110, 130, 96);
+            },
+            lines: (function () {
+              var cx = 110;
+              var cy = 130;
+              var ticks = "";
+              for (var i = 0; i < 60; i++) {
+                var a = (i * 6 * Math.PI) / 180;
+                var r1 = i % 5 === 0 ? 76 : 82;
+                var sw = i % 5 === 0 ? 2.8 : 0.9;
+                ticks +=
+                  '<path d="M' +
+                  (cx + Math.sin(a) * r1).toFixed(2) +
+                  " " +
+                  (cy - Math.cos(a) * r1).toFixed(2) +
+                  "L" +
+                  (cx + Math.sin(a) * 88).toFixed(2) +
+                  " " +
+                  (cy - Math.cos(a) * 88).toFixed(2) +
+                  '" stroke-width="' +
+                  sw +
+                  '"/>';
+              }
+              return {
+                black:
+                  '<g fill="none" stroke="currentColor" stroke-linecap="round">' +
+                  '<circle cx="110" cy="130" r="94" stroke-width="4.4"/>' +
+                  ticks +
+                  '<path d="M110 130H58" stroke-width="6.4"/>' +
+                  '<path d="M110 142V58" stroke-width="3.4"/>' +
+                  '<path d="M114.5 50V19H105" stroke-width="1"/>' +
+                  "</g>" +
+                  '<circle cx="110" cy="130" r="6.5" fill="currentColor"/>' +
+                  '<text x="102" y="22" font-size="8.6" text-anchor="end">up to a minute late</text>',
+                blue: '<circle cx="110" cy="130" r="2.6" fill="currentColor"/>',
+              };
+            })(),
+          },
+
+          key: {
+            w: 300,
+            h: 160,
+            xf: { cx: 142, cy: 84, rot: -10, s: 1.08, tx: 2, ty: -12 },
+            blue: function (p) {
+              var body =
+                "M95 62a33 33 0 1 0 -66 0a33 33 0 1 0 66 0ZM77 62a15 15 0 1 0 -30 0a15 15 0 1 0 30 0Z" +
+                "M93 53h12v18h-12zM105 58h148v8h-148zM253 55h6v14h-6zM224 66h29v26h-6v-8h-6v8h-6v-12h-5v6h-6z";
+              p.ink().lin(0, 28, 0, 100, [
+                [0, 0.3],
+                [0.45, 0.7],
+                [1, 0.85],
+              ]).path(body, "evenodd");
+              p.erase().lin(0, 57, 0, 63, [
+                [0, 0.8],
+                [1, 0],
+              ]).rect(105, 57, 148, 6);
+              p.erase().rad(52, 40, 18, [
+                [0, 0.9],
+                [1, 0],
+              ]).circle(52, 40, 18);
+            },
+            black: function (p) {
+              p.ink().lin(0, 62, 0, 104, [
+                [0, 0],
+                [1, 0.3],
+              ]).path(
+                "M95 62a33 33 0 1 0 -66 0a33 33 0 1 0 66 0ZM77 62a15 15 0 1 0 -30 0a15 15 0 1 0 30 0Z",
+                "evenodd",
+              );
+              p.ink().lin(0, 66, 0, 92, [
+                [0, 0.1],
+                [1, 0.4],
+              ]).path("M224 66h29v26h-6v-8h-6v8h-6v-12h-5v6h-6z");
+            },
+            lines: {
+              black:
+                '<g fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6">' +
+                '<circle cx="62" cy="62" r="33"/><circle cx="62" cy="62" r="15"/>' +
+                '<path d="M93 53h12v18h-12zM105 58H253M105 66H224M253 55h6v14h-6zM224 66v26h6v-6h5v12h6v-8h6v8h6v-26"/>' +
+                '<path d="M40 86C26 94 22 104 31 113" stroke-width="1.2"/>' +
+                '<g transform="rotate(6 70 124)">' +
+                '<path d="M30 109H124V139H30L22 131V117Z" stroke-width="1.3"/>' +
+                '<circle cx="31.5" cy="124" r="3" stroke-width="1.1"/>' +
+                '<text x="42" y="127.4" font-size="9.2" font-weight="600">SLACK_WEBHOOK</text>' +
+                "</g></g>",
+              blue: "",
+            },
+          },
+
+          laptop: {
+            w: 320,
+            h: 196,
+            blue: function (p) {
+              var lid = "M62 110H198L220 150H40Z";
+              p.ink().lin(0, 0, 0, 97, [
+                [0, 0.64],
+                [1, 0.48],
+              ]).rect(0, 0, 320, 98);
+              p.lin(0, 97, 0, 196, [
+                [0, 0.5],
+                [1, 0.64],
+              ]).rect(0, 97, 320, 99);
+              p.tone(0.92).rect(19, 11, 78, 58);
+              p.erase().tone(1).circle(79, 27, 9.5);
+              p.ink().tone(0.92).circle(84, 22.6, 8.6);
+              p.erase().tone(1).circle(32, 22, 1.1).circle(46, 56, 1.1).circle(68, 47, 1.1).circle(29, 60, 1.1);
+              p.erase().tone(1).path(lid);
+              p.ink().tone(0.36).path(lid);
+              p.erase().pool(130, 168, 110, 15, [
+                [0, 0.88],
+                [0.6, 0.45],
+                [1, 0],
+              ]);
+              p.erase().tone(1).rect(42, 152.6, 176, 1.7).circle(130, 155.4, 1.4);
+              p.erase().stroke(zee(176, 80, 8), 2.6, 1).stroke(zee(190, 58, 11), 3.4, 1).stroke(zee(208, 30, 15), 4.3, 1);
+              p.erase().tone(1).path(RECEIPT.d, "nonzero", RECEIPT.m);
+              p.ink().tone(0.45).path("M258 5.5L292 3L293 13L259 15.5Z");
+            },
+            black: function (p) {
+              p.ink().rad(0, 0, 150, [
+                [0, 0.22],
+                [1, 0],
+              ]).rect(0, 0, 320, 196);
+              p.lin(0, 97, 0, 196, [
+                [0, 0.1],
+                [1, 0.28],
+              ]).rect(0, 97, 320, 99);
+              p.pool(134, 159, 100, 5.5, [
+                [0, 0.62],
+                [1, 0],
+              ]);
+              p.tone(0.26).path("M62 110H198L220 150H40Z");
+              p.tone(0.5).path("M40 150H220V158H40Z");
+              p.erase().pool(130, 169, 108, 14, [
+                [0, 0.7],
+                [1, 0],
+              ]);
+              p.erase().tone(1).rect(42, 152.6, 176, 1.7).circle(130, 155.4, 1.4);
+              p.erase().tone(1).path(RECEIPT.d, "nonzero", RECEIPT.m);
+            },
+            lines: null,
+          },
+
+          mark: {
+            w: 240,
+            h: 132,
+            blue: function (p) {
+              var m = new DOMMatrix([6, 0, 0, 6, 0, -54]);
+              p.stroke(MARK, 3.5, { x0: 3, x1: 37, stops: [[0, 1], [0.5, 0.62], [1, 0.3]] }, m);
+            },
+            black: function (p) {
+              var m = new DOMMatrix([6, 0, 0, 6, 0, -54]);
+              p.stroke(MARK, 3.5, { x0: 3, x1: 37, stops: [[0, 0.32], [0.5, 0], [1, 0]] }, m);
+            },
+            lines: {
+              black:
+                '<path d="' +
+                MARK +
+                '" transform="matrix(6 0 0 6 0 -54)" fill="none" stroke="currentColor" stroke-width=".22" stroke-linejoin="round"/>',
+              blue: "",
+            },
+          },
+        };
+
+        // A hand-drawn Z, for the sleeping laptop.
+        function zee(x, y, s) {
+          return "M" + x + " " + y + "h" + s + "l" + -s + " " + s * 1.15 + "h" + s;
+        }
+
+        // The receipt taped to the wall in the laptop plate, with a torn bottom edge. It hangs at a tilt.
+        var TILT = "rotate(2.5 275 50)";
+        var RECEIPT = (function () {
+          var d = "M236 8H314V92";
+          for (var x = 314, up = true; x > 236; x -= 5.2, up = !up) {
+            d += "L" + Math.max(236, x - 5.2).toFixed(1) + " " + (up ? 87.5 : 92);
+          }
+          var path = new DOMMatrix().translate(275, 50).rotate(2.5).translate(-275, -50);
+          return { d: d + "Z", m: path };
+        })();
+
+        ARTS.laptop.lines = {
+          black:
+            '<g fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">' +
+            '<path d="M0 97.5H320" stroke-width="1.3"/>' +
+            '<rect x="18" y="10" width="80" height="60" stroke-width="2.2"/>' +
+            '<path d="M58 10V70M18 40H98" stroke-width="1.4"/>' +
+            '<path d="M62 110H198L220 150H40Z" stroke-width="1.5"/>' +
+            '<path d="M40 150H220V158H40Z" stroke-width="1.5"/>' +
+            '<g transform="' +
+            TILT +
+            '"><path d="' +
+            RECEIPT.d +
+            '" stroke-width="1.2"/><path d="M243 27.5H307" stroke-width=".8"/></g></g>' +
+            '<g transform="' +
+            TILT +
+            '" font-size="6.3">' +
+            '<text x="243" y="22" font-weight="600">receipts</text>' +
+            '<text x="243" y="40">fetch</text><text x="307" y="40" text-anchor="end">finished</text>' +
+            '<text x="243" y="52">commits</text><text x="307" y="52" text-anchor="end">finished</text>' +
+            '<text x="243" y="64">summarise</text><text x="307" y="64" text-anchor="end">started</text>' +
+            "</g>",
+          blue:
+            '<g transform="' +
+            TILT +
+            '"><text x="307" y="78" font-size="6.3" text-anchor="end" font-weight="600">uncertain</text>' +
+            '<ellipse cx="291" cy="75.8" rx="19.5" ry="6.4" fill="none" stroke="currentColor" stroke-width="1.1"/></g>',
+        };
+
+        // Optional placement for a plate: rotate and scale its drawing about a centre, then nudge it.
+        function placement(xf) {
+          return new DOMMatrix()
+            .translate(xf.cx + xf.tx, xf.cy + xf.ty)
+            .rotate(xf.rot)
+            .scale(xf.s)
+            .translate(-xf.cx, -xf.cy);
+        }
+
+        var probe = document.getElementById("probe");
+        function inkColor(token) {
+          probe.style.color = "var(" + token + ")";
+          return getComputedStyle(probe).color;
+        }
+
+        var toneCache = {};
+        function tone(name, layer) {
+          var key = name + ":" + layer;
+          if (toneCache[key]) {
+            return toneCache[key];
+          }
+          var def = ARTS[name];
+          var scale = 2;
+          var c = document.createElement("canvas");
+          c.width = def.w * scale;
+          c.height = def.h * scale;
+          var ctx = c.getContext("2d", { willReadFrequently: true });
+          ctx.scale(scale, scale);
+          if (def.xf) {
+            var m = placement(def.xf);
+            ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+          }
+          if (def[layer]) {
+            def[layer](painter(ctx));
+          }
+          var data = ctx.getImageData(0, 0, c.width, c.height).data;
+          var alpha = new Uint8Array(c.width * c.height);
+          for (var i = 0; i < alpha.length; i++) {
+            alpha[i] = data[i * 4 + 3];
+          }
+          toneCache[key] = { a: alpha, tw: c.width, th: c.height };
+          return toneCache[key];
+        }
+
+        // Screens a tone plate into dots on a rotated grid, the way a riso drum would.
+        function halftone(canvas, t, W, H, color, cell, angle, seed) {
+          var dpr = Math.min(2, window.devicePixelRatio || 1);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          var ctx = canvas.getContext("2d");
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, W, H);
+          ctx.fillStyle = color;
+          var sx = t.tw / W;
+          var sy = t.th / H;
+          var a = (angle * Math.PI) / 180;
+          var ca = Math.cos(a);
+          var sa = Math.sin(a);
+          var n = Math.ceil(Math.hypot(W, H) / cell / 2) + 2;
+          var cx = W / 2;
+          var cy = H / 2;
+          var r = rng(seed);
+          var max = cell * 0.74;
+          ctx.beginPath();
+          for (var i = -n; i <= n; i++) {
+            for (var j = -n; j <= n; j++) {
+              var gx = i * cell;
+              var gy = j * cell;
+              var x = cx + gx * ca - gy * sa;
+              var y = cy + gx * sa + gy * ca;
+              if (x < -cell || y < -cell || x > W + cell || y > H + cell) {
+                continue;
+              }
+              var tx = Math.min(t.tw - 1, Math.max(0, (x * sx) | 0));
+              var ty = Math.min(t.th - 1, Math.max(0, (y * sy) | 0));
+              var v = t.a[ty * t.tw + tx] / 255;
+              if (v < 0.03) {
+                continue;
+              }
+              var rad = Math.min(max, cell * Math.sqrt(v / Math.PI) * 1.1) * (0.9 + r() * 0.2);
+              ctx.moveTo(x + rad, y);
+              ctx.arc(x, y, rad, 0, Math.PI * 2);
+            }
+          }
+          ctx.fill();
+        }
+
+        var colors = null;
+        function buildArt(fig) {
+          var def = ARTS[fig.dataset.art];
+          var wrap = "";
+          if (def.xf) {
+            var m = placement(def.xf);
+            wrap = '<g transform="matrix(' + [m.a, m.b, m.c, m.d, m.e, m.f].join(" ") + ')">';
+          }
+          var svg = function (body) {
+            return (
+              '<svg viewBox="0 0 ' +
+              def.w +
+              " " +
+              def.h +
+              '" aria-hidden="true">' +
+              wrap +
+              (body || "") +
+              (wrap ? "</g>" : "") +
+              "</svg>"
+            );
+          };
+          fig.style.aspectRatio = def.w + " / " + def.h;
+          fig.innerHTML =
+            '<div class="ink blue"><canvas></canvas>' +
+            svg(def.lines.blue) +
+            '</div><div class="ink black"><canvas></canvas>' +
+            svg(def.lines.black) +
+            "</div>";
+        }
+
+        function paintArt(fig) {
+          var W = fig.offsetWidth;
+          var H = fig.offsetHeight;
+          if (!W || !H || (fig._w === W && fig._h === H)) {
+            return;
+          }
+          fig._w = W;
+          fig._h = H;
+          colors = colors || { blue: inkColor("--lamp"), black: inkColor("--ink") };
+          var name = fig.dataset.art;
+          var canvases = fig.querySelectorAll("canvas");
+          halftone(canvases[0], tone(name, "blue"), W, H, colors.blue, 4.6, 15, 7);
+          halftone(canvases[1], tone(name, "black"), W, H, colors.black, 3.9, 45, 19);
+        }
+
+        var figures = Array.prototype.slice.call(document.querySelectorAll(".art[data-art]"));
+        figures.forEach(buildArt);
+        var pendingPaint = false;
+        function paintAll() {
+          if (pendingPaint) {
+            return;
+          }
+          pendingPaint = true;
+          requestAnimationFrame(function () {
+            pendingPaint = false;
+            figures.forEach(paintArt);
+          });
+        }
+        if ("ResizeObserver" in window) {
+          var ro = new ResizeObserver(paintAll);
+          figures.forEach(function (f) {
+            ro.observe(f);
+          });
+        }
+        paintAll();
+
+        /* ---------- Turning pages ---------- */
+
+        var root = document.documentElement;
+        var stage = document.getElementById("stage");
+        var zine = document.getElementById("zine");
+        var status = document.getElementById("status");
+        var hint = document.getElementById("hint");
+        var leaves = Array.prototype.slice.call(zine.querySelectorAll(".leaf"));
+        var pages = Array.prototype.slice.call(zine.querySelectorAll(".page"));
+        var markers = Array.prototype.slice.call(document.querySelectorAll(".markers button"));
+        var steps = Array.prototype.slice.call(document.querySelectorAll(".step"));
+        var edgePrev = document.querySelector(".edge.prev");
+        var edgeNext = document.querySelector(".edge.next");
+        var reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+        var N = leaves.length;
+        var P = pages.length;
+        var mode = root.classList.contains("mode-book") ? "book" : "strip";
+        var k = 0; // leaves turned, in book mode
+        var current = 1; // page in view, in strip mode
+        var animating = false;
+        var queued = null;
+
+        function clamp(v, lo, hi) {
+          return Math.max(lo, Math.min(hi, v));
+        }
+
+        function visiblePages() {
+          if (mode === "strip") {
+            return [current];
+          }
+          if (k === 0) {
+            return [1];
+          }
+          if (k === N) {
+            return [P];
+          }
+          return [2 * k, 2 * k + 1];
+        }
+
+        function spreadFor(page) {
+          return Math.floor(page / 2);
+        }
+
+        function restack() {
+          leaves.forEach(function (leaf, i) {
+            leaf.style.zIndex = i < k ? 10 + i : 10 + (N - i);
+          });
+        }
+
+        function announce() {
+          var shown = visiblePages();
+          var titles = shown.map(function (n) {
+            return pages[n - 1].dataset.title;
+          });
+          status.textContent =
+            (shown.length > 1 ? "Pages " + shown.join(" and ") : "Page " + shown[0]) +
+            " of " +
+            P +
+            ". " +
+            titles.join(". ") +
+            ".";
+        }
+
+        function sync() {
+          var shown = visiblePages();
+          markers.forEach(function (m) {
+            m.setAttribute("aria-current", shown.indexOf(+m.dataset.page) >= 0 ? "true" : "false");
+          });
+          hint.textContent =
+            mode === "book"
+              ? "Turn the pages with the arrow keys, a page corner or a swipe."
+              : "Swipe sideways to turn the page.";
+          var atStart = mode === "book" ? k === 0 : current === 1;
+          var atEnd = mode === "book" ? k === N : current === P;
+          steps[0].disabled = atStart;
+          steps[1].disabled = atEnd;
+          if (mode === "book") {
+            stage.dataset.pos = k === 0 ? "front" : k === N ? "back" : "open";
+            edgePrev.hidden = atStart;
+            edgeNext.hidden = atEnd;
+            pages.forEach(function (pg, i) {
+              pg.inert = shown.indexOf(i + 1) < 0;
+            });
+          } else {
+            pages.forEach(function (pg) {
+              pg.inert = false;
+            });
+          }
+        }
+
+        function afterTransition(el, ms, done) {
+          var finished = false;
+          var finish = function (e) {
+            if (finished || (e && (e.target !== el || e.propertyName !== "transform"))) {
+              return;
+            }
+            finished = true;
+            el.removeEventListener("transitionend", finish);
+            done();
+          };
+          el.addEventListener("transitionend", finish);
+          setTimeout(finish, ms + 80);
+        }
+
+        // Turns leaves one at a time toward the target spread. A long jump riffles through faster.
+        function flipTo(target) {
+          target = clamp(target, 0, N);
+          if (animating) {
+            queued = target;
+            return;
+          }
+          if (target === k) {
+            announce();
+            return;
+          }
+          var dir = target > k ? 1 : -1;
+          var leaf = leaves[dir > 0 ? k : k - 1];
+          var far = Math.abs(target - k) > 1;
+          var instant = reduce.matches;
+          var ms = far ? 420 : 900;
+          animating = true;
+          leaf.style.zIndex = 100;
+          leaf.style.setProperty("--turn", ms + "ms");
+          if (!instant) {
+            leaf.classList.add("turning");
+          }
+          k += dir;
+          leaf.classList.toggle("flipped", dir > 0);
+          sync();
+          var done = function () {
+            leaf.classList.remove("turning");
+            leaf.style.removeProperty("--turn");
+            animating = false;
+            restack();
+            var next = queued !== null ? queued : target;
+            queued = null;
+            if (next !== k) {
+              flipTo(next);
+            } else {
+              announce();
+            }
+          };
+          if (instant) {
+            done();
+          } else {
+            afterTransition(leaf, ms, done);
+          }
+        }
+
+        function goPage(n, smooth) {
+          n = clamp(n, 1, P);
+          var el = pages[n - 1];
+          current = n;
+          zine.scrollTo({
+            left: el.offsetLeft - (zine.clientWidth - el.offsetWidth) / 2,
+            behavior: smooth && !reduce.matches ? "smooth" : "auto",
+          });
+          sync();
+          announce();
+        }
+
+        function turn(dir) {
+          if (mode === "book") {
+            flipTo((queued !== null ? queued : k) + dir);
+          } else {
+            goPage(current + dir, true);
+          }
+        }
+
+        function go(page) {
+          if (mode === "book") {
+            flipTo(spreadFor(page));
+          } else {
+            goPage(page, true);
+          }
+        }
+
+        function applyBook(noAnim) {
+          if (noAnim) {
+            root.classList.add("no-anim");
+          }
+          leaves.forEach(function (leaf, i) {
+            leaf.style.transform = "";
+            leaf.classList.toggle("flipped", i < k);
+          });
+          restack();
+          sync();
+          if (noAnim) {
+            void zine.offsetWidth;
+            root.classList.remove("no-anim");
+          }
+        }
+
+        function layout() {
+          var fit = window.zineFit();
+          root.style.setProperty("--pw", fit.pw + "px");
+          var next = fit.book ? "book" : "strip";
+          if (next === mode) {
+            return;
+          }
+          var page = visiblePages()[0];
+          mode = next;
+          root.classList.toggle("mode-book", mode === "book");
+          root.classList.toggle("mode-strip", mode === "strip");
+          if (mode === "book") {
+            k = spreadFor(page);
+            applyBook(true);
+          } else {
+            leaves.forEach(function (leaf) {
+              leaf.style.transform = "";
+              leaf.style.zIndex = "";
+            });
+            goPage(page, false);
+          }
+        }
+
+        // Start where the URL says, then settle without animating.
+        root.style.setProperty("--pw", window.zineFit().pw + "px");
+        var start = clamp(parseInt(new URLSearchParams(location.search).get("page"), 10) || 1, 1, P);
+        if (mode === "book") {
+          k = spreadFor(start);
+          applyBook(true);
+        } else {
+          current = start;
+          sync();
+          requestAnimationFrame(function () {
+            goPage(start, false);
+          });
+        }
+        announce();
+
+        var resizeTimer = 0;
+        window.addEventListener("resize", function () {
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(layout, 120);
+        });
+
+        steps.forEach(function (b) {
+          b.addEventListener("click", function () {
+            turn(+b.dataset.dir);
+          });
+        });
+        markers.forEach(function (b) {
+          b.addEventListener("click", function () {
+            go(+b.dataset.page);
+          });
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.altKey || e.ctrlKey || e.metaKey) {
+            return;
+          }
+          var map = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 };
+          if (map[e.key]) {
+            e.preventDefault();
+            turn(map[e.key]);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            go(1);
+          } else if (e.key === "End") {
+            e.preventDefault();
+            go(P);
+          }
+        });
+
+        // Strip mode follows the swipe and marks the page that settles in the middle.
+        var scrollFrame = 0;
+        var settleTimer = 0;
+        zine.addEventListener("scroll", function () {
+          if (mode !== "strip" || scrollFrame) {
+            return;
+          }
+          scrollFrame = requestAnimationFrame(function () {
+            scrollFrame = 0;
+            var mid = zine.scrollLeft + zine.clientWidth / 2;
+            var best = 1;
+            var bestDist = Infinity;
+            pages.forEach(function (pg, i) {
+              var d = Math.abs(pg.offsetLeft + pg.offsetWidth / 2 - mid);
+              if (d < bestDist) {
+                bestDist = d;
+                best = i + 1;
+              }
+            });
+            if (best !== current) {
+              current = best;
+              sync();
+            }
+            clearTimeout(settleTimer);
+            settleTimer = setTimeout(announce, 250);
+          });
+        });
+
+        // Page corners: click to turn, or drag the page across the spine.
+        var drag = null;
+        [edgePrev, edgeNext].forEach(function (btn) {
+          btn.addEventListener("pointerdown", function (e) {
+            if (mode !== "book" || animating || e.button !== 0) {
+              return;
+            }
+            var dir = +btn.dataset.dir;
+            var index = dir > 0 ? k : k - 1;
+            if (index < 0 || index >= N) {
+              return;
+            }
+            btn.setPointerCapture(e.pointerId);
+            drag = { dir: dir, leaf: leaves[index], x0: e.clientX, moved: false, p: 0, id: e.pointerId };
+          });
+          btn.addEventListener("pointermove", function (e) {
+            if (!drag || e.pointerId !== drag.id) {
+              return;
+            }
+            var dx = e.clientX - drag.x0;
+            if (!drag.moved && Math.abs(dx) < 6) {
+              return;
+            }
+            if (!drag.moved) {
+              drag.moved = true;
+              root.classList.add("is-dragging");
+              drag.leaf.style.transition = "none";
+              drag.leaf.style.zIndex = 100;
+              drag.leaf.classList.add("dragging");
+            }
+            var pw = parseFloat(getComputedStyle(root).getPropertyValue("--pw")) || 500;
+            var p = clamp((drag.dir > 0 ? -dx : dx) / (pw * 1.5), 0, 1);
+            drag.p = p;
+            var angle = drag.dir > 0 ? -180 * p : -180 * (1 - p);
+            drag.leaf.style.transform = "rotateY(" + angle.toFixed(2) + "deg)";
+            drag.leaf.style.setProperty("--lift", Math.sin(p * Math.PI).toFixed(3));
+          });
+          var end = function (e) {
+            if (!drag || e.pointerId !== drag.id) {
+              return;
+            }
+            var d = drag;
+            drag = null;
+            root.classList.remove("is-dragging");
+            if (!d.moved) {
+              turn(d.dir);
+              return;
+            }
+            var leaf = d.leaf;
+            leaf.classList.remove("dragging");
+            leaf.style.removeProperty("--lift");
+            void leaf.offsetWidth;
+            leaf.style.transition = "";
+            leaf.style.transform = "";
+            animating = true;
+            if (d.p > 0.3) {
+              k += d.dir;
+              leaf.classList.toggle("flipped", d.dir > 0);
+              sync();
+            }
+            afterTransition(leaf, 900, function () {
+              animating = false;
+              restack();
+              announce();
+            });
+          };
+          btn.addEventListener("pointerup", end);
+          btn.addEventListener("pointercancel", end);
+          // Keyboard activation arrives as a click with no pointer behind it.
+          btn.addEventListener("click", function (e) {
+            if (e.detail === 0) {
+              turn(+btn.dataset.dir);
+            }
+          });
+        });
+
+        // Touch swipes anywhere on the book turn it too.
+        var swipe = null;
+        stage.addEventListener("pointerdown", function (e) {
+          if (mode === "book" && e.pointerType !== "mouse" && !e.target.closest(".edge")) {
+            swipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
+          }
+        });
+        stage.addEventListener("pointerup", function (e) {
+          if (!swipe || e.pointerId !== swipe.id) {
+            return;
+          }
+          var dx = e.clientX - swipe.x;
+          var dy = e.clientY - swipe.y;
+          swipe = null;
+          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+            turn(dx < 0 ? 1 : -1);
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

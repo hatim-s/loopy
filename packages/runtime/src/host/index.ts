@@ -1,0 +1,11 @@
+export { activate } from "./activation";
+
+export { ActivationWorkCleanupFailed } from "./activation/work";
+
+export { type DaemonOptions, makeDaemon } from "./daemon";
+
+export { PreparationError } from "./daemon-activation";
+
+export { DriverCleanupFailed } from "./heartbeat";
+
+export { ScheduleDefinitionError } from "./schedules";

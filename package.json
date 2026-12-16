@@ -1,0 +1,57 @@
+{
+  "name": "loopy-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": {
+    "packages": [
+      "packages/*",
+      "apps/*"
+    ],
+    "catalog": {
+      "@fontsource-variable/geist": "5.3.0",
+      "@fontsource-variable/geist-mono": "5.3.0",
+      "@types/react": "19.1.10",
+      "@types/react-dom": "19.1.7",
+      "@vitejs/plugin-react": "5.0.2",
+      "effect": "4.1.2",
+      "oxc-parser": "0.154.0",
+      "react": "19.1.1",
+      "react-dom": "19.1.1",
+      "vite": "7.1.2"
+    }
+  },
+  "packageManager": "bun@1.4.0",
+  "scripts": {
+    "dev": "bun --no-env-file packages/cli/src/index.ts ui",
+    "loopy": "bun --no-env-file packages/cli/src/index.ts",
+    "typecheck": "effect-tsgo tsc --noEmit && effect-tsgo tsc -p tsconfig.portable.json",
+    "test": "bun test --timeout 60000 ./packages/core/_tests_ ./packages/contract/_tests_ ./packages/sdk/_tests_ ./packages/runtime/_tests_ ./packages/compiler/_tests_ ./packages/cli/_tests_ ./packages/loopy/_tests_ ./apps/dashboard/_tests_",
+    "check": "bun run build && bun run lint && bun run typecheck && bun run test",
+    "build": "bun scripts/build.ts",
+    "install:global": "bun scripts/install-global.ts",
+    "fmt": "biome format --write .",
+    "fmt:check": "biome format .",
+    "lint": "biome check . && eslint . && node tools/anti-slop/_tests_/run.mjs",
+    "acceptance:local": "bun --no-env-file packages/loopy/_tests_/acceptance/run.ts",
+    "acceptance:package": "bun run build && bun --no-env-file packages/loopy/_tests_/acceptance/package.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.2.2",
+    "@effect/tsgo": "0.67.5",
+    "@loopy/cli": "workspace:*",
+    "@loopy/compiler": "workspace:*",
+    "@loopy/contract": "workspace:*",
+    "@loopy/core": "workspace:*",
+    "@loopy/runtime": "workspace:*",
+    "@loopy/sdk": "workspace:*",
+    "@typescript/native": "npm:typescript@7.0.2",
+    "bun-types": "1.4.0",
+    "effect": "catalog:",
+    "eslint": "10.8.1",
+    "eslint-plugin-sonarjs": "4.2.2",
+    "eslint-plugin-unicorn": "77.0.0",
+    "@hatimcodes/loopy": "workspace:*",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.66.0"
+  }
+}

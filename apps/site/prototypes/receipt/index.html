@@ -1,0 +1,1703 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy, a receipt for every run</title>
+    <meta
+      name="description"
+      content="Loopy runs TypeScript workflows on your machine and records every step of every run."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,300..800&display=swap"
+    />
+
+    <style id="palette">
+      /* Copied from ../palettes.css: the colour-scheme rules and the paper palette, as plain :root. */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root {
+        --page: light-dark(#eef0ee, #121416);
+        --panel: light-dark(#fafbfa, #171a1d);
+        --sunken: light-dark(#e7e9e6, #0f1113);
+        --raised: light-dark(#e2e5e1, #20242a);
+        --hover: light-dark(#f3f4f2, #1a1e22);
+        --selected: light-dark(rgb(58 85 200 / 0.07), rgb(154 170 240 / 0.08));
+        --ink: light-dark(#191f2b, #e8eae7);
+        --muted: light-dark(#586170, #9ca3aa);
+        --faint: light-dark(#666e7b, #7f868e);
+        --line: light-dark(#dadeda, #23282d);
+        --line-strong: light-dark(#c4c9c4, #323940);
+        --track: light-dark(#868d97, #5c636b);
+        --grid: light-dark(#d0d4cf, #262b30);
+        --active: light-dark(#2f4bbf, #9aaaf0);
+        --lamp: light-dark(#3a55c8, #9aaaf0);
+        --lamp-strong: light-dark(#2a43aa, #bcc7f6);
+        --success: light-dark(#24704b, #6fcf9a);
+        --danger: light-dark(#b9433a, #ee8a80);
+        --attention: light-dark(#855c00, #e9c06f);
+        --neutral: light-dark(#5d6570, #8f969d);
+        --success-soft: light-dark(rgb(36 112 75 / 0.09), rgb(111 207 154 / 0.12));
+        --danger-soft: light-dark(rgb(185 67 58 / 0.08), rgb(238 138 128 / 0.13));
+        --attention-soft: light-dark(rgb(160 112 0 / 0.1), rgb(233 192 111 / 0.13));
+        --active-soft: light-dark(rgb(58 85 200 / 0.1), rgb(154 170 240 / 0.13));
+        --neutral-soft: light-dark(rgb(93 101 112 / 0.09), rgb(143 150 157 / 0.14));
+        --chart-ok: light-dark(#7db89a, #3f8a66);
+        --chart-bad: light-dark(#c9493f, #ee8a80);
+        --chart-cancel: light-dark(#adb3b0, #5c636b);
+        --chart-live: light-dark(#3a55c8, #9aaaf0);
+        --shadow: 0 14px 36px -17px light-dark(rgb(25 31 43 / 0.28), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(25 31 43 / 0.2), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(25 31 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+
+    <style>
+      :root {
+        --paper-w: min(440px, calc(100vw - 48px));
+        --mono: "Martian Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+        /* The darkest surface in either theme: ink-dark in light, the sunken floor in dark. */
+        --hole: light-dark(color-mix(in srgb, var(--ink) 82%, var(--raised)), var(--sunken));
+        --print: var(--ink);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+      }
+
+      body {
+        font-family: var(--mono);
+        font-stretch: 87.5%;
+        font-size: 13px;
+        line-height: 1.55;
+        min-height: 100vh;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--lamp);
+        outline-offset: 3px;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+      }
+
+      /* The desk and the column the printer and its paper share. */
+      .desk {
+        position: relative;
+        min-height: 100vh;
+        padding: 28px 12px 96px;
+        overflow-x: clip;
+      }
+
+      .bench {
+        position: relative;
+        width: min(calc(var(--paper-w) + 76px), 100%);
+        margin: 0 auto;
+      }
+
+      /* Printer, seen from above. The slot sits near the front edge. */
+      .printer {
+        position: relative;
+        z-index: 2;
+        height: 98px;
+        padding: 16px 20px 0 22px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        border-radius: 18px 18px 11px 11px;
+        background: var(--raised);
+        box-shadow:
+          inset 0 1px 0 color-mix(in srgb, var(--panel) 70%, transparent),
+          inset 0 0 0 1px color-mix(in srgb, var(--line-strong) 70%, transparent),
+          var(--shadow);
+        align-items: flex-start;
+      }
+
+      .printer::before {
+        /* The lid seam. */
+        content: "";
+        position: absolute;
+        left: 14px;
+        right: 14px;
+        top: 56px;
+        height: 1px;
+        background: color-mix(in srgb, var(--line-strong) 80%, transparent);
+      }
+
+      .plate {
+        font-weight: 750;
+        font-size: 17px;
+        font-stretch: 112.5%;
+        letter-spacing: 0.04em;
+        line-height: 30px;
+        color: color-mix(in srgb, var(--ink) 52%, var(--raised));
+        text-shadow: 0 1px 0 color-mix(in srgb, var(--panel) 75%, transparent);
+      }
+
+      .led {
+        margin-left: auto;
+        margin-top: 11px;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        color: var(--track);
+        background: currentColor;
+        box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 20%, transparent);
+      }
+
+      .led[data-tone="blue"] {
+        color: var(--lamp);
+      }
+
+      .led[data-tone="ok"] {
+        color: var(--success);
+      }
+
+      .led[data-tone="bad"] {
+        color: var(--danger);
+      }
+
+      .led[data-tone="neutral"] {
+        color: var(--neutral);
+      }
+
+      .printer.busy .led {
+        animation: blink 0.5s steps(2, jump-none) infinite;
+      }
+
+      @keyframes blink {
+        50% {
+          opacity: 0.35;
+        }
+      }
+
+      .slot {
+        position: absolute;
+        left: 50%;
+        bottom: 20px;
+        width: calc(var(--paper-w) + 14px);
+        height: 9px;
+        translate: -50% 0;
+        border-radius: 5px;
+        background: var(--hole);
+        box-shadow: inset 0 2px 3px color-mix(in srgb, var(--hole) 70%, transparent);
+      }
+
+      /* A keycap, not a web button. */
+      .key {
+        font: inherit;
+        font-size: 11.5px;
+        font-weight: 650;
+        letter-spacing: 0.01em;
+        color: var(--ink);
+        background: var(--panel);
+        border: 1px solid var(--line-strong);
+        border-bottom-width: 3px;
+        border-radius: 6px;
+        padding: 6px 11px 5px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .key:hover {
+        background: var(--hover);
+      }
+
+      .key:active {
+        border-bottom-width: 1px;
+        translate: 0 2px;
+      }
+
+      .feed-note,
+      .spike-cap {
+        font-size: 11px;
+        line-height: 1.6;
+        color: var(--muted);
+        margin: 0;
+      }
+
+      .feed-note {
+        display: none;
+      }
+
+      /* The paper. Its top edge leaves the slot and lies over the printer's front lip. */
+      .tray {
+        position: relative;
+        z-index: 3;
+        width: var(--paper-w);
+        margin: -24px auto 0;
+      }
+
+      .tray::before {
+        /* Shadow plate. The paper itself is masked for its torn edge, which would clip a shadow. */
+        content: "";
+        position: absolute;
+        inset: 0 0 10px;
+        box-shadow: var(--shadow);
+        z-index: -1;
+      }
+
+      .paper {
+        position: relative;
+        overflow: hidden;
+        background: var(--panel);
+        color: var(--print);
+        padding: 30px 24px 34px;
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 80%, transparent);
+        transition: height 90ms linear;
+        -webkit-mask: conic-gradient(from -45deg at bottom, transparent, black 1deg 89deg, transparent 90deg)
+          50% / 14px 100%;
+        mask: conic-gradient(from -45deg at bottom, transparent, black 1deg 89deg, transparent 90deg)
+          50% / 14px 100%;
+      }
+
+      .paper::before {
+        /* The slot shades the paper where it comes out. */
+        content: "";
+        position: absolute;
+        inset: 0 0 auto;
+        height: 22px;
+        background: linear-gradient(var(--sunken), transparent);
+        pointer-events: none;
+      }
+
+      .ln {
+        position: relative;
+      }
+
+      .paper.printing .ln:not(.on) {
+        visibility: hidden;
+      }
+
+      .ln.hot {
+        animation: develop 0.7s ease-out;
+      }
+
+      @keyframes develop {
+        from {
+          opacity: 0.25;
+        }
+      }
+
+      .center {
+        text-align: center;
+      }
+
+      .mut {
+        color: var(--muted);
+      }
+
+      .small {
+        font-size: 11px;
+        line-height: 1.6;
+      }
+
+      .mark {
+        display: block;
+        width: 92px;
+        height: auto;
+        margin: 0 auto 4px;
+        color: var(--print);
+      }
+
+      h1.title {
+        margin: 0 0 6px;
+        text-align: center;
+        font-size: 34px;
+        line-height: 1.1;
+        font-weight: 780;
+        font-stretch: 112.5%;
+        letter-spacing: 0.02em;
+      }
+
+      .rule {
+        height: 14px;
+        margin: 4px 0;
+        background-position: 0 50%;
+        background-repeat: repeat-x;
+      }
+
+      .rule.dash {
+        background-image: linear-gradient(90deg, var(--print) 55%, transparent 55%);
+        background-size: 9px 1px;
+      }
+
+      .rule.dot {
+        background-image: radial-gradient(circle, var(--print) 0.9px, transparent 1.2px);
+        background-size: 6px 4px;
+        opacity: 0.7;
+      }
+
+      .rule.double {
+        background-image:
+          linear-gradient(var(--print), var(--print)), linear-gradient(var(--print), var(--print));
+        background-size:
+          100% 1px,
+          100% 1px;
+        background-position:
+          0 5px,
+          0 8px;
+      }
+
+      .gap {
+        height: 12px;
+      }
+
+      .kv {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 2ch;
+      }
+
+      .kv > :last-child {
+        text-align: right;
+        overflow-wrap: anywhere;
+      }
+
+      .kv b {
+        font-weight: 700;
+      }
+
+      .kv.indent > :first-child {
+        padding-left: 2ch;
+      }
+
+      h2.rev {
+        display: table;
+        margin: 6px auto 8px;
+        padding: 1px 8px 0;
+        font: inherit;
+        font-weight: 750;
+        letter-spacing: 0.06em;
+        background: var(--print);
+        color: var(--panel);
+      }
+
+      p.p {
+        margin: 0 0 8px;
+      }
+
+      code {
+        font: inherit;
+        font-weight: 700;
+      }
+
+      p.p code {
+        white-space: nowrap;
+      }
+
+      .stub p.p code {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
+      .cols,
+      .item,
+      .sub {
+        display: grid;
+        grid-template-columns: 12ch minmax(0, 1fr) 7ch 10.5ch;
+        column-gap: 1ch;
+        align-items: baseline;
+      }
+
+      .cols {
+        color: var(--muted);
+        font-size: 10.5px;
+        letter-spacing: 0.04em;
+      }
+
+      .lk {
+        display: contents;
+      }
+
+      .lk > :last-child,
+      .cols > :nth-child(2) {
+        overflow-wrap: anywhere;
+      }
+
+      .item > :nth-child(2),
+      .sub > :nth-child(2),
+      .cols > :nth-child(3) {
+        text-align: right;
+      }
+
+      .item {
+        padding-top: 3px;
+      }
+
+      .lk > :first-child {
+        font-weight: 650;
+      }
+
+      .sub {
+        color: var(--muted);
+      }
+
+      .sub > :first-child {
+        grid-column: 1 / 3;
+        padding-left: 2ch;
+      }
+
+      .sub.wide > :first-child {
+        grid-column: 1 / -1;
+      }
+
+      .sub code {
+        color: var(--print);
+      }
+
+      .st {
+        white-space: nowrap;
+      }
+
+      .g {
+        display: inline-block;
+        width: 0.62em;
+        height: 0.62em;
+        margin-right: 0.55ch;
+        vertical-align: 0.02em;
+        background: currentColor;
+      }
+
+      [data-tone="ok"] .g,
+      .tone-ok {
+        color: var(--success);
+      }
+
+      [data-tone="bad"] .g,
+      .tone-bad {
+        color: var(--danger);
+      }
+
+      [data-tone="warn"] .g,
+      .tone-warn {
+        color: var(--attention);
+      }
+
+      [data-tone="blue"] .g,
+      .tone-blue {
+        color: var(--lamp);
+      }
+
+      [data-tone="neutral"] .g,
+      .tone-neutral {
+        color: var(--neutral);
+      }
+
+      .st span:last-child {
+        color: var(--print);
+      }
+
+      .sub .st span:last-child {
+        color: var(--muted);
+      }
+
+      /* The outcome prints at double height, then the stamp lands on it. */
+      .outcome {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        padding: 2px 0;
+      }
+
+      .outcome b {
+        font-size: 24px;
+        line-height: 1.15;
+        font-weight: 800;
+        font-stretch: 75%;
+        letter-spacing: 0.03em;
+      }
+
+      .stamp {
+        position: absolute;
+        left: 19%;
+        top: -31px;
+        padding: 3px 12px 1px;
+        font-size: 25px;
+        line-height: 1.2;
+        font-weight: 800;
+        font-stretch: 75%;
+        letter-spacing: 0.08em;
+        border: 3px solid currentColor;
+        border-radius: 7px;
+        rotate: -10deg;
+        opacity: 0.8;
+        pointer-events: none;
+        -webkit-mask-image: var(--grain);
+        mask-image: var(--grain);
+        -webkit-mask-size: 160px 70px;
+        mask-size: 160px 70px;
+      }
+
+      .stamp.tone-ok {
+        color: var(--success);
+      }
+
+      .stamp.tone-bad {
+        color: var(--danger);
+      }
+
+      .stamp.tone-neutral {
+        color: var(--neutral);
+      }
+
+      .ln.on .stamp.thump {
+        animation: thump 0.22s cubic-bezier(0.3, 0, 0.5, 1.4) both;
+      }
+
+      @keyframes thump {
+        from {
+          opacity: 0;
+          scale: 1.7;
+        }
+      }
+
+      :root {
+        --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='70'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 0 0 0 2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+
+      .num {
+        display: grid;
+        grid-template-columns: 3ch minmax(0, 1fr);
+        margin-bottom: 8px;
+      }
+
+      .num > div > code {
+        display: block;
+        overflow-wrap: anywhere;
+      }
+
+      .num p {
+        margin: 2px 0 0;
+      }
+
+      .list {
+        display: grid;
+        grid-template-columns: 8ch minmax(0, 1fr);
+        column-gap: 1ch;
+      }
+
+      .list > :first-child {
+        color: var(--muted);
+      }
+
+      .cmd {
+        display: grid;
+        grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+        column-gap: 2ch;
+        align-items: baseline;
+      }
+
+      .cmd > :last-child {
+        text-align: right;
+        color: var(--muted);
+      }
+
+      .barcode {
+        display: block;
+        width: 100%;
+        height: 54px;
+        margin: 6px 0 4px;
+        color: var(--print);
+      }
+
+      .hash {
+        font-size: 10.5px;
+        letter-spacing: 0.08em;
+        line-height: 1.5;
+        color: var(--muted);
+        overflow-wrap: anywhere;
+      }
+
+      .perf {
+        height: 12px;
+        margin: 14px -24px 12px;
+        background: radial-gradient(circle, var(--page) 2.4px, transparent 2.9px) 4px 50% / 12px 12px repeat-x;
+      }
+
+      .stub {
+        font-size: 11.5px;
+      }
+
+      /* The spike: earlier receipts, pinned through the top. */
+      .spike {
+        position: relative;
+        width: 240px;
+        height: 330px;
+        margin: 44px auto 0;
+      }
+
+      .spike-base {
+        position: absolute;
+        left: 120px;
+        top: 66px;
+        width: 86px;
+        height: 86px;
+        translate: -50% -50%;
+        border-radius: 50%;
+        background: var(--raised);
+        box-shadow:
+          inset 0 0 0 1px var(--line-strong),
+          var(--shadow);
+      }
+
+      .needle {
+        position: absolute;
+        left: 120px;
+        top: 66px;
+        width: 10px;
+        height: 10px;
+        translate: -50% -50%;
+        border-radius: 50%;
+        background: var(--track);
+        box-shadow:
+          0 0 0 2px var(--panel),
+          0 0 0 3px var(--line-strong);
+        z-index: 30;
+      }
+
+      .mini {
+        position: absolute;
+        left: 45px;
+        top: 36px;
+        width: 150px;
+        height: 216px;
+        padding: 0;
+        border: 0;
+        background: none;
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        transform-origin: 75px 30px;
+        rotate: var(--a, 0deg);
+        filter: drop-shadow(0 3px 4px color-mix(in srgb, var(--hole) 22%, transparent));
+      }
+
+      .mini:focus-visible {
+        outline-offset: 2px;
+      }
+
+      .mini-paper {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        height: 100%;
+        padding: 46px 14px 0;
+        text-align: left;
+        background: var(--panel);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 80%, transparent);
+        -webkit-mask: conic-gradient(from -45deg at bottom, transparent, black 1deg 89deg, transparent 90deg)
+          50% / 10px 100%;
+        mask: conic-gradient(from -45deg at bottom, transparent, black 1deg 89deg, transparent 90deg)
+          50% / 10px 100%;
+      }
+
+      .mini-name {
+        font-size: 10.5px;
+        font-weight: 750;
+      }
+
+      .mini-time {
+        font-size: 8.5px;
+        color: var(--muted);
+      }
+
+      .mini-greek {
+        display: block;
+        height: 4px;
+        background: color-mix(in srgb, var(--print) 16%, transparent);
+      }
+
+      .mini-stamp {
+        align-self: center;
+        margin-top: 10px;
+        padding: 1px 7px 0;
+        font-size: 13px;
+        font-weight: 800;
+        font-stretch: 75%;
+        letter-spacing: 0.08em;
+        border: 2px solid currentColor;
+        border-radius: 4px;
+        rotate: -8deg;
+        opacity: 0.85;
+      }
+
+      .spike-cap {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        text-align: center;
+      }
+
+      .again {
+        display: block;
+        margin: 26px auto 0;
+      }
+
+      .ghost {
+        position: fixed;
+        z-index: 50;
+        overflow: hidden;
+        pointer-events: none;
+        margin: 0;
+      }
+
+      .all {
+        position: fixed;
+        left: 12px;
+        bottom: 12px;
+        z-index: 60;
+        padding: 4px 8px;
+        font-size: 11px;
+        color: var(--muted);
+        text-decoration: none;
+        background: color-mix(in srgb, var(--page) 88%, transparent);
+        border-radius: 4px;
+      }
+
+      .all:hover {
+        color: var(--ink);
+        text-decoration: underline;
+      }
+
+      @media (min-width: 1000px) {
+        .feed-note {
+          display: block;
+          position: absolute;
+          left: calc(100% + 26px);
+          top: 22px;
+          width: 210px;
+        }
+      }
+
+      @media (min-width: 1120px) {
+        .spike {
+          position: absolute;
+          right: calc(100% + 70px);
+          top: 132px;
+          margin: 0;
+        }
+      }
+
+      @media (max-width: 520px) {
+        body {
+          font-size: 12px;
+        }
+
+        /* A fixed link would sit on the receipt here, so it moves to the end of the page. */
+        .all {
+          position: static;
+          display: block;
+          width: max-content;
+          margin: 8px auto 20px;
+        }
+
+        .desk {
+          padding-top: 14px;
+        }
+
+        .printer {
+          padding: 14px 14px 0 16px;
+        }
+
+        .paper {
+          padding: 26px 16px 30px;
+        }
+
+        .perf {
+          margin-inline: -16px;
+        }
+
+        /* On a phone the kind sits beside the step name, and the columns are time and status. */
+        .cols,
+        .item,
+        .sub {
+          grid-template-columns: minmax(0, 1fr) 7ch 10.5ch;
+        }
+
+        .lk {
+          display: flex;
+          flex-wrap: wrap;
+          column-gap: 1ch;
+        }
+
+        .lk > :last-child {
+          color: var(--muted);
+        }
+
+        .cols > :nth-child(2) {
+          display: none;
+        }
+
+        .sub > :first-child {
+          grid-column: 1 / 2;
+        }
+
+        .sub.wide > :first-child {
+          grid-column: 1 / -1;
+        }
+
+        h1.title {
+          font-size: 30px;
+        }
+
+        .stamp {
+          left: 2%;
+          font-size: 22px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .paper {
+          transition: none;
+        }
+
+        .ln.hot,
+        .ln.on .stamp.thump,
+        .printer.busy .led {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <main class="desk">
+      <div class="bench">
+        <div class="printer" id="printer">
+          <span class="plate" aria-hidden="true">loopy</span>
+          <span class="led" id="led" data-tone="blue" aria-hidden="true"></span>
+          <button class="key" id="feed" type="button">Print another run</button>
+          <span class="slot" aria-hidden="true"></span>
+        </div>
+        <p class="feed-note">Prints an example receipt for another kind of run: a failure, a crash, a cancel or a clean run.</p>
+        <p class="sr-only" id="status" role="status" aria-live="polite"></p>
+
+        <div class="tray">
+          <article class="paper" id="paper" aria-label="Run receipt"></article>
+        </div>
+
+        <button class="key again" id="again" type="button">Print another run</button>
+
+        <section class="spike" id="spike" aria-label="Earlier receipts">
+          <span class="spike-base" aria-hidden="true"></span>
+          <div id="minis"></div>
+          <span class="needle" aria-hidden="true"></span>
+          <p class="spike-cap">Earlier runs. Select one to read its receipt.</p>
+        </section>
+      </div>
+    </main>
+
+    <a class="all" href="../index.html">All directions</a>
+
+    <script>
+      const params = new URLSearchParams(location.search);
+      const theme = params.get("theme");
+
+      if (theme === "light" || theme === "dark") {
+        document.documentElement.dataset.theme = theme;
+      }
+
+      const reduceMotion =
+        matchMedia("(prefers-reduced-motion: reduce)").matches || params.has("still");
+
+      /* Seeded randomness, so run ids and hashes stay the same between visits. */
+      function seeded(seed) {
+        let a = seed >>> 0;
+
+        return () => {
+          a = (a + 0x6d2b79f5) >>> 0;
+          let t = a;
+          t = Math.imul(t ^ (t >>> 15), t | 1);
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function hashText(text) {
+        let h = 2166136261;
+
+        for (const ch of text) {
+          h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+        }
+
+        return h >>> 0;
+      }
+
+      function hex(rand, length) {
+        let out = "";
+
+        for (let i = 0; i < length; i += 1) {
+          out += Math.floor(rand() * 16).toString(16);
+        }
+
+        return out;
+      }
+
+      function uuid(rand) {
+        const h = hex(rand, 32);
+
+        return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20)}`;
+      }
+
+      function clock(seconds) {
+        const pad = (n) => String(n).padStart(2, "0");
+
+        return `${pad(Math.floor(seconds / 3600) % 24)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+      }
+
+      function escapeHtml(text) {
+        return String(text)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
+
+      /* Backticks in copy become printed commands. */
+      function rich(text) {
+        return escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+      }
+
+      const DATE = "FRI 11 DEC 2026";
+      const TZ = "Asia/Kolkata";
+
+      /* Example workflows. Every name, time and duration here is example data. */
+      const WORKFLOWS = {
+        "morning-digest": {
+          file: "morning-digest.loopy.ts",
+          mode: "full",
+          cron: "0 9 * * 1-5",
+          next: "MON 14 DEC 09:00",
+          secrets: ["SLACK_WEBHOOK_URL"],
+        },
+        "deps-audit": {
+          file: "deps-audit.loopy.ts",
+          mode: "full",
+          cron: "0 3 * * *",
+          next: "SAT 12 DEC 03:00",
+          secrets: [],
+        },
+        "nightly-backup": {
+          file: "nightly-backup.loopy.ts",
+          mode: "sandbox",
+          cron: "0 1 * * *",
+          next: "SAT 12 DEC 01:00",
+          secrets: [],
+        },
+        "inbox-digest": {
+          file: "inbox-digest.loopy.ts",
+          mode: "full",
+          cron: "30 7 * * *",
+          next: "SAT 12 DEC 07:30",
+          secrets: ["MAIL_TOKEN"],
+        },
+        review: {
+          file: "examples/review.loopy.ts",
+          mode: "full",
+          cron: null,
+          secrets: [],
+        },
+      };
+
+      const item = (label, kind, time, status, tone) => ({ t: "item", label, kind, time, status, tone });
+      const sub = (text, time = "", status = "", tone = "") => ({ t: "sub", text, time, status, tone });
+      const p = (text, cls = "") => ({ t: "p", text, cls });
+      const kv = (k, v, cls = "") => ({ t: "kv", k, v, cls });
+      const rev = (text) => ({ t: "rev", text });
+
+      const OUTCOMES = {
+        succeeded: { word: "SUCCEEDED", tone: "ok", led: "ok", said: "succeeded" },
+        failed: { word: "FAILED", tone: "bad", led: "bad", said: "failed" },
+        cancelled: { word: "CANCELLED", tone: "neutral", led: "neutral", said: "was cancelled" },
+      };
+
+      const TEMPLATES = {
+        digest: {
+          slug: "morning-digest",
+          outcome: "succeeded",
+          totals: [["STEPS", "6"], ["ATTEMPTS", "5"], ["WAITED ON YOU", "11m 49s"], ["WALL TIME", "12m 33s"]],
+          items: () => [
+            item("fetch", "git.fetch", "4.2s", "OK", "ok"),
+            sub("attempt 1 of 3", "0.9s", "FAILED", "bad"),
+            sub("retry in 2s", "", "WAIT", "warn"),
+            sub("attempt 2 of 3", "1.3s", "OK", "ok"),
+            item("commits", "git.log", "0.2s", "OK", "ok"),
+            item("any commits?", "branch", "", "YES", "ok"),
+            item("summary", "sh codex", "38.4s", "OK", "ok"),
+            item("approve", "wait", "11m 49s", "APPROVED", "ok"),
+            sub("held for a person", "", "HELD", "warn"),
+            sub("answered with `loopy hook <run> approve`"),
+            item("post", "code", "0.6s", "OK", "ok"),
+          ],
+          after: () => [],
+        },
+        failed: {
+          slug: "deps-audit",
+          outcome: "failed",
+          totals: [["STEPS", "3"], ["ATTEMPTS", "5"], ["WALL TIME", "16.5s"]],
+          items: () => [
+            item("install", "sh bun", "4.1s", "OK", "ok"),
+            item("audit", "sh bun", "12.3s", "FAILED", "bad"),
+            sub("attempt 1 of 3", "2.2s", "FAILED", "bad"),
+            sub("retry in 2s", "", "WAIT", "warn"),
+            sub("attempt 2 of 3", "2.0s", "FAILED", "bad"),
+            sub("retry in 4s", "", "WAIT", "warn"),
+            sub("attempt 3 of 3", "2.1s", "FAILED", "bad"),
+            item("cleanup", "finally_ sh", "0.1s", "OK", "ok"),
+          ],
+          after: () => [
+            rev("ERROR"),
+            p("`audit` exited with code 1 on all 3 attempts. The `finally_` cleanup still ran."),
+            p("Read the output with `loopy logs <run>`."),
+          ],
+        },
+        uncertain: {
+          slug: "nightly-backup",
+          outcome: "failed",
+          totals: [["STEPS RUN", "1"], ["ATTEMPTS", "1"], ["WALL TIME", "51s"]],
+          items: (run) => [
+            item("snapshot", "archive.tar", "", "UNCERTAIN", "warn"),
+            sub(`started ${clock(run.start + 4)}`),
+            sub(`daemon restarted ${clock(run.start + 49)}`),
+            sub("started receipt found, no finished one"),
+            sub("not run again", "", "HELD", "warn"),
+          ],
+          after: () => [
+            rev("CHECK THIS STEP"),
+            p("A worker stopped without a completion receipt. Check the effects of that step before you run it again."),
+            p("Then start a new run with `loopy run nightly-backup`."),
+          ],
+        },
+        cancelled: {
+          slug: "inbox-digest",
+          outcome: "cancelled",
+          totals: [["STEPS", "3"], ["ATTEMPTS", "2"], ["WAITED ON YOU", "6m 10s"], ["WALL TIME", "6m 34s"]],
+          items: () => [
+            item("mail", "net.curl", "1.8s", "OK", "ok"),
+            item("summary", "sh claude", "22.6s", "OK", "ok"),
+            item("approve", "wait", "6m 10s", "CANCELLED", "neutral"),
+            sub("held for a person", "", "HELD", "warn"),
+            sub("ended with `loopy cancel <run>`"),
+          ],
+          after: () => [p("Cancelled while it waited for approval. Nothing after the wait ran.")],
+        },
+        clean: {
+          slug: "review",
+          outcome: "succeeded",
+          totals: [["STEPS", "2"], ["ATTEMPTS", "1"], ["WALL TIME", "0.4s"]],
+          items: () => [
+            item("changes", "git.diff", "0.1s", "OK", "ok"),
+            item("empty?", "branch", "", "YES", "ok"),
+          ],
+          after: () => [
+            kv("LOG", ""),
+            p("No unstaged changes to tracked files.", "mut"),
+            kv("OUTPUT", ""),
+            p('{"outcome":"clean","review":null}', "mut"),
+            p("This workflow ships with the repo as `examples/review.loopy.ts`."),
+          ],
+        },
+        backup: {
+          slug: "nightly-backup",
+          outcome: "succeeded",
+          totals: [["STEPS", "2"], ["ATTEMPTS", "2"], ["WALL TIME", "53.2s"]],
+          items: () => [
+            item("snapshot", "archive.tar", "41.2s", "OK", "ok"),
+            item("compress", "archive.gzip", "12.0s", "OK", "ok"),
+          ],
+          after: () => [],
+        },
+      };
+
+      let runCount = 0;
+
+      function makeRun(key, start, manual) {
+        runCount += 1;
+        const rand = seeded(hashText(key) + runCount * 7919);
+
+        return { key, start, manual, id: uuid(rand) };
+      }
+
+      function revisionOf(slug) {
+        return hex(seeded(hashText(`revision:${slug}`)), 64);
+      }
+
+      function trigger(run, tpl) {
+        if (tpl.slug === "review") {
+          return "loopy run review --wait";
+        }
+
+        return run.manual ? `loopy run ${tpl.slug}` : "schedule";
+      }
+
+      /* One receipt as a list of printed lines. */
+      function compose(run) {
+        const tpl = TEMPLATES[run.key];
+        const wf = WORKFLOWS[tpl.slug];
+        const out = OUTCOMES[tpl.outcome];
+        const revision = revisionOf(tpl.slug);
+        const lines = [];
+        const add = (...more) => lines.push(...more);
+
+        add(
+          { t: "mark" },
+          { t: "title" },
+          { t: "c", text: "Runs TypeScript workflows on your machine and records every step of every run." },
+          { t: "link" },
+          { t: "gap" },
+          kv("INSTALL", "<b>bun add -g loopy</b>", "html"),
+          { t: "rule", style: "double" },
+          { t: "receipt-head" },
+          { t: "c", text: "Example run. The names, ids and times on this receipt are made up.", cls: "mut small" },
+          { t: "gap" },
+          kv("WORKFLOW", tpl.slug),
+          kv("STARTED BY", trigger(run, tpl)),
+          kv("RUN", run.id),
+          kv("REVISION", `${revision.slice(0, 16)}...`),
+          kv("DATE", DATE),
+          kv("TIME", clock(run.start)),
+          kv("MODE", wf.mode),
+          { t: "rule", style: "dash" },
+          { t: "cols" },
+          { t: "rule", style: "dot" },
+          ...tpl.items(run),
+          { t: "rule", style: "dash" },
+          ...tpl.totals.map(([k, v]) => kv(k, v)),
+          { t: "rule", style: "double" },
+          { t: "outcome", out },
+          { t: "rule", style: "double" },
+          ...tpl.after(run),
+          { t: "gap" },
+        );
+
+        if (wf.secrets.length > 0) {
+          add(kv("SECRETS DECLARED", String(wf.secrets.length)));
+          wf.secrets.forEach((name) => add(kv(name, "********", "indent")));
+          add(p("Only declared secrets reach the run, from the daemon's vault. Logs print their values as ********.", "mut"));
+        } else {
+          add(kv("SECRETS DECLARED", "0"), p("This workflow asked for no secrets, so it gets none.", "mut"));
+        }
+
+        add(
+          wf.mode === "sandbox"
+            ? p("Sandbox mode, the default: no network and limited file access.", "mut")
+            : p("Sandbox mode is the default. It denies network and limits files. This workflow asked for full.", "mut"),
+        );
+
+        if (wf.cron) {
+          add(
+            { t: "gap" },
+            kv("SCHEDULE", wf.cron),
+            kv("TIME ZONE", TZ),
+            kv("NEXT SLOT", wf.next),
+            p("A slot up to a minute late fires once. Older slots are skipped.", "mut"),
+          );
+        }
+
+        const second = wf.cron
+          ? {
+              cmd: `loopy schedule ${tpl.slug} --cron '${wf.cron}' --tz ${TZ}`,
+              text: "The daemon on this machine starts a run at each slot and writes every step to SQLite. Each run pins the revision above, so a new save never changes it.",
+            }
+          : {
+              cmd: `loopy run ${tpl.slug} --wait`,
+              text: "Queues a run on the daemon on this machine and waits for it. Every step goes to SQLite, and the run pins the revision above, so a new save never changes it.",
+            };
+
+        add(
+          { t: "rule", style: "dash" },
+          rev("HOW THIS RUN HAPPENED"),
+          {
+            t: "num",
+            n: 1,
+            cmd: `loopy save ${wf.file}`,
+            text: "Compiles the file into a graph and saves it. After that you run it by name from any directory.",
+          },
+          { t: "num", n: 2, ...second },
+          {
+            t: "num",
+            n: 3,
+            cmd: "loopy logs <run> --follow",
+            text: "Streams a step's output while it runs. `loopy ui` prints the dashboard's address, where every run, attempt, log and schedule shows up.",
+          },
+          { t: "rule", style: "dash" },
+          rev("RETURN POLICY"),
+          p("Loopy writes a receipt when a step starts and another when it finishes. A step with a started receipt never runs twice."),
+          p("If the daemon stops mid-step, Loopy reads the receipts when it starts again. When a result is lost, it marks the step uncertain instead of repeating it."),
+          p("`loopy stop <run>` pauses a run. `loopy resume <run>` continues it, even after a restart."),
+          { t: "rule", style: "dash" },
+          rev("A WORKFLOW CAN USE"),
+          { t: "list", k: "STEPS", v: "sh git fs text net archive code" },
+          { t: "list", k: "FLOW", v: "branch switch_ map parallel rescue finally_" },
+          { t: "list", k: "HOLDS", v: "wait sleep" },
+          { t: "list", k: "AGENTS", v: "codex claude opencode pi" },
+          p("Failed steps retry with backoff, within the limits you set. Agent steps call the CLIs already on your machine.", "mut gap-top"),
+          { t: "rule", style: "dash" },
+          rev("REORDER"),
+          { t: "cmd", cmd: "bun add -g loopy", note: "install" },
+          { t: "cmd", cmd: "loopy daemon install", note: "start at login" },
+          { t: "cmd", cmd: "loopy ui", note: "open the dashboard" },
+          p("Needs Bun 1.4 or newer. Linux also needs bubblewrap. `daemon install` uses launchd or systemd.", "mut gap-top"),
+          { t: "rule", style: "dash" },
+          { t: "barcode", revision },
+          { t: "c", text: "Apache-2.0", cls: "gap-top" },
+          { t: "c", text: "THANK YOU", cls: "bold" },
+          {
+            t: "c",
+            text: wf.cron ? `Next slot ${wf.next}.` : `Run it again with \`loopy run ${tpl.slug}\`.`,
+            cls: "mut",
+          },
+          { t: "perf" },
+          { t: "c", text: "CUSTOMER COPY", cls: "bold" },
+          kv(tpl.slug, `<span class="tone-${out.tone}">${out.word}</span>`, "html stub"),
+          kv(DATE.slice(4), clock(run.start), "stub"),
+          p("Look this run up later:", "stub mut gap-top"),
+          p(`\`loopy inspect ${run.id}\``, "stub"),
+        );
+
+        return lines;
+      }
+
+      function status(tone, word) {
+        if (!word) {
+          return "<span></span>";
+        }
+
+        return `<span class="st" data-tone="${tone}"><span class="g"></span><span>${escapeHtml(word)}</span></span>`;
+      }
+
+      function barcodeSvg(revision) {
+        let x = 0;
+        const rects = [];
+        const bar = (w) => {
+          rects.push(`<rect x="${x}" y="0" width="${w}" height="40"/>`);
+          x += w;
+        };
+        const space = (w) => {
+          x += w;
+        };
+        const guard = () => {
+          bar(2);
+          space(1);
+          bar(1);
+          space(1);
+          bar(2);
+        };
+
+        guard();
+        space(2);
+
+        for (const ch of revision) {
+          const v = parseInt(ch, 16);
+          bar(1 + (v >> 2));
+          space(1 + (v & 3));
+        }
+
+        space(1);
+        guard();
+
+        return `<svg class="barcode" viewBox="0 0 ${x} 40" preserveAspectRatio="none" shape-rendering="crispEdges" fill="currentColor" role="img" aria-label="Barcode of the revision hash">${rects.join("")}</svg>`;
+      }
+
+      const MARK = `<svg class="mark" viewBox="1.5 8 37 24" role="img" aria-label="The Loopy mark, printed in dots">
+        <defs><pattern id="dots" width="1.3" height="1.3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><circle cx=".65" cy=".65" r=".46" fill="currentColor"/></pattern></defs>
+        <path d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z" fill="none" stroke="url(#dots)" stroke-width="5.2" stroke-linejoin="round"/>
+      </svg>`;
+
+      function lineHtml(line) {
+        switch (line.t) {
+          case "mark":
+            return { cls: "", html: MARK };
+          case "title":
+            return { cls: "", html: '<h1 class="title">loopy</h1>' };
+          case "c":
+            return { cls: `center ${line.cls ?? ""}`, html: rich(line.text) };
+          case "link":
+            return {
+              cls: "center",
+              html: '<a href="https://github.com/hatim-s/loopy">github.com/hatim-s/loopy</a>',
+            };
+          case "gap":
+            return { cls: "gap", html: "" };
+          case "rule":
+            return { cls: `rule ${line.style}`, html: "", aria: true };
+          case "receipt-head":
+            return { cls: "", html: '<h2 class="rev">RUN RECEIPT</h2>' };
+          case "rev":
+            return { cls: "", html: `<h2 class="rev">${escapeHtml(line.text)}</h2>` };
+          case "kv": {
+            const value = line.cls.includes("html") ? line.v : escapeHtml(line.v);
+
+            return {
+              cls: `kv ${line.cls.includes("stub") ? "stub" : ""} ${line.cls.includes("indent") ? "indent" : ""}`,
+              html: `<span>${escapeHtml(line.k)}</span><span>${value}</span>`,
+            };
+          }
+          case "p":
+            return { cls: `p-wrap ${line.cls}`, html: `<p class="p">${rich(line.text)}</p>` };
+          case "cols":
+            return {
+              cls: "cols",
+              html: "<span>STEP</span><span>KIND</span><span>TIME</span><span>STATUS</span>",
+            };
+          case "item":
+            return {
+              cls: "item",
+              html: `<span class="lk"><span>${escapeHtml(line.label)}</span><span>${escapeHtml(line.kind)}</span></span><span>${escapeHtml(line.time)}</span>${status(line.tone, line.status)}`,
+            };
+          case "sub":
+            return {
+              cls: line.time || line.status ? "sub" : "sub wide",
+              html: `<span>${rich(line.text)}</span><span>${escapeHtml(line.time)}</span>${status(line.tone, line.status)}`,
+            };
+          case "outcome":
+            return {
+              cls: "outcome",
+              html: `<span>OUTCOME</span><b>${line.out.word}</b><span class="stamp tone-${line.out.tone}${reduceMotion ? "" : " thump"}" aria-hidden="true">${line.out.word}</span>`,
+            };
+          case "num":
+            return {
+              cls: "num",
+              html: `<span>${line.n}</span><div><code>${escapeHtml(line.cmd)}</code><p>${rich(line.text)}</p></div>`,
+            };
+          case "list":
+            return { cls: "list", html: `<span>${escapeHtml(line.k)}</span><span>${escapeHtml(line.v)}</span>` };
+          case "cmd":
+            return {
+              cls: "cmd",
+              html: `<code>${escapeHtml(line.cmd)}</code><span>${escapeHtml(line.note)}</span>`,
+            };
+          case "barcode":
+            return {
+              cls: "",
+              html: `${barcodeSvg(line.revision)}<div class="hash center">REVISION ${line.revision.slice(0, 32)}<br />${line.revision.slice(32)}</div>`,
+            };
+          case "perf":
+            return { cls: "perf", html: "", aria: true };
+          default:
+            return { cls: "", html: "" };
+        }
+      }
+
+      const paper = document.getElementById("paper");
+      const printer = document.getElementById("printer");
+      const led = document.getElementById("led");
+      const statusEl = document.getElementById("status");
+      const minis = document.getElementById("minis");
+      const spike = document.getElementById("spike");
+      const again = document.getElementById("again");
+
+      function build(run) {
+        paper.innerHTML = "";
+        const elements = compose(run).map((line) => {
+          const { cls, html, aria } = lineHtml(line);
+          const el = document.createElement("div");
+          el.className = `ln ${cls}`.trim();
+          el.innerHTML = html;
+
+          if (aria) {
+            el.setAttribute("aria-hidden", "true");
+          }
+
+          if (line.cls && /\bbold\b/.test(line.cls)) {
+            el.style.fontWeight = "750";
+          }
+
+          if (line.cls && /\bgap-top\b/.test(line.cls)) {
+            el.style.marginTop = "8px";
+          }
+
+          paper.append(el);
+
+          return { el, line };
+        });
+
+        return elements;
+      }
+
+      /* Pauses that make the printer feel like it is following the run. */
+      function delayFor(line, index) {
+        if (index < 8) {
+          return 55;
+        }
+
+        switch (line.t) {
+          case "rev":
+            return 140;
+          case "outcome":
+            return 420;
+          case "sub":
+            return line.tone === "warn" ? 260 : 80;
+          case "item":
+            return 110;
+          case "p":
+          case "num":
+            return 70;
+          default:
+            return 38;
+        }
+      }
+
+      let printJob = 0;
+      let current = null;
+      let spikeRuns = [];
+      let printing = false;
+
+      function settle(run) {
+        const out = OUTCOMES[TEMPLATES[run.key].outcome];
+        printer.classList.remove("busy");
+        paper.classList.remove("printing");
+        paper.removeAttribute("aria-busy");
+        paper.style.height = "";
+        led.dataset.tone = out.led;
+        statusEl.textContent = `Receipt printed. The ${TEMPLATES[run.key].slug} run ${out.said}.`;
+        printing = false;
+        again.style.visibility = "";
+      }
+
+      function show(run, animate) {
+        const job = ++printJob;
+        current = run;
+        const elements = build(run);
+        const tpl = TEMPLATES[run.key];
+        paper.setAttribute("aria-label", `Receipt for the ${tpl.slug} run`);
+
+        if (!animate) {
+          elements.forEach(({ el }) => el.classList.add("on"));
+          settle(run);
+
+          return;
+        }
+
+        printing = true;
+        again.style.visibility = "hidden";
+        printer.classList.add("busy");
+        led.dataset.tone = "blue";
+        paper.classList.add("printing");
+        paper.setAttribute("aria-busy", "true");
+        statusEl.textContent = `Printing the receipt for ${tpl.slug}.`;
+        paper.style.height = "34px";
+
+        const padBottom = 34;
+        let i = 0;
+
+        const step = () => {
+          if (job !== printJob) {
+            return;
+          }
+
+          if (i >= elements.length) {
+            settle(run);
+
+            return;
+          }
+
+          const { el, line } = elements[i];
+          el.classList.add("on", "hot");
+          paper.style.height = `${el.offsetTop + el.offsetHeight + padBottom}px`;
+          i += 1;
+          setTimeout(step, delayFor(line, i));
+        };
+
+        setTimeout(step, 260);
+      }
+
+      function finishNow() {
+        if (printing && current) {
+          printJob += 1;
+          paper.querySelectorAll(".ln").forEach((el) => el.classList.add("on"));
+          settle(current);
+        }
+      }
+
+      const ANGLES = [-13, 8, -4, 15, -9, 3];
+
+      function renderSpike() {
+        minis.innerHTML = "";
+        spikeRuns.forEach((run, index) => {
+          const tpl = TEMPLATES[run.key];
+          const out = OUTCOMES[tpl.outcome];
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "mini";
+          button.style.setProperty("--a", `${ANGLES[index % ANGLES.length]}deg`);
+          button.setAttribute(
+            "aria-label",
+            `Read the ${tpl.slug} receipt from ${clock(run.start).slice(0, 5)}. It ${out.said}.`,
+          );
+          const greek = [92, 70, 84, 58, 76].map((w) => `<span class="mini-greek" style="width:${w}%"></span>`).join("");
+          button.innerHTML = `<span class="mini-paper"><span class="mini-name">${escapeHtml(tpl.slug)}</span><span class="mini-time">${DATE.slice(4)} ${clock(run.start)}</span>${greek}<span class="mini-stamp tone-${out.tone}">${out.word}</span></span>`;
+          button.addEventListener("click", () => swapIn(index));
+          minis.append(button);
+        });
+      }
+
+      function spikePinned() {
+        return getComputedStyle(spike).position === "absolute";
+      }
+
+      /* The finished receipt tears off and flies to the spike. */
+      function flyToSpike(onDone) {
+        const from = paper.getBoundingClientRect();
+        const needle = spike.querySelector(".needle").getBoundingClientRect();
+
+        if (reduceMotion || !spikePinned() || from.bottom < 0) {
+          onDone();
+
+          return;
+        }
+
+        const ghost = paper.cloneNode(true);
+        ghost.removeAttribute("id");
+        ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+        ghost.classList.add("ghost");
+        ghost.setAttribute("aria-hidden", "true");
+        const height = Math.min(from.height, 600);
+        Object.assign(ghost.style, {
+          left: `${from.left}px`,
+          top: `${from.top}px`,
+          width: `${from.width}px`,
+          height: `${height}px`,
+          transition: "none",
+        });
+        document.body.append(ghost);
+
+        const scale = 150 / from.width;
+        const pinY = 30 / scale;
+        const dx = needle.left + needle.width / 2 - (from.left + from.width / 2);
+        const dy = needle.top + needle.height / 2 - (from.top + pinY);
+        const angle = ANGLES[(spikeRuns.length - 1) % ANGLES.length];
+        ghost.style.transformOrigin = `${from.width / 2}px ${pinY}px`;
+
+        const flight = ghost.animate(
+          [
+            { transform: "translate(0, 0) rotate(0deg) scale(1)" },
+            { transform: `translate(${dx * 0.4}px, ${dy * 0.4 - 30}px) rotate(${angle / 2}deg) scale(${(1 + scale) / 2})`, offset: 0.45 },
+            { transform: `translate(${dx}px, ${dy}px) rotate(${angle}deg) scale(${scale})` },
+          ],
+          { duration: 620, easing: "cubic-bezier(.5,0,.3,1)" },
+        );
+        flight.onfinish = () => {
+          ghost.remove();
+          onDone();
+        };
+      }
+
+      const CYCLE = ["failed", "uncertain", "clean", "cancelled", "digest"];
+      let cycleAt = 0;
+      let nextStart = 9 * 3600 + 14 * 60 + 21;
+
+      function retire(run) {
+        spikeRuns.push(run);
+
+        if (spikeRuns.length > ANGLES.length) {
+          spikeRuns = spikeRuns.slice(-ANGLES.length);
+        }
+      }
+
+      function toTop() {
+        return new Promise((resolve) => {
+          if (window.scrollY < 4) {
+            resolve();
+
+            return;
+          }
+
+          window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+          setTimeout(resolve, reduceMotion ? 0 : 520);
+        });
+      }
+
+      async function printAnother() {
+        finishNow();
+        await toTop();
+        const old = current;
+        const key = CYCLE[cycleAt % CYCLE.length];
+        cycleAt += 1;
+        const run = makeRun(key, nextStart, true);
+        nextStart += 9 * 60 + ((cycleAt * 317) % 480);
+
+        retire(old);
+        renderSpike();
+        const newest = minis.lastElementChild;
+
+        if (newest) {
+          newest.style.visibility = "hidden";
+        }
+
+        flyToSpike(() => {
+          if (newest) {
+            newest.style.visibility = "";
+          }
+        });
+        show(run, !reduceMotion);
+      }
+
+      async function swapIn(index) {
+        finishNow();
+        const chosen = spikeRuns[index];
+        spikeRuns.splice(index, 1);
+        retire(current);
+        renderSpike();
+        await toTop();
+        show(chosen, false);
+        paper.focus({ preventScroll: true });
+      }
+
+      document.getElementById("feed").addEventListener("click", printAnother);
+      again.addEventListener("click", printAnother);
+      paper.tabIndex = -1;
+
+      /* Earlier today: two receipts already on the spike. */
+      spikeRuns = [makeRun("backup", 1 * 3600 + 3, false), makeRun("cancelled", 7 * 3600 + 30 * 60 + 1, false)];
+      renderSpike();
+
+      const startKey = params.get("run");
+      const firstKey = startKey && TEMPLATES[startKey] ? startKey : "digest";
+      const first = makeRun(firstKey, 9 * 3600 + 2, firstKey !== "digest");
+      const startPrint = () => show(first, !reduceMotion);
+
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(startPrint, startPrint);
+      } else {
+        startPrint();
+      }
+    </script>
+  </body>
+</html>

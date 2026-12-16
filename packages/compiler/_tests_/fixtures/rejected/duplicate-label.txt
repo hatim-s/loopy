@@ -1,0 +1,2 @@
+import {loopy,wait} from "@hatimcodes/loopy";
+export default loopy("invalid", {input:{},run:()=>{wait("duplicate",{payload:{kind:"record",fields:{}}});return wait("duplicate",{payload:{kind:"record",fields:{}}});}});

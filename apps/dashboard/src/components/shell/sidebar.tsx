@@ -1,0 +1,95 @@
+import { Link } from "@tanstack/react-router";
+import { useLoopyRows, useScheduleOverview } from "../../lib/ui-data";
+import { pageCount, useAwaitingRuns } from "../../lib/waiting";
+import { BrandMark } from "../brand-mark";
+import { Icon } from "../ui/icon";
+import { NAV, type NavItem, type NavPath } from "./nav";
+
+function Count({ value, warn = false }: { value: string | null; warn?: boolean }) {
+  return value === null ? null : (
+    <span
+      className={`ml-auto text-xs font-medium tabular-nums max-xl:hidden ${warn ? "text-attention" : "text-muted"}`}
+    >
+      {value}
+    </span>
+  );
+}
+
+function NavLink(props: { item: NavItem; count: string | null; onNavigate: () => void }) {
+  const {
+    item: { to, icon, label, warn },
+    count,
+    onNavigate,
+  } = props;
+
+  return (
+    <Link
+      to={to}
+      onClick={onNavigate}
+      activeOptions={{ exact: to === "/", includeSearch: false }}
+      className="flex h-8 items-center gap-2.5 rounded-control px-2.5 font-medium text-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-raised aria-[current=page]:text-ink max-xl:justify-center max-xl:px-0 max-md:justify-start max-md:px-2.5"
+      title={label}
+    >
+      <Icon name={icon} />
+      <span className="max-xl:sr-only max-md:not-sr-only">{label}</span>
+      <Count value={count} warn={warn} />
+    </Link>
+  );
+}
+
+export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const loopies = useLoopyRows();
+  const schedules = useScheduleOverview();
+  const awaiting = useAwaitingRuns();
+
+  const awaitingCount =
+    awaiting.state === "ready" && awaiting.data.rows.length > 0 ? pageCount(awaiting.data) : null;
+
+  const counts: Partial<Record<NavPath, string | null>> = {
+    "/loopies": loopies.state === "ready" ? String(loopies.data.length) : null,
+    "/runs": awaitingCount,
+    "/schedules": schedules.state === "ready" ? String(schedules.data.active) : null,
+  };
+
+  return (
+    <>
+      {open && (
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={onClose}
+          className="fixed inset-0 z-30 bg-page/60 md:hidden"
+        />
+      )}
+      <aside
+        className={`sticky top-0 z-40 flex h-screen w-(--side-w) shrink-0 flex-col border-r border-line bg-page max-xl:w-16 max-md:fixed max-md:w-[240px] max-md:transition-transform ${open ? "" : "max-md:-translate-x-full"}`}
+      >
+        <Link
+          to="/"
+          onClick={onClose}
+          className="flex h-(--head-h) shrink-0 items-center gap-2 px-[18px] text-[15px] font-semibold tracking-[-0.01em] text-ink hover:text-ink max-xl:justify-center max-xl:px-0 max-md:justify-start max-md:px-[18px]"
+        >
+          <BrandMark className="size-[18px] text-lamp" />
+          <span className="max-xl:sr-only max-md:not-sr-only">loopy</span>
+        </Link>
+        <nav aria-label="Primary" className="grid gap-0.5 px-2.5 py-1">
+          {NAV.map((item) => (
+            <NavLink
+              key={item.to}
+              item={item}
+              count={counts[item.to] ?? null}
+              onNavigate={onClose}
+            />
+          ))}
+        </nav>
+        {awaitingCount !== null && (
+          <p className="mt-auto border-t border-line px-[18px] py-3 text-xs text-muted max-xl:hidden max-md:block">
+            <Link to="/runs" search={{ status: "awaiting" }} onClick={onClose}>
+              {awaitingCount} {awaitingCount === "1" ? "run awaits" : "runs await"} you
+            </Link>
+          </p>
+        )}
+      </aside>
+    </>
+  );
+}

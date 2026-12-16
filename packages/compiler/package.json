@@ -1,0 +1,17 @@
+{
+  "name": "@loopy/compiler",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "effect": "catalog:",
+    "@loopy/core": "workspace:*",
+    "@loopy/contract": "workspace:*",
+    "@loopy/sdk": "workspace:*",
+    "@loopy/runtime": "workspace:*",
+    "oxc-parser": "catalog:"
+  }
+}

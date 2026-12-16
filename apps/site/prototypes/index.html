@@ -1,0 +1,1030 @@
+<!doctype html>
+<html lang="en" data-palette="slate">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy landing directions</title>
+    <meta name="description" content="Landing page prototypes for Loopy and the palettes they share with the dashboard." />
+    <script>
+      (() => {
+        const forced = new URLSearchParams(location.search).get("theme");
+        let saved = null;
+        try {
+          saved = localStorage.getItem("loopy-proto-theme");
+        } catch {}
+        const theme = forced === "light" || forced === "dark" ? forced : saved;
+        if (theme) {
+          document.documentElement.dataset.theme = theme;
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap"
+    />
+    <style id="palette">
+      /* Copied from palettes.css so this file opens on its own. */
+      /*
+       * Loopy palettes, written in the dashboard's own token names (apps/dashboard/src/style.css).
+       * Every landing prototype reads these, and the same block can replace the dashboard's :root
+       * tokens unchanged. Each value is light-dark(light, dark): the system setting picks one, and
+       * data-theme="light" or "dark" on <html> forces it.
+       *
+       * All three keep the same brand blue family and the same status hues (green done, coral failed,
+       * amber held on a person or a clock). They differ in the temperature of the neutrals.
+       *   slate  cool blue-grey. The current dashboard, unchanged.
+       *   dusk   neutrals pulled toward indigo, a softer periwinkle lamp.
+       *   paper  near-neutral grey with a trace of green, a deeper ink blue.
+       */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root,
+      :root[data-palette="slate"] {
+        --page: light-dark(#f7f8fa, #0e1116);
+        --panel: light-dark(#ffffff, #13171d);
+        --sunken: light-dark(#f3f5f8, #0f1318);
+        --raised: light-dark(#eceff3, #1b2129);
+        --hover: light-dark(#f5f7f9, #171c23);
+        --selected: light-dark(rgb(67 96 230 / 0.07), rgb(143 168 255 / 0.08));
+        --ink: light-dark(#14181e, #e8ecf1);
+        --muted: light-dark(#5b6673, #98a2ae);
+        --faint: light-dark(#6a7480, #7d8793);
+        --line: light-dark(#e6e9ee, #222a33);
+        --line-strong: light-dark(#cfd6df, #303a46);
+        --track: light-dark(#838d99, #5a6573);
+        --grid: light-dark(#d3d9e1, #262d36);
+        --active: light-dark(#3653dc, #8fa8ff);
+        --lamp: light-dark(#4360e6, #8fa8ff);
+        --lamp-strong: light-dark(#2f4bd1, #b7c6ff);
+        --success: light-dark(#16774a, #5cd39b);
+        --danger: light-dark(#c43a2f, #f2877e);
+        --attention: light-dark(#8a5d00, #f0c46c);
+        --neutral: light-dark(#5f6975, #8e98a4);
+        --success-soft: light-dark(rgb(22 119 74 / 0.09), rgb(92 211 155 / 0.12));
+        --danger-soft: light-dark(rgb(196 58 47 / 0.08), rgb(242 135 126 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 196 108 / 0.13));
+        --active-soft: light-dark(rgb(67 96 230 / 0.1), rgb(143 168 255 / 0.13));
+        --neutral-soft: light-dark(rgb(95 105 117 / 0.09), rgb(142 152 164 / 0.14));
+        --chart-ok: light-dark(#7bbf9c, #3f8f6b);
+        --chart-bad: light-dark(#d4483c, #f2877e);
+        --chart-cancel: light-dark(#aab3be, #5d6672);
+        --chart-live: light-dark(#4360e6, #8fa8ff);
+        --shadow: 0 14px 36px -17px light-dark(rgb(21 25 31 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(21 25 31 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(21 25 31 / 0.04), rgb(255 255 255 / 0.02));
+      }
+
+      :root[data-palette="dusk"] {
+        --page: light-dark(#f6f6fa, #131726);
+        --panel: light-dark(#ffffff, #181d2f);
+        --sunken: light-dark(#f1f1f7, #10131f);
+        --raised: light-dark(#e9eaf3, #222840);
+        --hover: light-dark(#f3f3f9, #1c2135);
+        --selected: light-dark(rgb(84 94 224 / 0.07), rgb(163 173 247 / 0.09));
+        --ink: light-dark(#161a2b, #e7e8f1);
+        --muted: light-dark(#5a5f78, #a0a5bd);
+        --faint: light-dark(#6b7089, #81869f);
+        --line: light-dark(#e5e6ef, #252b42);
+        --line-strong: light-dark(#cdd0e0, #343b57);
+        --track: light-dark(#858aa3, #5d6482);
+        --grid: light-dark(#d5d8e6, #282e47);
+        --active: light-dark(#4b54d6, #a3adf7);
+        --lamp: light-dark(#545ee0, #a3adf7);
+        --lamp-strong: light-dark(#3c45c4, #c5cbfb);
+        --success: light-dark(#1d7a52, #7dd3a6);
+        --danger: light-dark(#c2413a, #f0948a);
+        --attention: light-dark(#8a5c00, #f0c67e);
+        --neutral: light-dark(#61667d, #9298b0);
+        --success-soft: light-dark(rgb(29 122 82 / 0.09), rgb(125 211 166 / 0.12));
+        --danger-soft: light-dark(rgb(194 65 58 / 0.08), rgb(240 148 138 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 198 126 / 0.13));
+        --active-soft: light-dark(rgb(84 94 224 / 0.1), rgb(163 173 247 / 0.13));
+        --neutral-soft: light-dark(rgb(97 102 125 / 0.09), rgb(146 152 176 / 0.14));
+        --chart-ok: light-dark(#7cc19f, #4f9a78);
+        --chart-bad: light-dark(#d24b42, #f0948a);
+        --chart-cancel: light-dark(#adb1c4, #5f6580);
+        --chart-live: light-dark(#545ee0, #a3adf7);
+        --shadow: 0 14px 36px -17px light-dark(rgb(22 26 43 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(22 26 43 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(22 26 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+
+      :root[data-palette="paper"] {
+        --page: light-dark(#eef0ee, #121416);
+        --panel: light-dark(#fafbfa, #171a1d);
+        --sunken: light-dark(#e7e9e6, #0f1113);
+        --raised: light-dark(#e2e5e1, #20242a);
+        --hover: light-dark(#f3f4f2, #1a1e22);
+        --selected: light-dark(rgb(58 85 200 / 0.07), rgb(154 170 240 / 0.08));
+        --ink: light-dark(#191f2b, #e8eae7);
+        --muted: light-dark(#586170, #9ca3aa);
+        --faint: light-dark(#666e7b, #7f868e);
+        --line: light-dark(#dadeda, #23282d);
+        --line-strong: light-dark(#c4c9c4, #323940);
+        --track: light-dark(#868d97, #5c636b);
+        --grid: light-dark(#d0d4cf, #262b30);
+        --active: light-dark(#2f4bbf, #9aaaf0);
+        --lamp: light-dark(#3a55c8, #9aaaf0);
+        --lamp-strong: light-dark(#2a43aa, #bcc7f6);
+        --success: light-dark(#24704b, #6fcf9a);
+        --danger: light-dark(#b9433a, #ee8a80);
+        --attention: light-dark(#855c00, #e9c06f);
+        --neutral: light-dark(#5d6570, #8f969d);
+        --success-soft: light-dark(rgb(36 112 75 / 0.09), rgb(111 207 154 / 0.12));
+        --danger-soft: light-dark(rgb(185 67 58 / 0.08), rgb(238 138 128 / 0.13));
+        --attention-soft: light-dark(rgb(160 112 0 / 0.1), rgb(233 192 111 / 0.13));
+        --active-soft: light-dark(rgb(58 85 200 / 0.1), rgb(154 170 240 / 0.13));
+        --neutral-soft: light-dark(rgb(93 101 112 / 0.09), rgb(143 150 157 / 0.14));
+        --chart-ok: light-dark(#7db89a, #3f8a66);
+        --chart-bad: light-dark(#c9493f, #ee8a80);
+        --chart-cancel: light-dark(#adb3b0, #5c636b);
+        --chart-live: light-dark(#3a55c8, #9aaaf0);
+        --shadow: 0 14px 36px -17px light-dark(rgb(25 31 43 / 0.28), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(25 31 43 / 0.2), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(25 31 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font: 400 15px/1.6 "Geist", "Geist Variable", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      dl,
+      dd,
+      ul {
+        margin: 0;
+      }
+      ul {
+        padding: 0;
+        list-style: none;
+      }
+      a {
+        color: var(--active);
+      }
+      a:hover {
+        color: var(--lamp-strong);
+      }
+      code {
+        font: 13px/1.5 "Geist Mono", ui-monospace, Menlo, monospace;
+      }
+      :focus-visible {
+        outline: 2px solid var(--lamp);
+        outline-offset: 2px;
+        border-radius: 4px;
+      }
+      .wrap {
+        width: min(1200px, 100% - 32px);
+        margin-inline: auto;
+      }
+
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding-block: 20px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 600;
+        font-size: 16px;
+        letter-spacing: -0.01em;
+        color: var(--ink);
+        text-decoration: none;
+      }
+      .brand svg {
+        width: 22px;
+        height: 22px;
+        color: var(--lamp);
+      }
+      .seg {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        background: var(--panel);
+      }
+      .seg button {
+        height: 26px;
+        padding: 0 10px;
+        border: 0;
+        border-radius: 4px;
+        background: none;
+        color: var(--muted);
+        font: 500 12px/1 inherit;
+        font-family: inherit;
+        cursor: pointer;
+      }
+      .seg button:hover {
+        color: var(--ink);
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--raised);
+        color: var(--ink);
+        box-shadow: inset 0 0 0 1px var(--line-strong);
+      }
+
+      .intro {
+        padding-block: 48px 40px;
+        max-width: 68ch;
+      }
+      .intro h1 {
+        font-size: clamp(30px, 4.4vw, 46px);
+        line-height: 1.08;
+        letter-spacing: -0.03em;
+        font-weight: 650;
+      }
+      .intro p {
+        margin-top: 16px;
+        color: var(--muted);
+        font-size: 17px;
+      }
+
+      .dirs {
+        display: grid;
+        gap: 56px;
+        padding-bottom: 88px;
+      }
+      .dir {
+        display: grid;
+        grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+        gap: 32px;
+        align-items: start;
+      }
+      .preview {
+        position: relative;
+        display: block;
+        aspect-ratio: 16 / 10;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--sunken);
+      }
+      .preview iframe {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 1440px;
+        height: 900px;
+        border: 0;
+        transform-origin: 0 0;
+        transform: scale(var(--s, 0.45));
+        pointer-events: none;
+      }
+      .preview:hover {
+        border-color: var(--line-strong);
+      }
+      .meta h2 {
+        font-size: 22px;
+        letter-spacing: -0.015em;
+        font-weight: 600;
+      }
+      .meta .kind {
+        margin-top: 2px;
+        color: var(--faint);
+        font-size: 13px;
+      }
+      .meta p {
+        margin-top: 14px;
+        color: var(--muted);
+      }
+      .meta dl {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 6px 16px;
+        margin-top: 18px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+        font-size: 14px;
+      }
+      .meta dt {
+        color: var(--faint);
+      }
+      .meta dd {
+        color: var(--ink);
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .chip i {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.25);
+      }
+      .open {
+        display: inline-flex;
+        align-items: center;
+        height: 32px;
+        margin-top: 20px;
+        padding: 0 12px;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        background: var(--panel);
+        color: var(--ink);
+        font-weight: 500;
+        font-size: 13px;
+        text-decoration: none;
+      }
+      .open:hover {
+        background: var(--raised);
+        color: var(--ink);
+      }
+
+      .band {
+        padding-block: 72px 88px;
+        border-top: 1px solid var(--line);
+      }
+      .band h2 {
+        font-size: clamp(24px, 3vw, 32px);
+        letter-spacing: -0.025em;
+        line-height: 1.15;
+        font-weight: 650;
+      }
+      .band > .wrap > p {
+        margin-top: 12px;
+        max-width: 72ch;
+        color: var(--muted);
+      }
+      .palettes {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 24px;
+        margin-top: 36px;
+      }
+      .pal h3 {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .pal > p {
+        margin-top: 2px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .sw {
+        margin-top: 14px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .sw-row {
+        display: grid;
+        grid-template-columns: 92px 1fr 1fr;
+        align-items: center;
+        font: 12px/1 "Geist Mono", ui-monospace, Menlo, monospace;
+        color: var(--muted);
+        border-top: 1px solid var(--line);
+      }
+      .sw-row:first-child {
+        border-top: 0;
+      }
+      .sw-row > span:first-child {
+        padding: 0 10px;
+      }
+      .sw-cell {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 30px;
+        padding: 0 10px;
+        border-left: 1px solid var(--line);
+      }
+      .sw-cell i {
+        flex: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 3px;
+        box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.3);
+      }
+      .sw-head {
+        height: 28px;
+        color: var(--faint);
+      }
+
+      .shots-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+        margin-top: 36px;
+      }
+      .shots {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+        margin-top: 16px;
+      }
+      .shots figure {
+        margin: 0;
+      }
+      .shots a {
+        display: block;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+        background: var(--sunken);
+      }
+      .shots img {
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 1440 / 900;
+      }
+      .shots figcaption {
+        margin-top: 8px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .note {
+        margin-top: 28px;
+        max-width: 72ch;
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      footer {
+        padding-block: 28px 40px;
+        border-top: 1px solid var(--line);
+        color: var(--faint);
+        font-size: 13px;
+      }
+
+      .round {
+        padding-block: 72px 88px;
+        border-top: 1px solid var(--line);
+      }
+      .round h2 {
+        font-size: clamp(24px, 3vw, 32px);
+        letter-spacing: -0.025em;
+        line-height: 1.15;
+        font-weight: 650;
+      }
+      .round > .wrap > p {
+        margin-top: 12px;
+        max-width: 72ch;
+        color: var(--muted);
+      }
+      .firsts {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 20px;
+        margin-top: 32px;
+      }
+      .firsts h3 {
+        margin-top: 10px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .firsts p {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+
+      /* Seven pages sit better as four and three than as five and two. */
+      @media (min-width: 1101px) {
+        #seconds {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 1100px) {
+        .firsts {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 900px) {
+        .dir {
+          grid-template-columns: 1fr;
+          gap: 18px;
+        }
+        .palettes,
+        .shots {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="wrap top">
+      <a class="brand" href="./">
+        <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <path
+            d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+            stroke="currentColor"
+            stroke-width="3.5"
+            stroke-linejoin="round"
+          />
+        </svg>
+        loopy
+      </a>
+      <div class="seg" role="group" aria-label="Theme">
+        <button type="button" data-theme-set="system">System</button>
+        <button type="button" data-theme-set="light">Light</button>
+        <button type="button" data-theme-set="dark">Dark</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="wrap">
+        <div class="intro">
+          <h1>Loopy landing directions</h1>
+          <p>
+            Round four keeps the lamp and tries three more covers. The koi left the engraved
+            plate and now swim the loop themselves, a clock shows the schedule and an owl keeps
+            watch. The koi and the lamp also come in vector and pixel versions drawn in code,
+            next to the artwork Codex generated. The colours are the dashboard's palette
+            tokens, so they carry into the product. The previews are live. Open one to use it.
+          </p>
+        </div>
+      </section>
+
+      <section class="wrap dirs" aria-label="Round four" id="covers"></section>
+
+      <section class="round" aria-labelledby="third-h">
+        <div class="wrap">
+          <h2 id="third-h">Round three</h2>
+          <p>
+            The engraved plate, kept for comparison. It read as a copy of Zephyr's cover, so its
+            koi moved to Pond. The lamp from this round carries on above.
+          </p>
+          <div class="firsts" id="thirds"></div>
+        </div>
+      </section>
+
+      <section class="round" aria-labelledby="second-h">
+        <div class="wrap">
+          <h2 id="second-h">Round two</h2>
+          <p>
+            Seven pages that each take their structure from one object, kept for comparison. The
+            artwork in them is drawn in CSS and they carry far more text than round three.
+          </p>
+          <div class="firsts" id="seconds"></div>
+        </div>
+      </section>
+
+      <section class="round" aria-labelledby="first-h">
+        <div class="wrap">
+          <h2 id="first-h">Round one</h2>
+          <p>
+            The first five, kept for comparison. They share the colours, but all of them follow
+            the usual product-site layout of hero, sections and footer.
+          </p>
+          <div class="firsts" id="firsts"></div>
+        </div>
+      </section>
+
+      <section class="band" aria-labelledby="pal-h">
+        <div class="wrap">
+          <h2 id="pal-h">Three palettes, one set of tokens</h2>
+          <p>
+            Slate is today's dashboard, value for value. Dusk and paper keep the same blue and the
+            same status colours and only change the neutrals: dusk leans indigo, paper is a
+            near-neutral grey. Each value below is light and dark, read from this page's copy of
+            <code>palettes.css</code>.
+          </p>
+          <div class="palettes" id="palettes"></div>
+        </div>
+      </section>
+
+      <section class="band" aria-labelledby="dash-h">
+        <div class="wrap">
+          <h2 id="dash-h">The real dashboard in each palette</h2>
+          <p>
+            These are screenshots of the running dashboard with <code>palettes.css</code> loaded
+            over its own tokens. No component changed. The demo daemon seeded the data.
+          </p>
+          <div class="shots-bar">
+            <div class="seg" role="group" aria-label="Dashboard theme" id="shot-theme">
+              <button type="button" data-v="dark" aria-pressed="true">Dark</button>
+              <button type="button" data-v="light" aria-pressed="false">Light</button>
+            </div>
+            <div class="seg" role="group" aria-label="Dashboard page" id="shot-view">
+              <button type="button" data-v="overview" aria-pressed="true">Overview</button>
+              <button type="button" data-v="run" aria-pressed="false">Run graph</button>
+            </div>
+          </div>
+          <div class="shots" id="shots"></div>
+          <p class="note">
+            To move the dashboard to dusk or paper, replace the <code>:root</code> values in
+            <code>apps/dashboard/src/style.css</code> with that palette's block. The palettes also
+            carry <code>--shadow</code> and <code>--shadow-pop</code>, which were the only tokens
+            the first pass missed. <code>graph.css</code> keeps one neutral black node shadow,
+            which works under all three.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        Prototypes live in <code>apps/site/prototypes</code>. Copy and facts follow its README.
+      </div>
+    </footer>
+
+    <script>
+      const COVERS = [
+        {
+          slug: "pond",
+          name: "Pond",
+          kind: "Ink koi that swim the loop",
+          palette: "paper",
+          theme: "Light cover, with a night version",
+          body: "Two koi swim a figure-eight on paper behind the words, so their path draws the loop mark around the headline. They fade where they pass under the text. A light breeze ruffles the water, a tap sends out rings and the fish keep their pace. The headline, one sentence on what Loopy does and the install command sit in the middle.",
+          good: "It is the only light cover and it uses the paper palette as it stands. The koi come in four looks: ink wash and pen from Codex, and a vector and a pixel pair drawn in code.",
+          risk: "It is a cover only so far. The fish need a canvas and a script, where the lamp needs neither.",
+          more: [
+            ["Pen", "pond/index.html?art=line"],
+            ["Vector", "pond/index.html?art=vector"],
+            ["Pixel", "pond/index.html?art=pixel"],
+            ["Night", "pond/index.html?art=line&theme=dark"],
+          ],
+        },
+        {
+          slug: "lamp",
+          name: "Lamp",
+          kind: "An object you can use",
+          palette: "slate",
+          theme: "Dark cover, light sample",
+          src: "lamp/index.html?lit=1",
+          body: "A brass desk lamp with a pull chain stands in a dark room. Pull the chain and the lamp lights, and three lines about last night's runs become readable: one finished, one failed twice, one is waiting for you.",
+          good: "The lamp's shade is the dashboard's accent colour, which the dashboard already calls --lamp. The lamp comes in three looks: the render from Codex, and a vector and a pixel lamp drawn in code from one set of shapes and the palette tokens.",
+          risk: "A visitor who never pulls the chain sees three unreadable lines. The preview here starts lit.",
+          more: [
+            ["Vector", "lamp/index.html?art=vector&lit=1"],
+            ["Pixel", "lamp/index.html?art=pixel&lit=1"],
+          ],
+        },
+        {
+          slug: "clock",
+          name: "Clock",
+          kind: "A clock you set by hand",
+          palette: "slate",
+          theme: "Dark cover",
+          src: "clock/index.html?at=345",
+          body: "A brass alarm clock with a blue dial and no numerals. Drag the hour hand from midnight to seven and the night's runs appear at their times: a backup at 01:00, an audit that failed twice at 03:00 and a digest waiting for approval at 05:30. The bells shake when the last one arrives.",
+          good: "It is the only cover that shows scheduling. A visitor who does nothing still sees the hand run to the first job.",
+          risk: "It is a cover only so far. The hands are drawn in CSS over the render, so they are flatter than the brass around them.",
+          more: [["Plain clock", "clock/index.html?art=plain&at=345"]],
+        },
+        {
+          slug: "owl",
+          name: "Owl",
+          kind: "A mascot that watches",
+          palette: "slate",
+          theme: "Dark cover",
+          src: "owl/index.html?look=0.2,0.75",
+          body: "A brass owl with blue glass eyes stands between the two halves of the headline: go to sleep on one side, Loopy is up on the other. Its eyes follow the pointer and it blinks now and then.",
+          good: "It has the fewest words of any cover. The owl could also serve the docs, error pages and the dashboard's empty states.",
+          risk: "It says the least about what Loopy does. A mascot only pays off if it appears in those other places too.",
+          more: [["Feathered", "owl/index.html?art=feathered"]],
+        },
+      ];
+
+      const THIRDS = [
+        {
+          slug: "plate",
+          name: "Plate",
+          kind: "Engraving and a Didone wordmark",
+          palette: "dusk",
+          risk: "A centred engraving over a serif name is Zephyr's cover with other art.",
+        },
+      ];
+
+      const SECONDS = [
+        {
+          slug: "receipt",
+          name: "Receipt",
+          kind: "Thermal print",
+          palette: "paper",
+          theme: "Light first",
+          body: "A receipt printer on a desk prints one example run line by line: the steps, a retry, an approval, masked secrets, a return policy for crashed steps and a barcode of the revision. Print another run to get a failure, a crash or a cancel.",
+          good: "Loopy really does write a receipt for every step, so the joke is also the explanation.",
+          risk: "One long column. On a wide screen the desk around it is mostly empty.",
+        },
+        {
+          slug: "departures",
+          name: "Departures",
+          kind: "Transit signage",
+          palette: "dusk",
+          theme: "Dark first",
+          body: "A split-flap board lists the night's scheduled workflows, and the flaps turn as runs finish, retry, fail or wait for you. Below it, transit signs and a line map with one stop for each thing Loopy does.",
+          good: "Schedules and statuses read at a glance, in the dashboard's own status colours.",
+          risk: "The eight stops under the board share one layout and the page gets long.",
+        },
+        {
+          slug: "desktop",
+          name: "Desktop",
+          kind: "Retro GUI",
+          palette: "slate",
+          theme: "Light first",
+          body: "The page is a small 1-bit desktop. Read me explains Loopy, Runs plays an example run that fails, retries and stops for your approval, and the other icons open the source, logs, schedules, secrets and a trash can holding crontab.old.",
+          good: "The most explorable page, and the Runs window is close to the real dashboard.",
+          risk: "On a phone it becomes an icon grid with one window at a time, and the desktop feel goes.",
+        },
+        {
+          slug: "sketchbook",
+          name: "Sketchbook",
+          kind: "Hand-drawn",
+          palette: "paper",
+          theme: "Light first",
+          body: "An engineer's graph-paper pad where Loopy is worked out by hand: the crontab problem, the one-file idea, and pen sketches of retries, waits, schedules and crashes. The main diagram draws itself with a moving nib.",
+          good: "Personal without leaving the palette, and it explains why Loopy exists, not only what it does.",
+          risk: "Hand lettering is slower to read, and the first-person voice has to sound like you.",
+        },
+        {
+          slug: "manpage",
+          name: "Manual page",
+          kind: "Minimal",
+          palette: "slate",
+          theme: "Follows the system",
+          body: "The landing page is loopy(1), shown the way less shows a man page. Every synopsis line and flag matches the real CLI, and the pager keys work: j, k, space, / to search and h for help.",
+          good: "Set in Geist Mono, the dashboard's own mono. Nothing on it can drift from the CLI unnoticed.",
+          risk: "It speaks only to people who already live in a terminal.",
+        },
+        {
+          slug: "teletext",
+          name: "Teletext",
+          kind: "Pixel broadcast",
+          palette: "dusk",
+          theme: "Dark first",
+          src: "teletext/index.html?page=100",
+          body: "Loopy as a teletext service. Page 100 builds the mark in mosaic blocks, 200 lists schedules like TV listings, 300 shows last night's results like football scores and 888 streams a log as subtitles. Type a page number or press a coloured key.",
+          good: "Pixel art where every page carries real product information, and the coloured keys are the status colours.",
+          risk: "Text is small at phone width until you press Size. The reference lands hardest with people who grew up with teletext.",
+        },
+        {
+          slug: "zine",
+          name: "Zine",
+          kind: "Risograph print",
+          palette: "paper",
+          theme: "Light first",
+          body: "An eight-page riso zine, How to keep a script, printed in two inks. Halftone drawings of a desk lamp, a service bell, a clock and a key carry one idea per spread, and the pages turn like paper.",
+          good: "The most designed of the set. Its two inks are the dashboard's ink and blue.",
+          risk: "Page turns hide copy from search engines and skimmers. The book view needs a large screen.",
+        },
+      ];
+      const FIRSTS = [
+        {
+          slug: "control-room",
+          name: "Control room",
+          kind: "SaaS product page",
+          palette: "slate",
+          theme: "Follows the system",
+          body: "A working copy of the dashboard sits in the hero. A run fails a test, retries, waits for approval and publishes. Press Approve to move it along. Below it: how it works, observability, durability and safety.",
+          good: "People see the product in the first five seconds.",
+          risk: "Below the hero it reads like other developer tool sites.",
+        },
+        {
+          slug: "raster",
+          name: "Raster",
+          kind: "Swiss grid",
+          palette: "slate",
+          theme: "Light first",
+          body: "A 12-column grid you can switch off, the loop mark drawn as a construction with its real dimensions, a giant wordmark, and one run laid out as a timed chart.",
+          good: "The most distinct identity of the five, and it still uses the dashboard's exact colours.",
+          risk: "Shows the product less directly. The big type needs care on small screens.",
+        },
+        {
+          slug: "source",
+          name: "Source",
+          kind: "Minimal",
+          palette: "slate",
+          theme: "Follows the system",
+          body: "One workflow file beside its graph and its run log, row for row. Hover a line to see the step it becomes and how that step went. Short prose and a command list below.",
+          good: "Developers who read code first understand Loopy without a diagram.",
+          risk: "Quiet. Nothing moves until you hover.",
+        },
+        {
+          slug: "night-shift",
+          name: "Night shift",
+          kind: "Pixel art",
+          palette: "dusk",
+          theme: "Dark only",
+          body: "A pixel room at night. Scheduled scripts run on the laptop, one fails and retries, and at 07:00 a run waits for you. The morning report below is styled like the dashboard.",
+          good: "Memorable and easy to share. It tells the schedules, retries and approvals story without a word of jargon.",
+          risk: "Adds a second typeface and a playful tone the dashboard does not have.",
+        },
+        {
+          slug: "trace",
+          name: "Trace",
+          kind: "Generative art",
+          palette: "paper",
+          theme: "Light first",
+          body: "A pen plotter draws one loop per run, coloured by outcome, until the sheet fills. Click the sheet to start a run of your own.",
+          good: "Calm and artistic, with the brand mark hidden in the figure.",
+          risk: "Abstract. The product only shows up further down the page.",
+        },
+      ];
+      const SWATCH = { slate: "#4360e6", dusk: "#545ee0", paper: "#3a55c8" };
+
+      const preview = (d) => `
+          <a class="preview" href="${d.slug}/index.html" aria-label="Open ${d.name}">
+            <iframe src="${d.src ?? `${d.slug}/index.html`}" title="${d.name} preview" loading="lazy" tabindex="-1" aria-hidden="true"></iframe>
+          </a>`;
+
+      const firsts = document.getElementById("firsts");
+      for (const d of FIRSTS) {
+        const item = document.createElement("article");
+        item.innerHTML = `${preview(d)}<h3><a href="${d.slug}/index.html">${d.name}</a></h3><p>${d.kind}, ${d.palette}. ${d.risk}</p>`;
+        firsts.append(item);
+      }
+
+      const thirds = document.getElementById("thirds");
+      for (const d of THIRDS) {
+        const item = document.createElement("article");
+        item.innerHTML = `${preview(d)}<h3><a href="${d.slug}/index.html">${d.name}</a></h3><p>${d.kind}, ${d.palette}. ${d.risk}</p>`;
+        thirds.append(item);
+      }
+
+      const seconds = document.getElementById("seconds");
+      for (const d of SECONDS) {
+        const item = document.createElement("article");
+        item.innerHTML = `${preview(d)}<h3><a href="${d.slug}/index.html">${d.name}</a></h3><p>${d.kind}, ${d.palette}. ${d.risk}</p>`;
+        seconds.append(item);
+      }
+
+      const covers = document.getElementById("covers");
+      for (const d of COVERS) {
+        const article = document.createElement("article");
+        article.className = "dir";
+        article.innerHTML = `${preview(d)}
+          <div class="meta">
+            <h2>${d.name}</h2>
+            <div class="kind">${d.kind}</div>
+            <p>${d.body}</p>
+            <dl>
+              <dt>Palette</dt><dd><span class="chip"><i style="background:${SWATCH[d.palette]}"></i>${d.palette}</span></dd>
+              <dt>Theme</dt><dd>${d.theme}</dd>
+              <dt>Works</dt><dd>${d.good}</dd>
+              <dt>Watch</dt><dd>${d.risk}</dd>
+              ${d.more ? `<dt>Other art</dt><dd>${d.more.map(([name, href]) => `<a href="${href}">${name}</a>`).join(", ")}</dd>` : ""}
+            </dl>
+            <a class="open" href="${d.slug}/index.html">Open ${d.name}</a>
+          </div>`;
+        covers.append(article);
+      }
+
+      // Scale each 1440 by 900 iframe to its frame.
+      const fit = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          entry.target.style.setProperty("--s", String(entry.contentRect.width / 1440));
+        }
+      });
+      document.querySelectorAll(".preview").forEach((el) => fit.observe(el));
+
+      // Palette swatches, read from the inline palette rules so they never drift from them.
+      const SHOW = ["page", "panel", "ink", "muted", "line", "lamp", "success", "danger", "attention"];
+      const NOTES = {
+        slate: "Cool blue-grey. Today's dashboard.",
+        dusk: "Neutrals toward indigo, softer periwinkle.",
+        paper: "Near-neutral grey, deeper ink blue.",
+      };
+      function paletteRules() {
+        const found = {};
+        for (const sheet of document.styleSheets) {
+          let rules;
+          try {
+            rules = sheet.cssRules;
+          } catch {
+            continue;
+          }
+          for (const rule of rules) {
+            const match = rule.selectorText?.match(/data-palette="(\w+)"/);
+            if (match) {
+              found[match[1]] = rule.style;
+            }
+          }
+        }
+        return found;
+      }
+      function drawPalettes() {
+        const host = document.getElementById("palettes");
+        const rules = paletteRules();
+        if (!rules.slate) {
+          host.textContent = "The palette block is missing from this page.";
+          return;
+        }
+        for (const name of ["slate", "dusk", "paper"]) {
+          const style = rules[name];
+          if (!style) {
+            continue;
+          }
+          const tokens = {};
+          for (const t of SHOW) {
+            const m = style
+              .getPropertyValue(`--${t}`)
+              .match(/light-dark\(\s*(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)/i);
+            if (m) {
+              tokens[t] = [m[1], m[2]];
+            }
+          }
+          const rows = SHOW.filter((t) => tokens[t])
+            .map(
+              (t) => `<div class="sw-row"><span>${t}</span>
+                <span class="sw-cell"><i style="background:${tokens[t][0]}"></i>${tokens[t][0]}</span>
+                <span class="sw-cell"><i style="background:${tokens[t][1]}"></i>${tokens[t][1]}</span></div>`,
+            )
+            .join("");
+          const card = document.createElement("div");
+          card.className = "pal";
+          card.innerHTML = `<h3>${name}</h3><p>${NOTES[name]}</p>
+            <div class="sw"><div class="sw-row sw-head"><span></span><span class="sw-cell">light</span><span class="sw-cell">dark</span></div>${rows}</div>`;
+          host.append(card);
+        }
+      }
+      if (document.readyState === "complete") {
+        drawPalettes();
+      } else {
+        addEventListener("load", drawPalettes, { once: true });
+      }
+
+      // Dashboard screenshots.
+      const shot = { theme: "dark", view: "overview" };
+      const shots = document.getElementById("shots");
+      function drawShots() {
+        shots.innerHTML = ["slate", "dusk", "paper"]
+          .map((p) => {
+            const src = `shots/dashboard-${p}-${shot.theme}-${shot.view}.jpg`;
+            const label = `${p}, ${shot.theme}, ${shot.view === "run" ? "run graph" : "overview"}`;
+            return `<figure><a href="${src}"><img src="${src}" alt="Loopy dashboard, ${label}" loading="lazy" /></a><figcaption>${p}</figcaption></figure>`;
+          })
+          .join("");
+      }
+      for (const [id, key] of [
+        ["shot-theme", "theme"],
+        ["shot-view", "view"],
+      ]) {
+        const group = document.getElementById(id);
+        group.addEventListener("click", (event) => {
+          const button = event.target.closest("button");
+          if (!button) {
+            return;
+          }
+          shot[key] = button.dataset.v;
+          group.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+          drawShots();
+        });
+      }
+      drawShots();
+
+      // Theme switch for this page.
+      const themeButtons = document.querySelectorAll("[data-theme-set]");
+      function markTheme() {
+        const current = document.documentElement.dataset.theme ?? "system";
+        themeButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeSet === current)));
+      }
+      themeButtons.forEach((b) =>
+        b.addEventListener("click", () => {
+          const value = b.dataset.themeSet;
+          if (value === "system") {
+            delete document.documentElement.dataset.theme;
+          } else {
+            document.documentElement.dataset.theme = value;
+          }
+          try {
+            if (value === "system") {
+              localStorage.removeItem("loopy-proto-theme");
+            } else {
+              localStorage.setItem("loopy-proto-theme", value);
+            }
+          } catch {}
+          markTheme();
+        }),
+      );
+      markTheme();
+    </script>
+  </body>
+</html>

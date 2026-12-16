@@ -1,0 +1,2852 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>loopy, a desktop for your scripts</title>
+    <meta
+      name="description"
+      content="Loopy runs TypeScript workflows on your own machine and keeps a record of every step."
+    />
+    <script>
+      // Pick the theme before first paint: ?theme= wins, then the menu choice, then light.
+      (() => {
+        const asked = new URLSearchParams(location.search).get("theme");
+        let theme = asked === "light" || asked === "dark" ? asked : null;
+        if (!theme) {
+          try {
+            theme = localStorage.getItem("loopy-desktop-theme");
+          } catch {}
+        }
+        document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Geist:wght@400..600&family=Geist+Mono:wght@400..500&display=swap"
+    />
+    <style>
+      /* Copied from ../palettes.css: the colour-scheme rules and the slate block, under plain :root. */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root {
+        --page: light-dark(#f7f8fa, #0e1116);
+        --panel: light-dark(#ffffff, #13171d);
+        --sunken: light-dark(#f3f5f8, #0f1318);
+        --raised: light-dark(#eceff3, #1b2129);
+        --hover: light-dark(#f5f7f9, #171c23);
+        --selected: light-dark(rgb(67 96 230 / 0.07), rgb(143 168 255 / 0.08));
+        --ink: light-dark(#14181e, #e8ecf1);
+        --muted: light-dark(#5b6673, #98a2ae);
+        --faint: light-dark(#6a7480, #7d8793);
+        --line: light-dark(#e6e9ee, #222a33);
+        --line-strong: light-dark(#cfd6df, #303a46);
+        --track: light-dark(#838d99, #5a6573);
+        --grid: light-dark(#d3d9e1, #262d36);
+        --active: light-dark(#3653dc, #8fa8ff);
+        --lamp: light-dark(#4360e6, #8fa8ff);
+        --lamp-strong: light-dark(#2f4bd1, #b7c6ff);
+        --success: light-dark(#16774a, #5cd39b);
+        --danger: light-dark(#c43a2f, #f2877e);
+        --attention: light-dark(#8a5d00, #f0c46c);
+        --neutral: light-dark(#5f6975, #8e98a4);
+        --success-soft: light-dark(rgb(22 119 74 / 0.09), rgb(92 211 155 / 0.12));
+        --danger-soft: light-dark(rgb(196 58 47 / 0.08), rgb(242 135 126 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 196 108 / 0.13));
+        --active-soft: light-dark(rgb(67 96 230 / 0.1), rgb(143 168 255 / 0.13));
+        --neutral-soft: light-dark(rgb(95 105 117 / 0.09), rgb(142 152 164 / 0.14));
+        --chart-ok: light-dark(#7bbf9c, #3f8f6b);
+        --chart-bad: light-dark(#d4483c, #f2877e);
+        --chart-cancel: light-dark(#aab3be, #5d6672);
+        --chart-live: light-dark(#4360e6, #8fa8ff);
+        --shadow: 0 14px 36px -17px light-dark(rgb(21 25 31 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(21 25 31 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(21 25 31 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+    <style>
+      /* Page tokens, all derived from the palette above. */
+      :root {
+        --frame: light-dark(var(--ink), var(--track));
+        --dot: light-dark(var(--line-strong), var(--line-strong));
+        --menu-h: 28px;
+        --chrome: "DotGothic16", ui-monospace, monospace;
+        --body: "Geist", ui-sans-serif, system-ui, sans-serif;
+        --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+
+      body {
+        overflow: hidden;
+        background: var(--page);
+        color: var(--ink);
+        font: 14px/1.55 var(--body);
+        -webkit-text-size-adjust: 100%;
+      }
+
+      button {
+        color: inherit;
+        font: inherit;
+      }
+
+      a {
+        color: var(--lamp-strong);
+        text-underline-offset: 2px;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--lamp);
+        outline-offset: 2px;
+      }
+
+      .vh {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      /* Chrome type: the bitmap face stays crisp only at its own size, so it sits at 16px or 14px. */
+      .menubar,
+      .titlebar h2,
+      .icon,
+      .btn,
+      .back,
+      .win-info,
+      .progress,
+      .doc h3,
+      .doc-title,
+      .grid-table thead th {
+        font-family: var(--chrome);
+        -webkit-font-smoothing: none;
+        font-smooth: never;
+      }
+
+      /* Menu bar */
+      .menubar {
+        position: fixed;
+        inset: 0 0 auto;
+        z-index: 1000;
+        display: flex;
+        align-items: stretch;
+        height: var(--menu-h);
+        padding: 0 8px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--frame);
+        font-size: 16px;
+        line-height: var(--menu-h);
+      }
+
+      .menubar nav {
+        display: flex;
+      }
+
+      .menubar [role="menubar"] {
+        display: flex;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .mb-item {
+        position: relative;
+      }
+
+      .menu-title {
+        height: var(--menu-h);
+        padding: 0 10px;
+        border: 0;
+        background: none;
+        line-height: var(--menu-h);
+        cursor: default;
+      }
+
+      .menu-title[aria-expanded="true"] {
+        background: var(--ink);
+        color: var(--panel);
+      }
+
+      .menu-title:focus-visible {
+        outline-offset: -2px;
+      }
+
+      .mark {
+        display: block;
+        width: 22px;
+        height: 22px;
+        fill: none;
+        stroke: var(--lamp);
+        stroke-width: 4;
+        stroke-linejoin: round;
+      }
+
+      .menu-title[aria-expanded="true"] .mark {
+        stroke: var(--panel);
+      }
+
+      .menu {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        min-width: 232px;
+        margin: 0;
+        padding: 3px 0;
+        list-style: none;
+        background: var(--panel);
+        border: 1px solid var(--frame);
+        box-shadow: 2px 2px 0 var(--frame);
+        line-height: 1.5;
+      }
+
+      .menu.to-left {
+        right: 0;
+        left: auto;
+      }
+
+      .menu [role="menuitem"] {
+        display: block;
+        width: 100%;
+        padding: 2px 18px;
+        border: 0;
+        background: none;
+        color: var(--ink);
+        text-align: left;
+        text-decoration: none;
+        white-space: nowrap;
+        cursor: default;
+      }
+
+      .menu [role="menuitem"]:hover,
+      .menu [role="menuitem"]:focus {
+        outline: none;
+        background: var(--ink);
+        color: var(--panel);
+      }
+
+      .menu [aria-disabled="true"],
+      .menu [aria-disabled="true"]:hover,
+      .menu [aria-disabled="true"]:focus {
+        background: none;
+        color: var(--faint);
+      }
+
+      .menu .key {
+        float: right;
+        margin-left: 24px;
+        color: inherit;
+        opacity: 0.7;
+      }
+
+      .menu [role="separator"] {
+        margin: 3px 0;
+        border-top: 1px dotted var(--line-strong);
+      }
+
+      .mb-note {
+        margin: 0 14px 0 auto;
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .clock {
+        padding: 0 6px;
+        white-space: nowrap;
+      }
+
+      /* Desktop */
+      .desktop {
+        position: fixed;
+        inset: var(--menu-h) 0 0;
+        overflow: hidden;
+      }
+
+      .dither {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+
+      .dither rect.dot {
+        fill: var(--dot);
+      }
+
+      .icons {
+        position: absolute;
+        top: 14px;
+        right: 16px;
+        bottom: 14px;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        width: 124px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .trash-slot {
+        margin-top: auto;
+      }
+
+      .icon {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        width: 122px;
+        padding: 4px 2px;
+        border: 0;
+        background: none;
+        font-size: 14px;
+        line-height: 1.25;
+        text-align: center;
+        cursor: default;
+        touch-action: manipulation;
+      }
+
+      .icon .art {
+        display: block;
+        width: 48px;
+        height: 48px;
+      }
+
+      .icon .label {
+        padding: 0 4px;
+        background: var(--panel);
+      }
+
+      .icon.is-selected .label {
+        background: var(--ink);
+        color: var(--panel);
+      }
+
+      .icon.is-selected .art {
+        filter: contrast(1.2) brightness(0.82);
+      }
+
+      .art svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      /* Windows */
+      .win {
+        position: absolute;
+        top: 24px;
+        left: 24px;
+        display: flex;
+        flex-direction: column;
+        width: 480px;
+        max-width: calc(100% - 16px);
+        max-height: calc(100% - 40px);
+        background: var(--panel);
+        border: 1px solid var(--frame);
+        box-shadow: 2px 2px 0 var(--frame);
+      }
+
+      .win[hidden] {
+        display: none;
+      }
+
+      .win:focus {
+        outline: none;
+      }
+
+      .win:focus-visible {
+        outline: 2px solid var(--lamp);
+        outline-offset: 3px;
+      }
+
+      .titlebar {
+        position: relative;
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 22px;
+        border-bottom: 1px solid var(--frame);
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      .titlebar.is-dragging {
+        cursor: grabbing;
+      }
+
+      .win.is-front .titlebar::before {
+        content: "";
+        position: absolute;
+        inset: 4px 3px;
+        background: repeating-linear-gradient(to bottom, var(--frame) 0 1px, transparent 1px 2px);
+      }
+
+      .titlebar h2 {
+        position: relative;
+        margin: 0;
+        max-width: calc(100% - 64px);
+        padding: 0 9px;
+        overflow: hidden;
+        background: var(--panel);
+        font-size: 15px;
+        font-weight: 400;
+        line-height: 20px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+
+      .win:not(.is-front) .titlebar h2 {
+        color: var(--muted);
+      }
+
+      .close {
+        position: absolute;
+        top: 50%;
+        left: 8px;
+        z-index: 1;
+        width: 13px;
+        height: 13px;
+        padding: 0;
+        border: 1px solid var(--frame);
+        background: var(--panel);
+        translate: 0 -50%;
+        cursor: default;
+      }
+
+      .close:active {
+        background: var(--ink);
+      }
+
+      .back {
+        position: absolute;
+        top: 50%;
+        left: 6px;
+        z-index: 1;
+        display: none;
+        padding: 3px 10px 3px 8px;
+        border: 1px solid var(--frame);
+        border-radius: 2px;
+        background: var(--panel);
+        font-size: 15px;
+        line-height: 1.2;
+        translate: 0 -50%;
+      }
+
+      .back svg {
+        width: 8px;
+        height: 12px;
+        margin-right: 6px;
+        vertical-align: -1px;
+        fill: currentColor;
+      }
+
+      .win-info {
+        flex: none;
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 2px 12px 3px;
+        border-bottom: 3px double var(--frame);
+        color: var(--muted);
+        font-size: 14px;
+        white-space: nowrap;
+      }
+
+      .win-info span:first-child {
+        overflow: hidden;
+        color: var(--ink);
+        text-overflow: ellipsis;
+      }
+
+      .win-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+
+      .win-foot code {
+        white-space: nowrap;
+      }
+
+      .win-foot {
+        flex: none;
+        margin: 0;
+        padding: 7px 12px 8px;
+        border-top: 1px solid var(--frame);
+        color: var(--muted);
+        font-size: 12.5px;
+        line-height: 1.5;
+      }
+
+      /* 1-bit scroll bars where the engine allows them. */
+      .win-body::-webkit-scrollbar {
+        width: 15px;
+        height: 15px;
+      }
+
+      .win-body::-webkit-scrollbar-track {
+        background: repeating-conic-gradient(var(--dot) 0 25%, var(--panel) 0 50%) 0 0 / 2px 2px;
+        border-left: 1px solid var(--frame);
+      }
+
+      .win-body::-webkit-scrollbar-track:horizontal {
+        border-top: 1px solid var(--frame);
+        border-left: 0;
+      }
+
+      .win-body::-webkit-scrollbar-thumb {
+        background: var(--panel);
+        border: 1px solid var(--frame);
+      }
+
+      .win-body::-webkit-scrollbar-corner {
+        background: var(--panel);
+      }
+
+      @supports not selector(::-webkit-scrollbar) {
+        .win-body {
+          scrollbar-color: var(--track) var(--sunken);
+        }
+      }
+
+      /* Shared bits inside windows */
+      code,
+      kbd,
+      pre {
+        font-family: var(--mono);
+      }
+
+      code {
+        font-size: 0.93em;
+      }
+
+      .btn {
+        min-width: 80px;
+        padding: 5px 16px 6px;
+        border: 1px solid var(--frame);
+        border-radius: 2px;
+        background: var(--panel);
+        font-size: 15px;
+        line-height: 1.2;
+        cursor: default;
+      }
+
+      .btn:active {
+        background: var(--ink);
+        color: var(--panel);
+      }
+
+      .btn-default {
+        box-shadow:
+          0 0 0 2px var(--panel),
+          0 0 0 4px var(--frame);
+      }
+
+      .prompt {
+        color: var(--faint);
+        user-select: none;
+      }
+
+      .grid-table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      .grid-table th,
+      .grid-table td {
+        padding: 6px 12px;
+        border-bottom: 1px dotted var(--line-strong);
+        text-align: left;
+        vertical-align: baseline;
+      }
+
+      .grid-table thead th {
+        padding-top: 4px;
+        padding-bottom: 3px;
+        border-bottom: 1px solid var(--frame);
+        color: var(--muted);
+        font-size: 14px;
+        font-weight: 400;
+      }
+
+      .grid-table .mono {
+        font-family: var(--mono);
+        font-size: 12.5px;
+      }
+
+      .prose {
+        padding: 14px 16px 6px;
+      }
+
+      .prose p {
+        max-width: 60ch;
+        margin: 0 0 10px;
+      }
+
+      .cmd-line {
+        display: block;
+        margin: 4px 0 12px;
+        padding: 7px 10px;
+        overflow-x: auto;
+        border: 1px solid var(--line-strong);
+        background: var(--sunken);
+        font: 12.5px/1.6 var(--mono);
+        white-space: pre;
+      }
+
+      /* Read me */
+      .doc {
+        padding: 20px 26px 22px;
+      }
+
+      .doc-title {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 0 0 16px;
+        font-size: 32px;
+        line-height: 1;
+      }
+
+      .doc-title .mark {
+        width: 44px;
+        height: 44px;
+        stroke-width: 3.5;
+      }
+
+      .doc p {
+        max-width: 58ch;
+        margin: 0 0 12px;
+      }
+
+      .doc .lede {
+        font-size: 16px;
+        line-height: 1.5;
+      }
+
+      .doc h3 {
+        margin: 20px 0 6px;
+        font-size: 16px;
+        font-weight: 400;
+      }
+
+      .install {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin: 0 0 6px;
+        padding: 5px 5px 5px 12px;
+        border: 1px solid var(--frame);
+        background: var(--sunken);
+        font: 14px var(--mono);
+      }
+
+      .install .btn {
+        min-width: 72px;
+        padding: 3px 12px 4px;
+      }
+
+      .doc .cmd-line {
+        margin-bottom: 6px;
+      }
+
+      .doc .small {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .tap-hint,
+      .desk-note {
+        display: none;
+      }
+
+      /* Runs */
+      .run-meta {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 2px 16px;
+        margin: 0;
+        padding: 9px 12px 8px;
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+
+      .steps th,
+      .steps td {
+        white-space: nowrap;
+      }
+
+      .steps tbody th {
+        font: 500 13px var(--mono);
+      }
+
+      .steps tbody td {
+        font-size: 13px;
+      }
+
+      .steps .kind {
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+
+      .steps .time {
+        width: 84px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .steps thead th:last-child {
+        text-align: right;
+      }
+
+      .steps tr:has(+ .note) > * {
+        border-bottom: 0;
+      }
+
+      .steps .note td {
+        padding: 0 12px 7px 31px;
+        color: var(--muted);
+        font-size: 12.5px;
+        line-height: 1.45;
+        white-space: normal;
+      }
+
+      .steps tr[data-state="pending"] {
+        color: var(--faint);
+      }
+
+      .sq,
+      .mini {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        margin-right: 9px;
+        border: 1px solid var(--frame);
+        background: var(--panel);
+        vertical-align: -1px;
+      }
+
+      .mini {
+        width: 8px;
+        height: 8px;
+        margin-right: 6px;
+        vertical-align: 0;
+      }
+
+      [data-state="pending"] .sq {
+        border-color: var(--line-strong);
+      }
+
+      [data-state="running"] .sq {
+        border-color: var(--lamp);
+        background: var(--lamp);
+      }
+
+      [data-state="retrying"] .sq,
+      [data-state="waiting"] .sq {
+        border-color: var(--attention);
+        background: var(--attention);
+      }
+
+      [data-state="ok"] .sq {
+        border-color: var(--success);
+        background: var(--success);
+      }
+
+      [data-state="skipped"] .sq {
+        border-color: var(--neutral);
+        background: repeating-linear-gradient(-45deg, var(--neutral) 0 1px, transparent 1px 3px);
+      }
+
+      .mini.fail {
+        border-color: var(--danger);
+        background: var(--danger);
+      }
+
+      .mini.ok {
+        border-color: var(--success);
+        background: var(--success);
+      }
+
+      .t-hold {
+        color: var(--attention);
+      }
+
+      .t-skip {
+        color: var(--muted);
+      }
+
+      .busy {
+        display: inline-block;
+        width: 58px;
+        height: 11px;
+        border: 1px solid var(--frame);
+        background-color: var(--panel);
+        background-image: linear-gradient(
+          -45deg,
+          transparent 25%,
+          var(--lamp) 25% 50%,
+          transparent 50% 75%,
+          var(--lamp) 75%
+        );
+        background-size: 8px 8px;
+        vertical-align: -1px;
+        animation: busy 0.7s linear infinite;
+      }
+
+      @keyframes busy {
+        to {
+          background-position: 8px 0;
+        }
+      }
+
+      .alert {
+        display: grid;
+        grid-template-columns: 34px 1fr;
+        gap: 2px 14px;
+        margin: 14px 12px 12px;
+        padding: 14px 16px 16px;
+        border: 1px solid var(--frame);
+        box-shadow:
+          inset 0 0 0 2px var(--panel),
+          inset 0 0 0 3px var(--frame);
+      }
+
+      .alert[hidden] {
+        display: none;
+      }
+
+      .alert .art {
+        width: 32px;
+        height: 32px;
+        margin-top: 2px;
+      }
+
+      .alert p {
+        margin: 0 0 6px;
+      }
+
+      .alert .ask {
+        font-weight: 600;
+      }
+
+      .alert blockquote {
+        margin: 2px 0 8px;
+        padding: 6px 10px;
+        border-left: 2px solid var(--line-strong);
+        background: var(--sunken);
+        font-size: 13px;
+      }
+
+      .alert .hint {
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+
+      .alert .hint code {
+        overflow-wrap: anywhere;
+      }
+
+      .alert-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 14px;
+        margin: 10px 0 12px;
+      }
+
+      .progress {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 8px 12px 9px;
+        border-top: 1px solid var(--frame);
+        font-size: 14px;
+      }
+
+      .progress .status {
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+
+      .bar {
+        flex: 0 0 34%;
+        height: 12px;
+        margin-left: auto;
+        border: 1px solid var(--frame);
+        background: var(--panel);
+      }
+
+      .fill {
+        display: block;
+        width: 0;
+        height: 100%;
+        background: var(--lamp);
+      }
+
+      [data-phase="waiting"] .fill {
+        background: var(--attention);
+      }
+
+      [data-phase="finished"] .fill {
+        background: var(--success);
+      }
+
+      /* Source */
+      .code {
+        margin: 0;
+        padding: 10px 0 12px;
+        font: 12.5px/1.65 var(--mono);
+      }
+
+      .code .line {
+        position: relative;
+        display: block;
+        padding-right: 18px;
+        white-space: pre;
+      }
+
+      .code .n {
+        display: inline-block;
+        width: 6ch;
+        padding-right: 2ch;
+        color: var(--faint);
+        text-align: right;
+        user-select: none;
+      }
+
+      .code .line[data-state] {
+        background: var(--selected);
+      }
+
+      .code .line[data-state]::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 4px;
+        border: 4px solid transparent;
+        border-left: 6px solid var(--lamp);
+        border-right-width: 0;
+        translate: 0 -50%;
+      }
+
+      .code .line[data-state="waiting"]::before,
+      .code .line[data-state="retrying"]::before {
+        border-left-color: var(--attention);
+      }
+
+      .code .k {
+        color: var(--lamp-strong);
+      }
+
+      .code .s {
+        color: color-mix(in srgb, var(--ink) 72%, var(--lamp));
+      }
+
+      .code .num {
+        color: var(--lamp-strong);
+      }
+
+      /* Logs */
+      .logs {
+        margin: 0;
+        padding: 8px 0 10px;
+        list-style: none;
+        font: 12.5px/1.6 var(--mono);
+      }
+
+      .logs li {
+        display: grid;
+        grid-template-columns: 8ch 10ch 1fr;
+        gap: 0 12px;
+        padding: 1px 12px 1px 10px;
+        border-left: 2px solid transparent;
+      }
+
+      .logs time {
+        color: var(--faint);
+      }
+
+      .logs .lstep {
+        color: var(--muted);
+      }
+
+      .logs .ltext {
+        overflow-wrap: anywhere;
+      }
+
+      .logs li[data-kind="err"] {
+        border-left-color: var(--danger);
+      }
+
+      .logs li[data-kind="sys"] .ltext {
+        color: var(--muted);
+      }
+
+      .logs mark {
+        padding: 0 3px;
+        background: var(--raised);
+        color: var(--ink);
+      }
+
+      .logs .empty {
+        display: block;
+        color: var(--muted);
+      }
+
+      /* Trash and crontab */
+      .trash-body {
+        display: flex;
+        gap: 12px;
+        padding: 16px;
+      }
+
+      .trash-body .icon .label {
+        background: none;
+      }
+
+      .trash-body .icon.is-selected .label {
+        background: var(--ink);
+      }
+
+      .crontab {
+        margin: 0;
+        padding: 12px 16px;
+        overflow-x: auto;
+        border-bottom: 1px solid var(--line-strong);
+        background: var(--sunken);
+        font: 12.5px/1.7 var(--mono);
+        white-space: pre;
+      }
+
+      .crontab .c {
+        color: var(--faint);
+      }
+
+      /* Phones: one window at a time, full screen, icons in a grid underneath. */
+      @media (max-width: 759px) {
+        body {
+          overflow: auto;
+        }
+
+        .menubar {
+          padding: 0 4px;
+          font-size: 15px;
+        }
+
+        .menu-title {
+          padding: 0 7px;
+        }
+
+        .mb-note {
+          display: none;
+        }
+
+        .clock {
+          margin-left: auto;
+        }
+
+        .menu {
+          position: fixed;
+          top: var(--menu-h);
+          right: 6px;
+          left: 6px;
+          min-width: 0;
+        }
+
+        .menu.to-left {
+          right: 6px;
+          left: 6px;
+        }
+
+        .menu [role="menuitem"] {
+          padding: 7px 16px;
+        }
+
+        .desktop {
+          position: relative;
+          inset: auto;
+          min-height: calc(100dvh - var(--menu-h));
+          margin-top: var(--menu-h);
+        }
+
+        .icons {
+          position: relative;
+          inset: auto;
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 22px 4px;
+          width: auto;
+          padding: 26px 8px;
+        }
+
+        .icons li {
+          display: flex;
+          justify-content: center;
+        }
+
+        .trash-slot {
+          margin: 0;
+        }
+
+        .icon {
+          width: 100%;
+          max-width: 116px;
+        }
+
+        .desk-note {
+          position: relative;
+          display: block;
+          max-width: 34ch;
+          margin: 4px auto 0;
+          padding: 6px 10px;
+          background: var(--panel);
+          border: 1px solid var(--frame);
+          color: var(--muted);
+          font-size: 13px;
+          text-align: center;
+        }
+
+        .win {
+          position: fixed;
+          inset: var(--menu-h) 0 0 !important;
+          width: auto !important;
+          max-width: none;
+          max-height: none !important;
+          border: 0;
+          box-shadow: none;
+        }
+
+        .titlebar {
+          height: 42px;
+          cursor: default;
+        }
+
+        .win.is-front .titlebar::before {
+          inset: 8px 3px;
+        }
+
+        .titlebar h2 {
+          max-width: calc(100% - 180px);
+          font-size: 16px;
+        }
+
+        .close {
+          display: none;
+        }
+
+        .back {
+          display: inline-block;
+        }
+
+        .doc {
+          padding: 18px 18px 22px;
+        }
+
+        .doc-title {
+          font-size: 28px;
+        }
+
+        .double-hint {
+          display: none;
+        }
+
+        .tap-hint {
+          display: inline;
+        }
+
+        .steps .kind {
+          display: none;
+        }
+
+        .steps th,
+        .steps td {
+          padding-right: 8px;
+          padding-left: 10px;
+        }
+
+        .steps .note td {
+          padding-left: 29px;
+        }
+
+        .bar {
+          flex-basis: 28%;
+        }
+
+        .logs li {
+          grid-template-columns: 8ch 1fr;
+        }
+
+        .logs .ltext {
+          grid-column: 1 / -1;
+          padding-bottom: 4px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .busy {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1 class="vh">Loopy runs TypeScript workflows on your own machine</h1>
+
+    <header class="menubar">
+      <nav aria-label="Menu bar">
+        <ul role="menubar" aria-label="Menu bar">
+          <li role="none" class="mb-item">
+            <button
+              class="menu-title"
+              id="t-loopy"
+              role="menuitem"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="m-loopy"
+            >
+              <svg class="mark" viewBox="0 0 40 40" aria-hidden="true">
+                <path
+                  d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+                />
+              </svg>
+              <span class="vh">loopy</span>
+            </button>
+            <ul class="menu" id="m-loopy" role="menu" aria-labelledby="t-loopy" hidden>
+              <li role="none">
+                <button role="menuitem" data-action="open:readme">About this desktop</button>
+              </li>
+              <li role="separator"></li>
+              <li role="none">
+                <button role="menuitem" data-action="theme" data-theme-label>Use dark theme</button>
+              </li>
+              <li role="separator"></li>
+              <li role="none"><a role="menuitem" href="../index.html">All directions</a></li>
+            </ul>
+          </li>
+          <li role="none" class="mb-item">
+            <button
+              class="menu-title"
+              id="t-file"
+              role="menuitem"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="m-file"
+            >
+              File
+            </button>
+            <ul class="menu" id="m-file" role="menu" aria-labelledby="t-file" hidden>
+              <li role="none">
+                <button role="menuitem" data-action="open:readme">Open Read me</button>
+              </li>
+              <li role="none">
+                <button role="menuitem" data-action="open:source">
+                  Open morning-digest.loopy.ts
+                </button>
+              </li>
+              <li role="none">
+                <button role="menuitem" data-action="open:secrets">Open Secrets</button>
+              </li>
+              <li role="none">
+                <button role="menuitem" data-action="open:trash">Open Trash</button>
+              </li>
+              <li role="separator"></li>
+              <li role="none">
+                <button role="menuitem" data-action="close">
+                  Close window <span class="key">Esc</span>
+                </button>
+              </li>
+              <li role="separator"></li>
+              <li role="none"><a role="menuitem" href="../index.html">All directions</a></li>
+            </ul>
+          </li>
+          <li role="none" class="mb-item">
+            <button
+              class="menu-title"
+              id="t-runs"
+              role="menuitem"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="m-runs"
+            >
+              Runs
+            </button>
+            <ul class="menu" id="m-runs" role="menu" aria-labelledby="t-runs" hidden>
+              <li role="none">
+                <button role="menuitem" data-action="open:runs">Show Runs</button>
+              </li>
+              <li role="none">
+                <button role="menuitem" data-action="open:logs">Show Logs</button>
+              </li>
+              <li role="separator"></li>
+              <li role="none">
+                <button role="menuitem" data-action="restart">Start the example run again</button>
+              </li>
+            </ul>
+          </li>
+          <li role="none" class="mb-item">
+            <button
+              class="menu-title"
+              id="t-schedules"
+              role="menuitem"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="m-schedules"
+            >
+              Schedules
+            </button>
+            <ul class="menu" id="m-schedules" role="menu" aria-labelledby="t-schedules" hidden>
+              <li role="none">
+                <button role="menuitem" data-action="open:schedules">Show Schedules</button>
+              </li>
+              <li role="separator"></li>
+              <li role="none">
+                <span role="menuitem" aria-disabled="true">morning-digest, weekdays 09:00</span>
+              </li>
+              <li role="none">
+                <span role="menuitem" aria-disabled="true">nightly-backup, every day 01:00</span>
+              </li>
+            </ul>
+          </li>
+          <li role="none" class="mb-item">
+            <button
+              class="menu-title"
+              id="t-help"
+              role="menuitem"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="m-help"
+            >
+              Help
+            </button>
+            <ul class="menu" id="m-help" role="menu" aria-labelledby="t-help" hidden>
+              <li role="none">
+                <button role="menuitem" data-action="open:readme">Read me</button>
+              </li>
+              <li role="none">
+                <button role="menuitem" data-action="copy">Copy the install command</button>
+              </li>
+              <li role="none">
+                <a role="menuitem" href="https://github.com/hatim-s/loopy">Loopy on GitHub</a>
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </nav>
+      <p class="mb-note">Example data</p>
+      <time class="clock" id="clock"></time>
+    </header>
+
+    <main class="desktop" id="desktop">
+      <svg class="dither" aria-hidden="true">
+        <defs>
+          <pattern id="dither" width="4" height="4" patternUnits="userSpaceOnUse">
+            <rect class="dot" width="1" height="1" />
+            <rect class="dot" x="2" y="2" width="1" height="1" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#dither)" shape-rendering="crispEdges" />
+      </svg>
+
+      <ul class="icons" aria-label="Desktop icons">
+        <li>
+          <button class="icon" data-open="readme">
+            <span class="art" data-art="readme"></span><span class="label">Read me</span>
+          </button>
+        </li>
+        <li>
+          <button class="icon" data-open="source">
+            <span class="art" data-art="source"></span
+            ><span class="label">morning-digest<wbr />.loopy.ts</span>
+          </button>
+        </li>
+        <li>
+          <button class="icon" data-open="runs">
+            <span class="art" data-art="runs"></span><span class="label">Runs</span>
+          </button>
+        </li>
+        <li>
+          <button class="icon" data-open="logs">
+            <span class="art" data-art="logs"></span><span class="label">Logs</span>
+          </button>
+        </li>
+        <li>
+          <button class="icon" data-open="schedules">
+            <span class="art" data-art="schedules"></span><span class="label">Schedules</span>
+          </button>
+        </li>
+        <li>
+          <button class="icon" data-open="secrets">
+            <span class="art" data-art="secrets"></span><span class="label">Secrets</span>
+          </button>
+        </li>
+        <li class="trash-slot">
+          <button class="icon" data-open="trash">
+            <span class="art" data-art="trash"></span><span class="label">Trash</span>
+          </button>
+        </li>
+      </ul>
+
+      <p class="desk-note">Tap an icon to open it. The run, times and logs on this desktop are example data.</p>
+
+      <!-- Read me -->
+      <section class="win" id="win-readme" data-win="readme" aria-labelledby="wt-readme" tabindex="-1">
+        <div class="titlebar">
+          <button class="close" data-close aria-label="Close Read me"></button>
+          <button class="back" data-close>
+            <svg viewBox="0 0 8 12" aria-hidden="true"><path d="M6 0h2v2H6zM4 2h2v2H4zM2 4h2v4H2zM4 8h2v2H4zM6 10h2v2H6z" /></svg>Desktop
+          </button>
+          <h2 id="wt-readme">Read me</h2>
+        </div>
+        <div class="win-body">
+          <div class="doc">
+            <p class="doc-title">
+              <svg class="mark" viewBox="0 0 40 40" aria-hidden="true">
+                <path
+                  d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+                />
+              </svg>
+              loopy
+            </p>
+            <p class="lede">
+              Loopy runs your TypeScript workflows on your own machine and keeps a record of
+              every step.
+            </p>
+            <p>
+              You save a <code>.loopy.ts</code> file once with <code>loopy save</code>, then run
+              it by name from any directory. A daemon runs each step and writes it to SQLite with
+              its attempts, output and logs. Failed steps retry with backoff. A wait holds a run
+              until someone answers it. Schedules fire on cron in the time zone you name.
+            </p>
+            <p>
+              If the daemon stops in the middle of a step, it reads that step's receipt when it
+              starts again. A step whose result was lost is marked uncertain. It never runs twice.
+            </p>
+
+            <h3>Install</h3>
+            <div class="install">
+              <span><span class="prompt">$ </span>bun add -g loopy</span>
+              <button class="btn" data-action="copy" data-copy-label>Copy</button>
+            </div>
+            <p class="small">Needs Bun 1.4 or newer. On Linux, also bubblewrap.</p>
+
+            <h3>Then</h3>
+            <code class="cmd-line"><span class="prompt">$ </span>loopy save morning-digest.loopy.ts
+<span class="prompt">$ </span>loopy run morning-digest
+<span class="prompt">$ </span>loopy ui</code>
+            <p class="small">
+              The last one prints the dashboard's address and starts the daemon if it is not
+              running. The dashboard shows source, graphs, runs, logs and schedules, updated live.
+            </p>
+
+            <h3>This desktop</h3>
+            <p>
+              The other windows show one example workflow, morning-digest. Its run, commits, times
+              and logs are example data.
+              <span class="double-hint">Double-click an icon to open it.</span>
+              <span class="tap-hint">Tap an icon to open it.</span>
+            </p>
+            <p class="small">
+              Source and issues on <a href="https://github.com/hatim-s/loopy">GitHub</a>.
+              Apache-2.0.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Runs -->
+      <section class="win" id="win-runs" data-win="runs" aria-labelledby="wt-runs" tabindex="-1" hidden>
+        <div class="titlebar">
+          <button class="close" data-close aria-label="Close Runs"></button>
+          <button class="back" data-close>
+            <svg viewBox="0 0 8 12" aria-hidden="true"><path d="M6 0h2v2H6zM4 2h2v2H4zM2 4h2v4H2zM4 8h2v2H4zM6 10h2v2H6z" /></svg>Desktop
+          </button>
+          <h2 id="wt-runs">Runs</h2>
+        </div>
+        <div class="win-info">
+          <span>morning-digest, run <span data-run-id>7f3c2a</span></span><span>example data</span>
+        </div>
+        <div class="win-body">
+          <p class="run-meta">
+            <span>Revision 3e9a1c, pinned when the run started</span>
+            <span>Started by its schedule, 09:00 Asia/Kolkata</span>
+          </p>
+          <table class="grid-table steps">
+            <caption class="vh">Steps of the example run</caption>
+            <thead>
+              <tr>
+                <th scope="col">Step</th>
+                <th scope="col" class="kind">Kind</th>
+                <th scope="col">Attempt</th>
+                <th scope="col">Time</th>
+              </tr>
+            </thead>
+            <tbody id="steps"></tbody>
+          </table>
+
+          <div class="alert" id="ask" role="group" aria-labelledby="ask-title" hidden>
+            <span class="art" data-art="hourglass"></span>
+            <div>
+              <p class="ask" id="ask-title">morning-digest is waiting on approve.</p>
+              <p>It wants to post this summary:</p>
+              <blockquote id="ask-summary"></blockquote>
+              <div class="alert-actions">
+                <button class="btn" data-answer="false">Skip</button>
+                <button class="btn btn-default" data-answer="true">Approve</button>
+              </div>
+              <p class="hint">
+                From a terminal:
+                <code>loopy hook <span data-run-id>7f3c2a</span> approve --payload '{"ok":true}'</code>
+              </p>
+              <p class="hint" id="ask-clock">Waiting 0:00. The wait times out after 4h.</p>
+            </div>
+          </div>
+
+          <div class="alert" id="done" role="group" aria-labelledby="done-title" hidden>
+            <span class="art" data-art="runs"></span>
+            <div>
+              <p class="ask" id="done-title">Finished.</p>
+              <p id="done-text"></p>
+              <div class="alert-actions">
+                <button class="btn btn-default" data-action="restart">Run again</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="progress" id="progress" data-phase="running">
+          <span class="status" id="run-status">Starting</span>
+          <span class="bar" aria-hidden="true"><span class="fill" id="fill"></span></span>
+        </div>
+      </section>
+
+      <!-- Source -->
+      <section class="win" id="win-source" data-win="source" aria-labelledby="wt-source" tabindex="-1" hidden>
+        <div class="titlebar">
+          <button class="close" data-close aria-label="Close morning-digest.loopy.ts"></button>
+          <button class="back" data-close>
+            <svg viewBox="0 0 8 12" aria-hidden="true"><path d="M6 0h2v2H6zM4 2h2v2H4zM2 4h2v4H2zM4 8h2v2H4zM6 10h2v2H6z" /></svg>Desktop
+          </button>
+          <h2 id="wt-source">morning-digest.loopy.ts</h2>
+        </div>
+        <div class="win-info"><span>Saved as morning-digest</span><span id="line-count"></span></div>
+        <div class="win-body">
+          <pre class="code" id="code" aria-label="Source of morning-digest.loopy.ts"></pre>
+        </div>
+        <p class="win-foot">
+          <code>loopy save morning-digest.loopy.ts</code> compiles this file into a graph. Each run
+          pins that graph, so a later save never changes a run in progress. The marker follows the
+          example run.
+        </p>
+      </section>
+
+      <!-- Logs -->
+      <section class="win" id="win-logs" data-win="logs" aria-labelledby="wt-logs" tabindex="-1" hidden>
+        <div class="titlebar">
+          <button class="close" data-close aria-label="Close Logs"></button>
+          <button class="back" data-close>
+            <svg viewBox="0 0 8 12" aria-hidden="true"><path d="M6 0h2v2H6zM4 2h2v2H4zM2 4h2v4H2zM4 8h2v2H4zM6 10h2v2H6z" /></svg>Desktop
+          </button>
+          <h2 id="wt-logs">Logs</h2>
+        </div>
+        <div class="win-info">
+          <span>morning-digest, run <span data-run-id>7f3c2a</span></span><span>example data</span>
+        </div>
+        <div class="win-body" id="logs-body">
+          <ol class="logs" id="logs" aria-live="off"></ol>
+        </div>
+        <p class="win-foot">
+          The same lines stream in a terminal with
+          <code>loopy logs <span data-run-id>7f3c2a</span> --follow</code>. Secret values print as
+          [redacted].
+        </p>
+      </section>
+
+      <!-- Schedules -->
+      <section class="win" id="win-schedules" data-win="schedules" aria-labelledby="wt-schedules" tabindex="-1" hidden>
+        <div class="titlebar">
+          <button class="close" data-close aria-label="Close Schedules"></button>
+          <button class="back" data-close>
+            <svg viewBox="0 0 8 12" aria-hidden="true"><path d="M6 0h2v2H6zM4 2h2v2H4zM2 4h2v4H2zM4 8h2v2H4zM6 10h2v2H6z" /></svg>Desktop
+          </button>
+          <h2 id="wt-schedules">Schedules</h2>
+        </div>
+        <div class="win-info"><span>2 schedules</span><span>example data</span></div>
+        <div class="win-body">
+          <table class="grid-table">
+            <caption class="vh">Example schedules</caption>
+            <thead>
+              <tr>
+                <th scope="col">Workflow</th>
+                <th scope="col">Cron</th>
+                <th scope="col">Time zone</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row" class="mono">morning-digest</th>
+                <td class="mono">0 9 * * 1-5</td>
+                <td>Asia/Kolkata</td>
+              </tr>
+              <tr>
+                <th scope="row" class="mono">nightly-backup</th>
+                <td class="mono">0 1 * * *</td>
+                <td>Asia/Kolkata</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="prose">
+            <p>
+              The daemon fires each slot once. A slot it reaches up to a minute late still fires.
+              Anything older is skipped, not replayed.
+            </p>
+            <p>Put the schedule in the file, or set it from a terminal:</p>
+            <code class="cmd-line"><span class="prompt">$ </span>loopy schedule morning-digest --cron '0 9 * * 1-5' --tz Asia/Kolkata
+<span class="prompt">$ </span>loopy schedules</code>
+            <p>
+              <code>loopy daemon install</code> installs the daemon as a launchd or systemd user
+              service and starts it, so it is running when a slot comes up.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Secrets -->
+      <section class="win" id="win-secrets" data-win="secrets" aria-labelledby="wt-secrets" tabindex="-1" hidden>
+        <div class="titlebar">
+          <button class="close" data-close aria-label="Close Secrets"></button>
+          <button class="back" data-close>
+            <svg viewBox="0 0 8 12" aria-hidden="true"><path d="M6 0h2v2H6zM4 2h2v2H4zM2 4h2v4H2zM4 8h2v2H4zM6 10h2v2H6z" /></svg>Desktop
+          </button>
+          <h2 id="wt-secrets">Secrets</h2>
+        </div>
+        <div class="win-info"><span>2 secrets in the vault</span><span>example data</span></div>
+        <div class="win-body">
+          <table class="grid-table">
+            <caption class="vh">Example secrets</caption>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Value</th>
+                <th scope="col">morning-digest</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row" class="mono">SLACK_WEBHOOK</th>
+                <td class="mono" aria-label="hidden value">••••••••••</td>
+                <td>Declared, so the run gets it</td>
+              </tr>
+              <tr>
+                <th scope="row" class="mono">GITHUB_TOKEN</th>
+                <td class="mono" aria-label="hidden value">••••••••••</td>
+                <td>Not declared, so the run never sees it</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="prose">
+            <p>
+              The daemon keeps secrets encrypted on this machine. A run gets only the names its
+              workflow lists in <code>secrets</code>. If a value shows up in output, the logs print
+              [redacted] in its place.
+            </p>
+            <code class="cmd-line"><span class="prompt">$ </span>loopy secrets set SLACK_WEBHOOK
+<span class="prompt">$ </span>loopy secrets import .env
+<span class="prompt">$ </span>loopy secrets list</code>
+            <p>
+              <code>set</code> prompts for the value. <code>list</code> prints names only.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Trash -->
+      <section class="win" id="win-trash" data-win="trash" aria-labelledby="wt-trash" tabindex="-1" hidden>
+        <div class="titlebar">
+          <button class="close" data-close aria-label="Close Trash"></button>
+          <button class="back" data-close>
+            <svg viewBox="0 0 8 12" aria-hidden="true"><path d="M6 0h2v2H6zM4 2h2v2H4zM2 4h2v4H2zM4 8h2v2H4zM6 10h2v2H6z" /></svg>Desktop
+          </button>
+          <h2 id="wt-trash">Trash</h2>
+        </div>
+        <div class="win-info"><span>1 item</span><span></span></div>
+        <div class="win-body">
+          <div class="trash-body">
+            <button class="icon" data-open="crontab">
+              <span class="art" data-art="file"></span><span class="label">crontab.old</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- crontab.old -->
+      <section class="win" id="win-crontab" data-win="crontab" aria-labelledby="wt-crontab" tabindex="-1" hidden>
+        <div class="titlebar">
+          <button class="close" data-close aria-label="Close crontab.old"></button>
+          <button class="back" data-close>
+            <svg viewBox="0 0 8 12" aria-hidden="true"><path d="M6 0h2v2H6zM4 2h2v2H4zM2 4h2v4H2zM4 8h2v2H4zM6 10h2v2H6z" /></svg>Desktop
+          </button>
+          <h2 id="wt-crontab">crontab.old</h2>
+        </div>
+        <div class="win-body">
+          <pre class="crontab"><span class="c"># m h dom mon dow  command</span>
+0 9 * * 1-5  cd ~/app &amp;&amp; ./digest.sh &gt;&gt; /tmp/digest.log 2&gt;&amp;1</pre>
+          <div class="prose">
+            <p>
+              This line used to send the digest. Loopy has its own scheduler, so it can go. The
+              <code>schedule</code> in morning-digest.loopy.ts fires the same slot, and each of
+              those runs keeps its steps, attempts and logs instead of appending to one file.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <p class="vh" id="live" aria-live="polite"></p>
+
+    <script>
+      (() => {
+        const root = document.documentElement;
+        const params = new URLSearchParams(location.search);
+        const still =
+          params.has("still") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const phoneQuery = matchMedia("(max-width: 759px)");
+        const isPhone = () => phoneQuery.matches;
+        const desk = document.getElementById("desktop");
+        const $ = (selector, scope = document) => scope.querySelector(selector);
+        const $$ = (selector, scope = document) => [...scope.querySelectorAll(selector)];
+        const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
+        const escapeHtml = (text) =>
+          text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+        // ---------- Pixel art: 16 by 16 bitmaps, one palette token per character ----------
+        const INKS = {
+          "#": "var(--ink)",
+          ".": "var(--panel)",
+          g: "var(--line-strong)",
+          b: "var(--lamp)",
+          a: "var(--attention)",
+        };
+        const DOC_TOP = ["  #########     ", "  #.......##    ", "  #.......#.#   ", "  #.......####  "];
+        const ART = {
+          readme: [
+            ...DOC_TOP,
+            "  #..........#  ",
+            "  #.gggggg...#  ",
+            "  #..........#  ",
+            "  #.gggggggg.#  ",
+            "  #..........#  ",
+            "  #.ggggggg..#  ",
+            "  #..........#  ",
+            "  #.gggggggg.#  ",
+            "  #..........#  ",
+            "  #.ggggg....#  ",
+            "  #..........#  ",
+            "  ############  ",
+          ],
+          source: [
+            ...DOC_TOP,
+            "  #..........#  ",
+            "  #..........#  ",
+            "  #.bb....bb.#  ",
+            "  #b..b..b..b#  ",
+            "  #b...bb...b#  ",
+            "  #b..b..b..b#  ",
+            "  #.bb....bb.#  ",
+            "  #..........#  ",
+            "  #.ggg.gggg.#  ",
+            "  #..........#  ",
+            "  #.gggg.gg..#  ",
+            "  ############  ",
+          ],
+          file: [
+            ...DOC_TOP,
+            "  #..........#  ",
+            "  #.gg.ggggg.#  ",
+            "  #..........#  ",
+            "  #.gg.gggg..#  ",
+            "  #..........#  ",
+            "  #..........#  ",
+            "  #..........#  ",
+            "  #..........#  ",
+            "  #..........#  ",
+            "  #..........#  ",
+            "  #..........#  ",
+            "  ############  ",
+          ],
+          runs: [
+            "     ######     ",
+            "  ####....####  ",
+            "  #..######..#  ",
+            "  #..........#  ",
+            "  #.bb.gggg..#  ",
+            "  #.bb.......#  ",
+            "  #..........#  ",
+            "  #.bb.ggggg.#  ",
+            "  #.bb.......#  ",
+            "  #..........#  ",
+            "  #.##.gggg..#  ",
+            "  #.##.......#  ",
+            "  #..........#  ",
+            "  #.gg.ggg...#  ",
+            "  #..........#  ",
+            "  ############  ",
+          ],
+          logs: [
+            "                ",
+            "################",
+            "#gggggggggggggg#",
+            "################",
+            "#..............#",
+            "#.#............#",
+            "#..#...........#",
+            "#.#..####......#",
+            "#..............#",
+            "#.gggggggg.....#",
+            "#..............#",
+            "#.gggggg.......#",
+            "#..............#",
+            "#.ggggggggggg..#",
+            "#..............#",
+            "################",
+          ],
+          schedules: [
+            "                ",
+            "   #     #      ",
+            " #############  ",
+            " #bbbbbbbbbbb#  ",
+            " #bbbbbbbbbbb#  ",
+            " #############  ",
+            " #..#..#..#..#  ",
+            " #..#..#..#..#  ",
+            " #############  ",
+            " #..#..#bb#..#  ",
+            " #..#..#bb#..#  ",
+            " #############  ",
+            " #..#..#..#..#  ",
+            " #..#..#..#..#  ",
+            " #############  ",
+            "                ",
+          ],
+          secrets: [
+            "                ",
+            "     ######     ",
+            "    ##    ##    ",
+            "    #      #    ",
+            "    #      #    ",
+            "    #      #    ",
+            "  ############  ",
+            "  #..........#  ",
+            "  #..........#  ",
+            "  #....##....#  ",
+            "  #....##....#  ",
+            "  #.....#....#  ",
+            "  #.....#....#  ",
+            "  #..........#  ",
+            "  ############  ",
+            "                ",
+          ],
+          trash: [
+            "      ####      ",
+            "     #    #     ",
+            "  ############  ",
+            "  #..........#  ",
+            "  ############  ",
+            "   #..#..#..#   ",
+            "   #..#..#..#   ",
+            "   #..#..#..#   ",
+            "   #..#..#..#   ",
+            "   #..#..#..#   ",
+            "   #..#..#..#   ",
+            "   #..#..#..#   ",
+            "   #..#..#..#   ",
+            "   #..#..#..#   ",
+            "   ##########   ",
+            "                ",
+          ],
+          hourglass: [
+            "                ",
+            "  ############  ",
+            "   #........#   ",
+            "   #aaaaaaaa#   ",
+            "    #aaaaaa#    ",
+            "     #aaaa#     ",
+            "      #aa#      ",
+            "       ##       ",
+            "       ##       ",
+            "      #..#      ",
+            "     #....#     ",
+            "    #......#    ",
+            "   #...aa...#   ",
+            "   #.aaaaaa.#   ",
+            "  ############  ",
+            "                ",
+          ],
+        };
+
+        function pixelSvg(rows) {
+          let rects = "";
+          rows.forEach((row, y) => {
+            let x = 0;
+            while (x < row.length) {
+              const ink = row[x];
+              let run = 1;
+              while (row[x + run] === ink) {
+                run += 1;
+              }
+              if (ink !== " ") {
+                rects += `<rect x="${x}" y="${y}" width="${run}" height="1" style="fill:${INKS[ink]}"/>`;
+              }
+              x += run;
+            }
+          });
+          return `<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
+        }
+
+        $$("[data-art]").forEach((slot) => {
+          slot.innerHTML = pixelSvg(ART[slot.dataset.art]);
+        });
+
+        // ---------- Source ----------
+        const SOURCE = [
+          "import {",
+          "  branch, code, eq, git, log, loopy, lte, sh, size, wait,",
+          '} from "loopy";',
+          "",
+          'export default loopy("morning-digest", {',
+          "  description: \"Post yesterday's commits once someone approves.\",",
+          '  schedule: { cron: "0 9 * * 1-5", tz: "Asia/Kolkata" },',
+          '  secrets: ["SLACK_WEBHOOK"],',
+          '  mode: "full",',
+          "  input: {},",
+          "  run: () => {",
+          "    git.fetch({}, {",
+          '      label: "fetch",',
+          "      retry: { attempts: 3, retryOnExit: true },",
+          "    });",
+          "    const commits = git.log.raw(",
+          '      { flags: { since: "yesterday", oneline: true } },',
+          '      { label: "commits" },',
+          "    );",
+          "",
+          '    return branch(lte(size(commits.get("stdout")), 0), {',
+          '      yes: () => log("Nothing landed yesterday."),',
+          "      no: () => {",
+          '        const summary = sh(["codex", "exec", "-"], {',
+          '          label: "summarise",',
+          '          stdin: commits.get("stdout"),',
+          '          timeout: "10m",',
+          "        });",
+          '        const review = wait("approve", {',
+          '          payload: { kind: "record", fields: { ok: "boolean" } },',
+          '          timeout: "4h",',
+          "        });",
+          '        return branch(eq(review.get("ok"), true), {',
+          '          yes: () => code("post", {',
+          '            in: { text: summary.get("stdout") },',
+          '            out: { kind: "value", type: "boolean" },',
+          '            module: "./post-to-slack.ts",',
+          "          }),",
+          '          no: () => log("Skipped by the reviewer."),',
+          "        });",
+          "      },",
+          "    });",
+          "  },",
+          "});",
+        ];
+
+        const highlight = (line) =>
+          escapeHtml(line).replace(
+            /("(?:[^"\\]|\\.)*")|\b(import|from|export|default|const|return|true)\b|\b(\d+)\b/g,
+            (match, str, keyword, num) => {
+              if (str) {
+                return `<span class="s">${str}</span>`;
+              }
+              if (keyword) {
+                return `<span class="k">${keyword}</span>`;
+              }
+              return `<span class="num">${num}</span>`;
+            },
+          );
+
+        $("#code").innerHTML = SOURCE.map(
+          (line, index) =>
+            `<span class="line" data-line="${index + 1}"><span class="n" aria-hidden="true">${index + 1}</span>${highlight(line)}</span>`,
+        ).join("");
+        $("#line-count").textContent = `${SOURCE.length} lines`;
+
+        // ---------- The example run ----------
+        const lineOf = (needle) => SOURCE.findIndex((line) => line.includes(needle)) + 1;
+        const STEPS = [
+          { id: "fetch", kind: "git", line: lineOf("git.fetch(") },
+          { id: "commits", kind: "git", line: lineOf("git.log.raw(") },
+          { id: "branch", kind: "branch", line: lineOf("return branch(lte") },
+          { id: "summarise", kind: "sh", line: lineOf('sh(["codex"') },
+          { id: "approve", kind: "wait", line: lineOf('wait("approve"') },
+          { id: "post", kind: "code", line: lineOf('code("post"') },
+        ];
+        const SKIP_LINE = lineOf("Skipped by the reviewer");
+        const SUMMARY =
+          "Three changes landed yesterday: a fix for date parsing in the weekly report, a retry on the upload step when it times out, and a README update.";
+        const STATE_WORDS = {
+          pending: "not started",
+          running: "running",
+          retrying: "waiting to retry",
+          ok: "finished",
+          waiting: "waiting",
+          skipped: "skipped",
+        };
+
+        let run = null;
+        let timers = [];
+        let runCount = 0;
+        let lastAnnounced = "";
+
+        const later = (ms, fn) => {
+          timers.push(setTimeout(fn, ms));
+        };
+
+        function freshRun() {
+          runCount += 1;
+          const id =
+            runCount === 1
+              ? "7f3c2a"
+              : Math.floor(Math.random() * 0xffffff)
+                  .toString(16)
+                  .padStart(6, "0");
+          return {
+            id,
+            phase: "running",
+            outcome: null,
+            waitStart: 0,
+            logs: [],
+            steps: Object.fromEntries(
+              STEPS.map((step) => [step.id, { state: "pending", attempt: "", time: "", note: "" }]),
+            ),
+          };
+        }
+
+        const setStep = (id, patch) => Object.assign(run.steps[id], patch);
+        const addLog = (time, step, text, kind = "") => run.logs.push({ time, step, text, kind });
+
+        function clockPlus(start, seconds) {
+          const [h, m, s] = start.split(":").map(Number);
+          const total = h * 3600 + m * 60 + s + seconds;
+          return [Math.floor(total / 3600) % 24, Math.floor(total / 60) % 60, total % 60]
+            .map((part) => String(part).padStart(2, "0"))
+            .join(":");
+        }
+
+        function waitedFor(seconds) {
+          const minutes = Math.floor(seconds / 60);
+          return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+        }
+
+        const FETCH_FAIL = "Attempt 1 failed with exit 128: Could not resolve host: github.com.";
+
+        // Each entry waits `after` ms, then changes the run. `mark` names a state that ?state= can jump to.
+        const SCRIPT = [
+          {
+            after: 600,
+            act() {
+              setStep("fetch", { state: "running", attempt: "1 of 3" });
+              addLog("09:00:00", "fetch", "git fetch");
+            },
+          },
+          {
+            after: 1700,
+            mark: "retry",
+            act() {
+              setStep("fetch", {
+                state: "retrying",
+                note: `<span class="mini fail" aria-hidden="true"></span>${FETCH_FAIL} Retrying after a backoff.`,
+              });
+              addLog(
+                "09:00:02",
+                "fetch",
+                "fatal: unable to access 'https://github.com/you/app.git/': Could not resolve host: github.com",
+                "err",
+              );
+              addLog("09:00:02", "fetch", "attempt 1 exited 128, retrying in 2s", "sys");
+            },
+          },
+          {
+            after: 2000,
+            act() {
+              setStep("fetch", { state: "running", attempt: "2 of 3" });
+              addLog("09:00:04", "fetch", "git fetch, attempt 2");
+            },
+          },
+          {
+            after: 1300,
+            act() {
+              setStep("fetch", {
+                state: "ok",
+                time: "4.6s",
+                note: `<span class="mini fail" aria-hidden="true"></span>${FETCH_FAIL} <span class="mini ok" aria-hidden="true"></span>Attempt 2 finished.`,
+              });
+              addLog("09:00:05", "fetch", "From github.com:you/app");
+            },
+          },
+          {
+            after: 450,
+            act() {
+              setStep("commits", { state: "running", attempt: "1 of 3" });
+            },
+          },
+          {
+            after: 800,
+            act() {
+              setStep("commits", { state: "ok", time: "0.3s" });
+              addLog("09:00:05", "commits", "a41f9c2 Fix date parsing in the weekly report");
+              addLog("09:00:05", "commits", "9be03d1 Retry the upload step on timeout");
+              addLog("09:00:05", "commits", "5c2e7aa Update README");
+            },
+          },
+          {
+            after: 350,
+            act() {
+              setStep("branch", {
+                state: "ok",
+                note: "Found 3 commits, so the run took the no arm.",
+              });
+            },
+          },
+          {
+            after: 350,
+            act() {
+              setStep("summarise", { state: "running", attempt: "1 of 3" });
+              addLog("09:00:06", "summarise", "codex exec -");
+            },
+          },
+          {
+            after: 3200,
+            act() {
+              setStep("summarise", { state: "ok", time: "41.8s" });
+              addLog("09:00:48", "summarise", SUMMARY);
+            },
+          },
+          {
+            after: 450,
+            mark: "wait",
+            act() {
+              setStep("approve", { state: "waiting" });
+              run.phase = "waiting";
+              run.waitStart = Date.now();
+              addLog("09:00:48", "approve", 'waiting for hook "approve"', "sys");
+              bringRunsForward();
+            },
+          },
+        ];
+
+        // A run that waits on a person comes to the front, like an alert, without taking focus.
+        function bringRunsForward() {
+          const runs = document.getElementById("win-runs");
+          if (!isPhone() && !runs.hidden) {
+            raise(runs);
+          }
+        }
+
+        function startRun(until) {
+          timers.forEach(clearTimeout);
+          timers = [];
+          run = freshRun();
+          if (until) {
+            for (const entry of SCRIPT) {
+              entry.act();
+              if (entry.mark === until) {
+                break;
+              }
+            }
+            render();
+            return;
+          }
+          render();
+          let at = 0;
+          for (const entry of SCRIPT) {
+            at += entry.after;
+            later(at, () => {
+              entry.act();
+              render();
+            });
+          }
+        }
+
+        function answer(ok) {
+          if (!run || run.phase !== "waiting") {
+            return;
+          }
+          const waited = Math.max(1, Math.round((Date.now() - run.waitStart) / 1000));
+          const at = clockPlus("09:00:48", waited);
+          setStep("approve", { state: "ok", time: waitedFor(waited) });
+          addLog(at, "approve", `resolved with {"ok":${ok}}`, "sys");
+          run.phase = "running";
+          render();
+          const finish = (outcome) => {
+            run.phase = "finished";
+            run.outcome = outcome;
+            render();
+            $("#done .btn").focus({ preventScroll: true });
+          };
+          if (!ok) {
+            setStep("post", { state: "skipped" });
+            addLog(at, "log", "Skipped by the reviewer.");
+            finish("skipped");
+            return;
+          }
+          later(still ? 0 : 350, () => {
+            setStep("post", { state: "running", attempt: "1 of 3" });
+            render();
+          });
+          later(still ? 10 : 1400, () => {
+            setStep("post", { state: "ok", time: "0.9s" });
+            addLog(clockPlus(at, 1), "post", "POST [redacted] 200");
+            finish("posted");
+          });
+        }
+
+        // ---------- Rendering ----------
+        function currentStep() {
+          return STEPS.find((step) =>
+            ["running", "retrying", "waiting"].includes(run.steps[step.id].state),
+          );
+        }
+
+        function statusText() {
+          if (run.phase === "finished") {
+            return "Finished";
+          }
+          if (run.phase === "waiting") {
+            return "Waiting on approve";
+          }
+          const step = currentStep();
+          if (!step) {
+            return "Starting";
+          }
+          if (run.steps[step.id].state === "retrying") {
+            return `Retrying ${step.id} after a backoff`;
+          }
+          return `Running ${step.id}`;
+        }
+
+        function timeCell(step) {
+          const state = run.steps[step.id];
+          if (state.state === "running") {
+            return '<span class="busy" aria-hidden="true"></span>';
+          }
+          if (state.state === "retrying") {
+            return '<span class="t-hold">backoff</span>';
+          }
+          if (state.state === "waiting") {
+            const waited = Math.floor((Date.now() - run.waitStart) / 1000);
+            return `<span class="t-hold" data-waited>${waitedFor(waited)}</span>`;
+          }
+          if (state.state === "skipped") {
+            return '<span class="t-skip">skipped</span>';
+          }
+          return state.time;
+        }
+
+        function renderSteps() {
+          $("#steps").innerHTML = STEPS.map((step) => {
+            const state = run.steps[step.id];
+            const row = `<tr data-state="${state.state}"><th scope="row"><span class="sq" aria-hidden="true"></span>${step.id}<span class="vh">, ${STATE_WORDS[state.state]}</span></th><td class="kind">${step.kind}</td><td>${state.attempt}</td><td class="time">${timeCell(step)}</td></tr>`;
+            const note = state.note
+              ? `<tr class="note" data-state="${state.state}"><td colspan="4">${state.note}</td></tr>`
+              : "";
+            return row + note;
+          }).join("");
+        }
+
+        function renderAlerts() {
+          const asking = run.phase === "waiting";
+          const done = run.phase === "finished";
+          $("#ask").hidden = !asking;
+          $("#done").hidden = !done;
+          $("#ask-summary").textContent = SUMMARY;
+          if (done) {
+            $("#done-text").textContent =
+              run.outcome === "posted"
+                ? "The summary went to Slack through SLACK_WEBHOOK. Every step, attempt and log line of this run stays on record."
+                : "The reviewer skipped the post, so the run took the no arm and logged it. The run stays on record.";
+          }
+          renderWaitClock();
+        }
+
+        function renderWaitClock() {
+          if (run.phase !== "waiting") {
+            return;
+          }
+          const waited = waitedFor(Math.floor((Date.now() - run.waitStart) / 1000));
+          $("#ask-clock").textContent = `Waiting ${waited}. The wait times out after 4h.`;
+          const cell = $("[data-waited]");
+          if (cell) {
+            cell.textContent = waited;
+          }
+        }
+
+        function renderProgress() {
+          const done = STEPS.filter((step) =>
+            ["ok", "skipped"].includes(run.steps[step.id].state),
+          ).length;
+          const status = statusText();
+          $("#progress").dataset.phase = run.phase;
+          $("#run-status").textContent = status;
+          $("#fill").style.width = `${Math.round((done / STEPS.length) * 100)}%`;
+          if (status !== lastAnnounced && (run.phase !== "running" || status.startsWith("Retrying"))) {
+            $("#live").textContent = `Example run: ${status.toLowerCase()}.`;
+          }
+          lastAnnounced = status;
+        }
+
+        function renderLogs() {
+          const body = $("#logs-body");
+          const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+          $("#logs").innerHTML = run.logs.length
+            ? run.logs
+                .map(
+                  (line) =>
+                    `<li data-kind="${line.kind}"><time>${line.time}</time><span class="lstep">${line.step}</span><span class="ltext">${escapeHtml(line.text).replace(/\[redacted\]/g, "<mark>[redacted]</mark>")}</span></li>`,
+                )
+                .join("")
+            : '<li><span class="empty">Waiting for the first step.</span></li>';
+          if (nearBottom) {
+            body.scrollTop = body.scrollHeight;
+          }
+        }
+
+        function renderSource() {
+          $$("#code .line[data-state]").forEach((line) => line.removeAttribute("data-state"));
+          const step = currentStep();
+          let lineNumber = step?.line;
+          let state = step ? run.steps[step.id].state : null;
+          if (!step && run.phase === "finished" && run.outcome === "skipped") {
+            lineNumber = SKIP_LINE;
+            state = "ok";
+          }
+          if (lineNumber && state) {
+            $(`#code .line[data-line="${lineNumber}"]`)?.setAttribute("data-state", state);
+          }
+        }
+
+        function render() {
+          $$("[data-run-id]").forEach((node) => {
+            node.textContent = run.id;
+          });
+          renderSteps();
+          renderAlerts();
+          renderProgress();
+          renderLogs();
+          renderSource();
+        }
+
+        setInterval(() => run && renderWaitClock(), 1000);
+
+        document.addEventListener("click", (event) => {
+          const button = event.target.closest("[data-answer]");
+          if (button) {
+            answer(button.dataset.answer === "true");
+          }
+        });
+
+        // ---------- Windows ----------
+        const WINDOWS = Object.fromEntries($$(".win").map((win) => [win.dataset.win, win]));
+        const openers = {};
+        let zTop = 10;
+
+        const desktopSize = () => ({ w: desk.clientWidth, h: desk.clientHeight });
+
+        // Read me and Runs sit side by side when there is room, left of the icon column.
+        function pairLayout(w) {
+          const avail = w - 150;
+          const gap = 24;
+          const left = Math.round(Math.min(64, w * 0.04));
+          if (avail < 400 * 2 + gap * 3) {
+            const readmeWidth = Math.min(480, avail - 32);
+            const runsWidth = Math.min(520, avail - 24);
+            return {
+              readme: { x: 20, y: 18, w: readmeWidth },
+              runs: { x: Math.max(20, avail - runsWidth - 4), y: 96, w: runsWidth },
+            };
+          }
+          const readmeWidth = clamp(Math.round((avail - left - gap * 2) * 0.47), 400, 500);
+          const room = avail - left - readmeWidth - gap * 2;
+          const runsWidth = clamp(room, 400, 580);
+          const spare = Math.max(0, room - runsWidth);
+          return {
+            readme: { x: left, y: 20, w: readmeWidth },
+            runs: { x: left + readmeWidth + gap + Math.round(spare / 2), y: 64, w: runsWidth },
+          };
+        }
+
+        const LAYOUT = {
+          readme: (w) => pairLayout(w).readme,
+          runs: (w) => pairLayout(w).runs,
+          source: (w) => ({ x: Math.round(w * 0.14), y: 34, w: Math.min(640, w - 190) }),
+          logs: (w, h) => ({
+            x: Math.round(w * 0.2),
+            y: Math.max(70, h - 440),
+            w: Math.min(700, w - 190),
+          }),
+          schedules: (w) => ({ x: Math.round(w * 0.28), y: 96, w: Math.min(580, w - 190) }),
+          secrets: (w) => ({ x: Math.round(w * 0.34), y: 140, w: Math.min(560, w - 190) }),
+          trash: (w, h) => ({ x: w - 160 - 330, y: Math.max(60, h - 280), w: 330 }),
+          crontab: (w, h) => ({ x: w - 160 - 600, y: Math.max(60, h - 400), w: 560 }),
+        };
+
+        function setRect(win, x, y, width) {
+          const { w, h } = desktopSize();
+          const nextWidth = Math.min(width, w - 16);
+          const nextX = clamp(x, 80 - nextWidth, w - 80);
+          const nextY = clamp(y, 0, h - 40);
+          win.style.left = `${nextX}px`;
+          win.style.top = `${nextY}px`;
+          win.style.width = `${nextWidth}px`;
+          win.style.maxHeight = `${Math.max(180, h - nextY - 18)}px`;
+        }
+
+        function place(id) {
+          const win = WINDOWS[id];
+          const { w, h } = desktopSize();
+          const rect = LAYOUT[id](w, h);
+          let { x, y } = rect;
+          const taken = () =>
+            Object.values(WINDOWS).some(
+              (other) =>
+                other !== win &&
+                !other.hidden &&
+                Math.abs(other.offsetLeft - x) < 10 &&
+                Math.abs(other.offsetTop - y) < 10,
+            );
+          while (taken()) {
+            x += 22;
+            y += 22;
+          }
+          setRect(win, x, y, rect.w);
+          win.dataset.placed = "true";
+        }
+
+        const openWindows = () => Object.values(WINDOWS).filter((win) => !win.hidden);
+
+        function frontWindow() {
+          return openWindows().sort(
+            (a, b) => Number(a.style.zIndex || 0) - Number(b.style.zIndex || 0),
+          ).at(-1);
+        }
+
+        function refreshFront() {
+          const front = frontWindow();
+          Object.values(WINDOWS).forEach((win) => win.classList.toggle("is-front", win === front));
+        }
+
+        function raise(win) {
+          if (win.style.zIndex !== String(zTop)) {
+            zTop += 1;
+            win.style.zIndex = String(zTop);
+          }
+          refreshFront();
+        }
+
+        function openWindow(id, { opener = null, focus = true } = {}) {
+          const win = WINDOWS[id];
+          if (!win) {
+            return;
+          }
+          if (isPhone()) {
+            openWindows().forEach((other) => {
+              if (other !== win) {
+                other.hidden = true;
+              }
+            });
+          }
+          win.hidden = false;
+          if (!isPhone() && !win.dataset.placed) {
+            place(id);
+          }
+          if (opener) {
+            openers[id] = opener;
+          }
+          raise(win);
+          if (focus) {
+            win.focus({ preventScroll: true });
+          }
+          if (id === "logs") {
+            const body = $("#logs-body");
+            body.scrollTop = body.scrollHeight;
+          }
+        }
+
+        function closeWindow(id) {
+          const win = WINDOWS[id];
+          const hadFocus = win.contains(document.activeElement);
+          win.hidden = true;
+          refreshFront();
+          if (!hadFocus) {
+            return;
+          }
+          const opener = openers[id];
+          const front = frontWindow();
+          if (opener && opener.offsetParent !== null) {
+            opener.focus();
+          } else if (front) {
+            front.focus();
+          } else {
+            $(".icons .icon").focus();
+          }
+        }
+
+        Object.values(WINDOWS).forEach((win) => {
+          win.addEventListener("pointerdown", () => raise(win));
+          win.addEventListener("focusin", () => raise(win));
+          $$("[data-close]", win).forEach((button) =>
+            button.addEventListener("click", () => closeWindow(win.dataset.win)),
+          );
+          dragByTitle(win);
+        });
+
+        function dragByTitle(win) {
+          const bar = $(".titlebar", win);
+          let drag = null;
+          bar.addEventListener("pointerdown", (event) => {
+            if (isPhone() || event.button !== 0 || event.target.closest("button")) {
+              return;
+            }
+            drag = {
+              id: event.pointerId,
+              x: event.clientX,
+              y: event.clientY,
+              left: win.offsetLeft,
+              top: win.offsetTop,
+            };
+            bar.setPointerCapture(event.pointerId);
+            bar.classList.add("is-dragging");
+          });
+          bar.addEventListener("pointermove", (event) => {
+            if (!drag || event.pointerId !== drag.id) {
+              return;
+            }
+            setRect(
+              win,
+              drag.left + event.clientX - drag.x,
+              drag.top + event.clientY - drag.y,
+              win.offsetWidth,
+            );
+          });
+          const stop = () => {
+            drag = null;
+            bar.classList.remove("is-dragging");
+          };
+          bar.addEventListener("pointerup", stop);
+          bar.addEventListener("pointercancel", stop);
+        }
+
+        addEventListener("resize", () => {
+          if (isPhone()) {
+            return;
+          }
+          openWindows().forEach((win) => {
+            if (win.dataset.placed) {
+              setRect(win, win.offsetLeft, win.offsetTop, win.offsetWidth);
+            } else {
+              place(win.dataset.win);
+            }
+          });
+        });
+
+        // ---------- Icons ----------
+        let lastPointer = "mouse";
+        addEventListener(
+          "pointerdown",
+          (event) => {
+            lastPointer = event.pointerType || "mouse";
+          },
+          true,
+        );
+
+        function selectIcon(icon) {
+          $$(".icon").forEach((other) => other.classList.toggle("is-selected", other === icon));
+        }
+
+        $$(".icon").forEach((icon) => {
+          icon.addEventListener("click", (event) => {
+            selectIcon(icon);
+            // Keyboard clicks report detail 0. Touch and phones open on one tap.
+            const opens =
+              event.detail === 0 || event.detail >= 2 || lastPointer !== "mouse" || isPhone();
+            if (opens) {
+              openWindow(icon.dataset.open, { opener: icon });
+            }
+          });
+        });
+
+        desk.addEventListener("pointerdown", (event) => {
+          if (!event.target.closest(".icon") && !event.target.closest(".win")) {
+            selectIcon(null);
+          }
+        });
+
+        // ---------- Menus ----------
+        const titles = $$(".menu-title");
+        let openMenu = null;
+        const menuOf = (title) => document.getElementById(title.getAttribute("aria-controls"));
+        const menuItems = (menu) => $$('[role="menuitem"]:not([aria-disabled="true"])', menu);
+
+        function showMenu(title, focusFirst) {
+          hideMenu();
+          const menu = menuOf(title);
+          title.setAttribute("aria-expanded", "true");
+          menu.hidden = false;
+          menu.classList.remove("to-left");
+          if (menu.getBoundingClientRect().right > innerWidth - 4) {
+            menu.classList.add("to-left");
+          }
+          openMenu = title;
+          if (focusFirst) {
+            menuItems(menu)[0]?.focus();
+          }
+        }
+
+        function hideMenu(returnFocus = false) {
+          if (!openMenu) {
+            return;
+          }
+          const title = openMenu;
+          title.setAttribute("aria-expanded", "false");
+          menuOf(title).hidden = true;
+          openMenu = null;
+          if (returnFocus) {
+            title.focus();
+          }
+        }
+
+        const neighbour = (title, step) =>
+          titles[(titles.indexOf(title) + step + titles.length) % titles.length];
+
+        titles.forEach((title) => {
+          title.addEventListener("click", () => {
+            if (openMenu === title) {
+              hideMenu();
+            } else {
+              showMenu(title, false);
+            }
+          });
+          title.addEventListener("pointerenter", () => {
+            if (openMenu && openMenu !== title) {
+              showMenu(title, false);
+            }
+          });
+          title.addEventListener("keydown", (event) => {
+            if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              showMenu(title, true);
+            } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+              event.preventDefault();
+              const next = neighbour(title, event.key === "ArrowRight" ? 1 : -1);
+              const reopen = Boolean(openMenu);
+              next.focus();
+              if (reopen) {
+                showMenu(next, false);
+              }
+            } else if (event.key === "Escape" && openMenu) {
+              event.preventDefault();
+              hideMenu(true);
+            }
+          });
+        });
+
+        $$(".menu").forEach((menu) => {
+          menu.addEventListener("keydown", (event) => {
+            const items = menuItems(menu);
+            const index = items.indexOf(document.activeElement);
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              items[(index + 1) % items.length].focus();
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              items[(index - 1 + items.length) % items.length].focus();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              hideMenu(true);
+            } else if (event.key === "Tab") {
+              hideMenu();
+            } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+              event.preventDefault();
+              showMenu(neighbour(openMenu, event.key === "ArrowRight" ? 1 : -1), true);
+            }
+          });
+        });
+
+        addEventListener("pointerdown", (event) => {
+          if (openMenu && !event.target.closest(".menubar")) {
+            hideMenu();
+          }
+        });
+
+        // ---------- Actions shared by menus and buttons ----------
+        async function copyInstall() {
+          const text = "bun add -g loopy";
+          let copied = false;
+          try {
+            await navigator.clipboard.writeText(text);
+            copied = true;
+          } catch {
+            const field = document.createElement("textarea");
+            field.value = text;
+            field.setAttribute("readonly", "");
+            field.style.position = "fixed";
+            field.style.opacity = "0";
+            document.body.append(field);
+            field.select();
+            copied = document.execCommand("copy");
+            field.remove();
+          }
+          const label = copied ? "Copied" : "Select and copy";
+          $$("[data-copy-label]").forEach((button) => {
+            button.textContent = label;
+            setTimeout(() => {
+              button.textContent = "Copy";
+            }, 1600);
+          });
+          $("#live").textContent = copied ? "Copied bun add -g loopy." : "Copy failed. Select the command and copy it.";
+        }
+
+        function syncThemeLabel() {
+          $$("[data-theme-label]").forEach((item) => {
+            item.textContent = root.dataset.theme === "dark" ? "Use light theme" : "Use dark theme";
+          });
+        }
+
+        function toggleTheme() {
+          root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+          try {
+            localStorage.setItem("loopy-desktop-theme", root.dataset.theme);
+          } catch {}
+          syncThemeLabel();
+        }
+
+        const ACTIONS = {
+          open: (id) => openWindow(id),
+          close: () => {
+            const front = frontWindow();
+            if (front) {
+              closeWindow(front.dataset.win);
+            }
+          },
+          restart: () => {
+            openWindow("runs");
+            startRun(still ? "wait" : null);
+          },
+          theme: toggleTheme,
+          copy: copyInstall,
+        };
+
+        document.addEventListener("click", (event) => {
+          const trigger = event.target.closest("[data-action]");
+          if (!trigger) {
+            return;
+          }
+          const [name, arg] = trigger.dataset.action.split(":");
+          hideMenu();
+          ACTIONS[name]?.(arg);
+        });
+
+        document.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || openMenu) {
+            return;
+          }
+          const front = frontWindow();
+          if (front) {
+            event.preventDefault();
+            closeWindow(front.dataset.win);
+          }
+        });
+
+        // ---------- Clock ----------
+        const clock = $("#clock");
+        function tick() {
+          const now = new Date();
+          const narrow = innerWidth < 420;
+          clock.textContent = new Intl.DateTimeFormat(undefined, {
+            weekday: narrow ? undefined : "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          }).format(now);
+          clock.dateTime = now.toISOString();
+        }
+        tick();
+        setInterval(tick, 10000);
+
+        // ---------- Start ----------
+        syncThemeLabel();
+        const asked = params.get("state");
+        if (asked === "retry") {
+          startRun("retry");
+        } else if (still || ["wait", "done", "skip"].includes(asked)) {
+          startRun("wait");
+          if (asked === "done" || asked === "skip") {
+            run.waitStart = Date.now() - 64000;
+            answer(asked === "done");
+          }
+        } else {
+          startRun(null);
+        }
+
+        const wide = !isPhone() && desk.clientWidth - 150 >= 872;
+        const initial = params.get("open")
+          ? params.get("open").split(",")
+          : isPhone()
+            ? ["readme"]
+            : wide
+              ? ["runs", "readme"]
+              : ["readme", "runs"];
+        // Read me is visible in the markup so the page reads without scripts; start from a clean desktop.
+        Object.values(WINDOWS).forEach((win) => {
+          win.hidden = true;
+        });
+        initial.forEach((id) => openWindow(id, { focus: false }));
+        const askedMenu = params.get("menu");
+        const menuTitle = askedMenu && document.getElementById(`t-${askedMenu}`);
+        if (menuTitle) {
+          showMenu(menuTitle, false);
+        }
+      })();
+    </script>
+  </body>
+</html>

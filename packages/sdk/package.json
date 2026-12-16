@@ -1,0 +1,14 @@
+{
+  "name": "@loopy/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./graph-host": "./src/graph-host.ts"
+  },
+  "dependencies": {
+    "@loopy/core": "workspace:*",
+    "effect": "catalog:"
+  }
+}

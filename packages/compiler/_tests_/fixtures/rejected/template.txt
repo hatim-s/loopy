@@ -1,0 +1,2 @@
+import {loopy, log, wait, code} from "@hatimcodes/loopy";
+export default loopy("invalid", {input:{}, run: ({input}) => `${input}`});

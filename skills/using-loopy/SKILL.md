@@ -1,0 +1,44 @@
+---
+name: using-loopy
+description: Author, save, run, schedule or troubleshoot local Loopy scripts. Use for Loopy work and local runners that explicitly choose Loopy. Preserve each project's choice of runner and existing approval gates.
+---
+
+# Using Loopy
+
+## Choose a script
+
+Run `loopy list` and `loopy graph <slug>` to check for a saved match and read its input schema. Slugs are global within one Loopy home. The workspace is the caller's directory unless you pass `--cwd`. Verify the checkout before running a command there. A saved command can use files that change in the workspace.
+
+## Author and update
+
+Keep the editable `*.loopy.ts` definition beside its project. Pick a stable, project-specific slug and label each step by its observable effect. Start in sandbox mode. Use full mode only for trusted work that needs the extra access.
+
+```ts
+import { loopy, sh } from "@hatimcodes/loopy";
+
+export default loopy("project-greeting", {
+  input: { name: "string" },
+  run: ({ input }) => {
+    const greeting = sh(["printf", "Hello, %s!", input.get("name")], { label: "greet" });
+    return { text: greeting.get("stdout") };
+  },
+});
+```
+
+The callback builds a graph. Use `input.get("name")` for a future value, `branch` for decisions and `code` for a separately bundled module. Pass command arguments as an array. Set `timeout` on slow steps, for example `timeout: "10m"`. Every step gets 3 attempts by default, so set `retry: { attempts: 1 }` on writes unless replay is safe. Keep secrets out of source, inputs, flags, stdin, results and log messages. Declare the names in `secrets` and use the daemon's vault.
+
+Compile with `loopy graph path/to/script.loopy.ts --format text`. Test a change with isolated state and a harmless input before saving from its canonical file. For isolated state, pass `--home <tmp dir>` to every command or set `LOOPY_HOME`, so the test gets its own daemon, catalog and runs. Check the side effects and returned artifact. Use `loopy save --replace` only for an intentional transfer of slug ownership.
+
+## Execute and reconcile
+
+```sh
+loopy save project-greeting.loopy.ts
+loopy run project-greeting --name Ada --wait
+loopy runs project-greeting
+```
+
+- Use `--wait` to get a terminal run record. Failure or cancellation exits nonzero. Add `--output-only` for complete JSON output when the caller only needs the result. A plain `run` returns an admission record.
+- For concurrent observation, capture the ID at admission and use `loopy logs <id> --follow`. Attach with `loopy inspect <id> --wait --result` for the complete result. Check `run.status` and `hasUncertainExecutions`. A successful inspection can describe a failed run. Record ID, revision, workspace, outcome and artifact evidence.
+- If contact is lost, recover by ID or locate the original run with `loopy runs <slug>`. Reconcile remote effects before resubmitting. A true `hasUncertainExecutions` in the snapshot means an execution lost its completion receipt, even if a rescue returned success. Keep the workspace and verify what happened.
+- For a bounded agent loop, keep the decision and approval in the agent. Pass the next step only validated inputs. Stop at verified success, missing authority, an uncertain write, or the agreed attempt or time limit. Save the run IDs with the loop receipt.
+- For authorized recurring work, use `loopy schedule <slug> --cron '<expr>' --tz <zone> --input-json '<json>'` in the intended workspace. Check the next slot and failures with `loopy schedules --all`. Confirm there is only one scheduler for the job. A supervised runner can pass `--require-daemon` to prevent autostart.

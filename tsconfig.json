@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "includeSuggestionsInTsc": false,
+        "ignoreEffectWarningsInTscExitCode": false
+      }
+    ],
+    "types": ["bun-types"],
+    "paths": {
+      "@hatimcodes/loopy": ["./packages/loopy/src/index.ts"],
+      "@hatimcodes/loopy/*": ["./packages/loopy/src/*"]
+    }
+  },
+  "include": ["packages", "apps", "scripts", "examples", "tools/migration"],
+  "exclude": ["node_modules", "**/dist"]
+}

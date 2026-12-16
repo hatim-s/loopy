@@ -1,0 +1,1644 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>loopy(1)</title>
+    <meta
+      name="description"
+      content="The loopy(1) manual page. Loopy runs saved TypeScript workflows on your machine and records every step."
+    />
+    <script>
+      // Runs before first paint: theme override and whether the typed intro plays.
+      (() => {
+        const root = document.documentElement;
+        const params = new URLSearchParams(location.search);
+        const theme = params.get("theme");
+        if (theme === "light" || theme === "dark") {
+          root.dataset.theme = theme;
+        }
+        root.classList.add("js");
+        const still = params.has("still");
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (!still && !reduced) {
+          root.classList.add("booting");
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;700&display=swap"
+    />
+    <style id="palette">
+      /* Copied from ../palettes.css: the color-scheme rules and the slate palette. */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root {
+        --page: light-dark(#f7f8fa, #0e1116);
+        --panel: light-dark(#ffffff, #13171d);
+        --sunken: light-dark(#f3f5f8, #0f1318);
+        --raised: light-dark(#eceff3, #1b2129);
+        --hover: light-dark(#f5f7f9, #171c23);
+        --selected: light-dark(rgb(67 96 230 / 0.07), rgb(143 168 255 / 0.08));
+        --ink: light-dark(#14181e, #e8ecf1);
+        --muted: light-dark(#5b6673, #98a2ae);
+        --faint: light-dark(#6a7480, #7d8793);
+        --line: light-dark(#e6e9ee, #222a33);
+        --line-strong: light-dark(#cfd6df, #303a46);
+        --track: light-dark(#838d99, #5a6573);
+        --grid: light-dark(#d3d9e1, #262d36);
+        --active: light-dark(#3653dc, #8fa8ff);
+        --lamp: light-dark(#4360e6, #8fa8ff);
+        --lamp-strong: light-dark(#2f4bd1, #b7c6ff);
+        --success: light-dark(#16774a, #5cd39b);
+        --danger: light-dark(#c43a2f, #f2877e);
+        --attention: light-dark(#8a5d00, #f0c46c);
+        --neutral: light-dark(#5f6975, #8e98a4);
+        --success-soft: light-dark(rgb(22 119 74 / 0.09), rgb(92 211 155 / 0.12));
+        --danger-soft: light-dark(rgb(196 58 47 / 0.08), rgb(242 135 126 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 196 108 / 0.13));
+        --active-soft: light-dark(rgb(67 96 230 / 0.1), rgb(143 168 255 / 0.13));
+        --neutral-soft: light-dark(rgb(95 105 117 / 0.09), rgb(142 152 164 / 0.14));
+        --chart-ok: light-dark(#7bbf9c, #3f8f6b);
+        --chart-bad: light-dark(#d4483c, #f2877e);
+        --chart-cancel: light-dark(#aab3be, #5d6672);
+        --chart-live: light-dark(#4360e6, #8fa8ff);
+        --shadow: 0 14px 36px -17px light-dark(rgb(21 25 31 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(21 25 31 / 0.22), rgb(0 0 0 / 0.7)),
+          0 0 0 1px light-dark(rgb(21 25 31 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+    <style>
+      /*
+       * One size, one line height, one grid. Every vertical gap is a whole number of lines
+       * (--l), so the pager's line counter reports real lines, the way less does.
+       * Bold marks literal text and underline marks text you replace, as in man output.
+       */
+      :root {
+        --fs: 15px;
+        --l: 24px;
+        --i: 7ch;
+        --sub: 3ch;
+        --gutter: clamp(16px, 7vw, 112px);
+        --bar: 36px;
+      }
+
+      @media (min-width: 1280px) {
+        :root {
+          --fs: 16px;
+          --l: 26px;
+        }
+      }
+
+      @media (max-width: 640px) {
+        :root {
+          --fs: 13px;
+          --l: 20px;
+          --i: 3ch;
+          --sub: 1ch;
+          --gutter: 14px;
+          --bar: 48px;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        background: var(--page);
+        color: var(--ink);
+        font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-size: var(--fs);
+        line-height: var(--l);
+        font-weight: 400;
+        font-variant-ligatures: none;
+        font-feature-settings: "liga" 0, "calt" 0;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+        tab-size: 4;
+      }
+
+      body {
+        margin: 0;
+        padding: var(--l) var(--gutter) calc(var(--bar) + var(--l) * 2);
+      }
+
+      ::selection {
+        background: color-mix(in srgb, var(--lamp) 28%, transparent);
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      dl,
+      dd,
+      pre {
+        margin: 0;
+      }
+
+      h1,
+      h2,
+      h3 {
+        font-size: inherit;
+        line-height: inherit;
+      }
+
+      b,
+      strong,
+      h2,
+      h3,
+      code,
+      dt {
+        font-weight: 700;
+      }
+
+      code,
+      kbd,
+      pre,
+      samp {
+        font-family: inherit;
+        font-size: inherit;
+      }
+
+      var {
+        font-style: normal;
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 0.22em;
+      }
+
+      a {
+        color: var(--lamp);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 0.22em;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--lamp);
+        outline-offset: 2px;
+      }
+
+      .muted {
+        color: var(--muted);
+      }
+
+      .page {
+        max-width: 80ch;
+      }
+
+      /* $ man loopy */
+      .shell {
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .shell .cmd,
+      .shell .typed {
+        color: var(--ink);
+      }
+
+      .cursor {
+        display: none;
+        width: 1ch;
+        height: 1.2em;
+        vertical-align: -0.25em;
+        background: var(--ink);
+      }
+
+      html.booting .shell .cmd {
+        display: none;
+      }
+
+      html.booting .cursor {
+        display: inline-block;
+        animation: blink 1s steps(1) infinite;
+      }
+
+      html.booting .th,
+      html.booting .man,
+      html.booting .tf,
+      html.booting .pager {
+        visibility: hidden;
+      }
+
+      @keyframes blink {
+        50% {
+          opacity: 0;
+        }
+      }
+
+      /* Running header and footer, as roff sets them. */
+      .th,
+      .tf {
+        display: flex;
+        justify-content: space-between;
+        gap: 2ch;
+        white-space: nowrap;
+      }
+
+      .th {
+        margin-top: var(--l);
+      }
+
+      .tf {
+        margin-top: calc(var(--l) * 2);
+      }
+
+      .th span:nth-child(2) {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* Sections. Body text sits at the standard indent; subsection heads sit between. */
+      .man section {
+        margin-top: var(--l);
+      }
+
+      .man section > * {
+        margin-left: var(--i);
+      }
+
+      .man section > h2 {
+        margin-left: 0;
+      }
+
+      .man section > h3 {
+        margin-left: var(--sub);
+        margin-top: var(--l);
+      }
+
+      .man section > h2 + * {
+        margin-top: 0;
+      }
+
+      .man p + p,
+      .man p + pre,
+      .man pre + p,
+      .man p + dl,
+      .man dl + p,
+      .man pre + pre {
+        margin-top: var(--l);
+      }
+
+      .man h3 + p,
+      .man h3 + .cmd,
+      .man h3 + dl {
+        margin-top: 0;
+      }
+
+      .syn p {
+        padding-left: 4ch;
+        text-indent: -4ch;
+      }
+
+      .syn p + p {
+        margin-top: 0;
+      }
+
+      /* Literal shell sessions and source, indented a further four columns. */
+      .man pre {
+        margin-left: calc(var(--i) + 4ch);
+        white-space: pre;
+        overflow-x: auto;
+        font-weight: 400;
+      }
+
+      .man pre code {
+        font-weight: 400;
+      }
+
+      .man pre b {
+        font-weight: 700;
+      }
+
+      /* Tagged paragraphs for commands. */
+      .cmd {
+        margin-top: var(--l);
+      }
+
+      .cmd > .tag {
+        padding-left: 4ch;
+        text-indent: -4ch;
+      }
+
+      .cmd > .tag + * {
+        margin-top: 0;
+      }
+
+      .cmd > :not(.tag) {
+        margin-left: var(--i);
+      }
+
+      .cmd > p + p,
+      .cmd > p + dl {
+        margin-top: 0;
+      }
+
+      /* Option lists line up their descriptions the way loopy --help pads them. */
+      dl.opts {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        column-gap: 2ch;
+      }
+
+      dl.opts dt {
+        white-space: nowrap;
+      }
+
+      dl.opts dt.plain {
+        font-weight: 400;
+      }
+
+      dl.opts dd {
+        min-width: 0;
+      }
+
+      /* .TP: a fixed tag column; a tag too long for it takes its own line. */
+      dl.tp {
+        grid-template-columns: 24ch minmax(0, 1fr);
+      }
+
+      dl.tp dt {
+        grid-column: 1;
+        font-weight: 400;
+      }
+
+      dl.tp dt.long {
+        grid-column: 1 / -1;
+      }
+
+      dl.tp dd {
+        grid-column: 2;
+      }
+
+      @media (max-width: 640px) {
+        dl.opts {
+          display: block;
+        }
+
+        dl.opts dt {
+          white-space: normal;
+        }
+
+        dl.opts dd {
+          margin-left: var(--i);
+        }
+
+        dl.opts.short {
+          display: grid;
+        }
+
+        .man pre {
+          margin-left: calc(var(--i) + 1ch);
+        }
+
+        dl.opts.short dd {
+          margin-left: 0;
+        }
+
+        .th span:nth-child(2) {
+          display: none;
+        }
+      }
+
+      mark {
+        background: var(--ink);
+        color: var(--page);
+      }
+
+      /* Flags, option groups and URLs never break inside, the way roff keeps a word whole. */
+      .nw,
+      .man b,
+      .man code,
+      .man var,
+      .url {
+        white-space: nowrap;
+      }
+
+      .man pre code,
+      .man pre b,
+      .man pre var {
+        white-space: inherit;
+      }
+
+      @media (max-width: 360px) {
+        .url {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+      }
+
+      /* The pager prompt: only its text is in reverse video, as in less. */
+      .pager {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        display: none;
+        align-items: center;
+        gap: 2ch;
+        min-height: var(--bar);
+        padding: 0 var(--gutter) env(safe-area-inset-bottom);
+        background: var(--page);
+        white-space: nowrap;
+      }
+
+      html.js .pager {
+        display: flex;
+      }
+
+      .pager button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        border-radius: 0;
+        padding: 0;
+        margin: 0;
+        cursor: pointer;
+      }
+
+      .pager .so,
+      .pager button.so {
+        background: var(--ink);
+        color: var(--page);
+      }
+
+      #prompt {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+      }
+
+      .pager form {
+        display: flex;
+        flex: 1;
+        align-items: center;
+        min-width: 0;
+      }
+
+      .pager form[hidden] {
+        display: none;
+      }
+
+      .pager input {
+        flex: 1;
+        min-width: 0;
+        font: inherit;
+        color: var(--ink);
+        background: transparent;
+        border: 0;
+        padding: 0;
+        margin: 0;
+        border-radius: 0;
+        caret-color: var(--ink);
+      }
+
+      .pager input:focus {
+        outline: none;
+      }
+
+      .taps {
+        display: none;
+        margin-left: auto;
+        gap: 1ch;
+      }
+
+      .taps button {
+        min-height: 44px;
+        padding: 0 0.5ch;
+      }
+
+      .taps button[hidden] {
+        display: none;
+      }
+
+      @media (max-width: 640px), (pointer: coarse) {
+        .taps {
+          display: flex;
+        }
+      }
+
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      /* The help screen replaces the page, like less's command summary. */
+      dialog#help {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        margin: 0;
+        border: 0;
+        padding: var(--l) var(--gutter) calc(var(--bar) + var(--l));
+        background: var(--page);
+        color: var(--ink);
+        overflow: auto;
+      }
+
+      dialog#help::backdrop {
+        background: var(--page);
+      }
+
+      dialog#help .page:focus {
+        outline: none;
+      }
+
+      dialog#help .page > * + * {
+        margin-top: var(--l);
+      }
+
+      dialog#help h2 {
+        text-align: center;
+      }
+
+      dialog#help dl.opts {
+        margin-left: var(--i);
+      }
+
+      dialog#help kbd {
+        font-weight: 700;
+      }
+
+      dialog#help dt {
+        white-space: pre;
+      }
+
+      dialog#help .close {
+        position: fixed;
+        left: var(--gutter);
+        bottom: 0;
+        min-height: var(--bar);
+        display: flex;
+        align-items: center;
+      }
+
+      dialog#help .close button {
+        font: inherit;
+        border: 0;
+        border-radius: 0;
+        padding: 0;
+        background: var(--ink);
+        color: var(--page);
+        cursor: pointer;
+        white-space: pre;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .cursor {
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page" id="page">
+      <p class="shell"><span>$&nbsp;</span><span class="cmd">man loopy</span><span class="typed" aria-hidden="true"></span><span class="cursor" aria-hidden="true"></span></p>
+
+      <header class="th" id="top">
+        <span>LOOPY(1)</span>
+        <span>General Commands Manual</span>
+        <span>LOOPY(1)</span>
+      </header>
+
+      <main class="man" id="man">
+        <section id="name" aria-labelledby="h-name">
+          <h2 id="h-name">NAME</h2>
+          <p><b>loopy</b> - run saved TypeScript workflows locally and record every step</p>
+        </section>
+
+        <section id="synopsis" class="syn" aria-labelledby="h-synopsis">
+          <h2 id="h-synopsis">SYNOPSIS</h2>
+          <p><b>loopy save</b> <var>file.ts</var> <span class="nw">[<b>--replace</b>]</span></p>
+          <p>
+            <b>loopy run</b> <var>slug</var> <span class="nw">[<b>--</b><var>input</var> <var>value</var> ...]</span>
+            <span class="nw">[<b>--wait</b>]</span> <span class="nw">[<b>--output-only</b>]</span>
+          </p>
+          <p><b>loopy logs</b> <var>run-id</var> <span class="nw">[<b>--follow</b>]</span></p>
+          <p><b>loopy hook</b> <var>run-id</var> <var>name</var> <span class="nw">[<b>--payload</b> <var>json</var>]</span></p>
+          <p>
+            <b>loopy schedule</b> <var>slug</var> <span class="nw">[<b>--cron</b> <var>expr</var>]</span>
+            <span class="nw">[<b>--tz</b> <var>zone</var>]</span>
+          </p>
+          <p><b>loopy ui</b></p>
+          <p><b>loopy</b> <span class="nw">[<var>command</var>]</span> <b>--help</b></p>
+        </section>
+
+        <section id="description" aria-labelledby="h-description">
+          <h2 id="h-description">DESCRIPTION</h2>
+          <p>
+            <b>loopy</b> runs TypeScript workflows on your own machine. You write a workflow in a
+            <b>.loopy.ts</b> file and save it once. After that you run it by name from any
+            directory, by hand or on a cron schedule, and a local daemon records every step.
+          </p>
+          <p>
+            Install it with <code>bun add -g loopy</code>. It needs
+            <a href="https://bun.sh/docs">bun(1)</a> 1.4 or newer, and Linux also needs
+            <a href="https://github.com/containers/bubblewrap">bwrap(1)</a>. The source is at
+            <a class="url" href="https://github.com/hatim-s/loopy">https://github.com/hatim-s/loopy</a>
+            under the Apache-2.0 license.
+          </p>
+
+          <h3>Saving and running</h3>
+          <p>
+            <b>loopy save</b> compiles the file into a graph of steps and stores it under its
+            slug. <b>loopy graph</b> prints that graph without running anything. Each run pins
+            the graph and modules it started with, so a new save never changes a run in progress.
+          </p>
+
+          <h3>Steps</h3>
+          <p>
+            Command steps run a program: <b>sh</b> for any argv, and the <b>git</b>, <b>fs</b>,
+            <b>text</b>, <b>net</b> and <b>archive</b> helpers for common tools. <b>code</b> steps
+            run a TypeScript module from its own bundle. <b>branch</b>, <b>switch_</b>,
+            <b>map</b>, <b>parallel</b>, <b>rescue</b> and <b>finally_</b> decide what runs next.
+            <b>wait</b> holds a run until a hook or an approval answers it, and <b>sleep</b> holds
+            it for a set time.
+          </p>
+          <p>
+            Command steps can call the agent CLIs already on the machine, such as <b>codex</b>,
+            <b>claude</b>, <b>opencode</b> or <b>pi</b>.
+          </p>
+
+          <h3>Durable runs</h3>
+          <p>
+            The daemon writes every step, attempt and log line to <b>runs.sqlite</b>. Failed steps
+            retry with backoff, up to the attempts you set. After a crash or a restart, the daemon
+            reconciles its execution receipts before it starts new work. A step that started but
+            lost its result is marked uncertain, and loopy never runs it twice.
+          </p>
+          <p>
+            <b>loopy stop</b> pauses a run once its admitted work finishes, and the pause survives
+            a restart. <b>loopy resume</b> continues the same run.
+          </p>
+
+          <h3>Schedules</h3>
+          <p>
+            Declare <b>schedule</b> in <b>loopy()</b> or pass <b>--cron</b> to
+            <b>loopy schedule</b>. A schedule belongs to the workspace it was set in and fires in
+            the time zone you give it, or UTC if you give none. A slot up to a minute late fires
+            once. Older slots are skipped.
+          </p>
+
+          <h3>Sandbox and secrets</h3>
+          <p>
+            Workflows run in sandbox mode unless they declare <b>mode: "full"</b>. Sandbox mode
+            denies network and restricts writes outside the workspace, using sandbox-exec on macOS
+            and bubblewrap on Linux. A failed sandbox launch never falls back to full mode.
+          </p>
+          <p>
+            A workflow gets only the secrets it names in <b>secrets</b>. They come from an
+            encrypted vault whose key lives in the macOS Keychain or the Linux Secret Service.
+            Steps read them as environment variables, and captured logs mask their values.
+          </p>
+
+          <h3>Watching runs</h3>
+          <p>
+            <b>loopy logs</b> <var>run-id</var> <b>--follow</b> prints one NDJSON line per log
+            until the run finishes. <b>loopy ui</b> prints the address of the local dashboard,
+            starting the daemon if it is not running. The dashboard shows sources, graphs, runs,
+            attempts, logs and schedules as they change.
+          </p>
+        </section>
+
+        <section id="options" aria-labelledby="h-options">
+          <h2 id="h-options">OPTIONS</h2>
+          <p>These work with every command.</p>
+          <dl class="opts">
+            <dt>--home <var>directory</var></dt>
+            <dd>
+              The Loopy home for the catalog, bundles, receipts, secrets and runs.sqlite. Default:
+              <b>$LOOPY_HOME</b>, or <b>~/.loopy</b>.
+            </dd>
+            <dt>--cwd <var>directory</var></dt>
+            <dd>Workspace for a new run. Default: the current directory.</dd>
+            <dt>--require-daemon</dt>
+            <dd>Fail if the daemon is offline instead of starting it for a data command or ui.</dd>
+            <dt>-h, --help</dt>
+            <dd>Show usage. After a command, show that command's options and defaults.</dd>
+          </dl>
+        </section>
+
+        <section id="commands" aria-labelledby="h-commands">
+          <h2 id="h-commands">COMMANDS</h2>
+          <p>
+            Commands that read or change runs talk to the local daemon over HTTP and start it if it
+            is offline.
+          </p>
+
+          <h3>Workflows</h3>
+          <div class="cmd">
+            <p class="tag"><b>loopy save</b> <var>file.ts</var> <span class="nw">[<b>--replace</b>]</span></p>
+            <p>Compile a workflow and save it under its slug.</p>
+            <dl class="opts">
+              <dt>--replace</dt>
+              <dd>Replace a saved loopy of the same name that came from another source.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy graph</b> <var>name</var>|<var>file</var> <span class="nw">[<b>--format json</b>|<b>text</b>]</span>
+            </p>
+            <p>Print a saved graph by name, or compile a file and print its graph.</p>
+            <dl class="opts">
+              <dt>--format json|text</dt>
+              <dd>Output format. Default: json.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy list</b></p>
+            <p>List saved loopies.</p>
+          </div>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy types</b> <var>cli</var> <span class="nw">[<var>command</var> ...]</span> <b>--out</b>
+              <var>file.ts</var> <span class="nw">[<b>--name</b> <var>identifier</var>]</span>
+            </p>
+            <p>Generate a typed command module from a CLI's help output.</p>
+            <dl class="opts">
+              <dt>--out <var>file.ts</var></dt>
+              <dd>File to write.</dd>
+              <dt>--name <var>identifier</var></dt>
+              <dd>Exported identifier.</dd>
+            </dl>
+          </div>
+
+          <h3>Runs</h3>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy run</b> <var>slug</var> <span class="nw">[<b>--</b><var>input</var> <var>value</var> ...]</span>
+              <span class="nw">[<b>--input-json</b> <var>json</var>]</span> <span class="nw">[<b>--input-file</b> <var>file</var>]</span>
+              <span class="nw">[<b>--wait</b>]</span> <span class="nw">[<b>--output-only</b>]</span>
+            </p>
+            <p>
+              Queue a run. Give inputs as named flags, as <b>--input-json</b> or as
+              <b>--input-file</b>, and use only one of the three. Named inputs coerce numbers and
+              booleans from the workflow's input schema. In a terminal, loopy asks for missing
+              required fields before it runs. Use <b>--</b><var>key</var><b>=</b><var>value</var>
+              for a value that starts with a dash, and <b>-- --</b><var>key</var>
+              <var>value</var> for a name loopy reserves.
+            </p>
+            <dl class="opts">
+              <dt>--input-json <var>json</var></dt>
+              <dd>Input as a JSON object.</dd>
+              <dt>--input-file <var>file</var></dt>
+              <dd>Read JSON input from a file.</dd>
+              <dt>--wait</dt>
+              <dd>
+                Wait for completion and print the finished run. Exit nonzero if it fails or is
+                cancelled.
+              </dd>
+              <dt>--output-only</dt>
+              <dd>Print only the workflow output as JSON. Requires --wait.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy runs</b> <span class="nw">[<var>slug</var>]</span></p>
+            <p>List runs as JSON.</p>
+          </div>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy inspect</b> <var>run-id</var> <span class="nw">[<b>--wait</b>]</span> <span class="nw">[<b>--result</b>]</span>
+            </p>
+            <p>Show the run snapshot, cursor and epoch.</p>
+            <dl class="opts">
+              <dt>--wait</dt>
+              <dd>Wait for the existing run to finish. Failed runs are returned as data.</dd>
+              <dt>--result</dt>
+              <dd>Show only run identity, status, execution uncertainty and complete result.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy logs</b> <var>run-id</var> <span class="nw">[<b>--follow</b>]</span></p>
+            <p>Print logs as JSON.</p>
+            <dl class="opts">
+              <dt>--follow</dt>
+              <dd>Keep printing until the run finishes, one NDJSON line per log.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy hook</b> <var>run-id</var> <var>name</var> <span class="nw">[<b>--payload</b>
+              <var>json</var>]</span>
+            </p>
+            <p>Resolve a waiting hook, such as an approval.</p>
+            <dl class="opts">
+              <dt>--payload <var>json</var></dt>
+              <dd>Hook payload as JSON. Default: null.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy stop</b> <var>run-id</var></p>
+            <p>Pause a run after its admitted work finishes.</p>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy resume</b> <var>run-id</var></p>
+            <p>Continue a paused, suspended, queued or abandoned run.</p>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy cancel</b> <var>run-id</var></p>
+            <p>Cancel a claimable run.</p>
+          </div>
+
+          <h3>Schedules</h3>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy schedule</b> <var>slug</var> <span class="nw">[<b>--cron</b> <var>expr</var>]</span>
+              <span class="nw">[<b>--tz</b> <var>zone</var>]</span> <span class="nw">[<b>--input-json</b> <var>json</var>]</span>
+              <span class="nw">[<b>--enable</b>]</span> <span class="nw">[<b>--disable</b>]</span> <span class="nw">[<b>--off</b>]</span>
+            </p>
+            <p>
+              Set, toggle or remove a workflow's schedule in the current workspace. Without
+              <b>--cron</b> it uses the schedule declared in <b>loopy()</b>.
+            </p>
+            <dl class="opts">
+              <dt>--cron <var>expr</var></dt>
+              <dd>Cron expression for the schedule.</dd>
+              <dt>--tz <var>zone</var></dt>
+              <dd>IANA time zone for the cron expression.</dd>
+              <dt>--input-json <var>json</var></dt>
+              <dd>Input as a JSON object.</dd>
+              <dt>--enable</dt>
+              <dd>Enable the saved schedule.</dd>
+              <dt>--disable</dt>
+              <dd>Disable the saved schedule.</dd>
+              <dt>--off</dt>
+              <dd>Remove the schedule.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy schedules</b> <span class="nw">[<b>--all</b>]</span></p>
+            <p>List schedules, next slots and failures for this workspace.</p>
+            <dl class="opts">
+              <dt>--all</dt>
+              <dd>Include schedules in every workspace.</dd>
+            </dl>
+          </div>
+
+          <h3>Daemon</h3>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy ui</b> <span class="nw">[<b>--port</b> <var>port</var>]</span> <span class="nw">[<b>--lease-ms</b> <var>ms</var>]</span>
+            </p>
+            <p>Print the dashboard URL, starting the daemon if needed.</p>
+            <dl class="opts">
+              <dt>--port <var>port</var></dt>
+              <dd>Port when ui starts the daemon. A running daemon must match. Default: 4310.</dd>
+              <dt>--lease-ms <var>ms</var></dt>
+              <dd>Run ownership lease in milliseconds, at least 1000. Store default: 60000.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy daemon run</b> <span class="nw">[<b>--concurrency</b> <var>n</var>]</span> <span class="nw">[<b>--port</b>
+              <var>port</var>]</span> <span class="nw">[<b>--lease-ms</b> <var>ms</var>]</span>
+            </p>
+            <p>Run the daemon in the foreground.</p>
+            <dl class="opts">
+              <dt>--concurrency <var>n</var></dt>
+              <dd>Runs executed at the same time. Default: 4.</dd>
+              <dt>--port <var>port</var></dt>
+              <dd>Dashboard and API port. 0 picks a free port. Default: 4310.</dd>
+              <dt>--lease-ms <var>ms</var></dt>
+              <dd>Run ownership lease in milliseconds, at least 1000. Store default: 60000.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy daemon install</b> <span class="nw">[<b>--concurrency</b> <var>n</var>]</span> <span class="nw">[<b>--port</b>
+              <var>port</var>]</span> <span class="nw">[<b>--lease-ms</b> <var>ms</var>]</span>
+            </p>
+            <p>
+              Install and start the user service, with launchd on macOS and systemd on Linux. It
+              takes the same options as <b>daemon run</b>.
+            </p>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy daemon uninstall</b></p>
+            <p>Remove the user service.</p>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy daemon status</b></p>
+            <p>Show the PID, port, token and start time from daemon.json.</p>
+          </div>
+
+          <h3>Secrets</h3>
+          <div class="cmd">
+            <p class="tag"><b>loopy secrets set</b> <var>name</var> <span class="nw">[<b>--stdin</b>]</span></p>
+            <p>Store or replace a secret. loopy asks for the value without echoing it.</p>
+            <dl class="opts">
+              <dt>--stdin</dt>
+              <dd>Read the value from piped stdin instead of a prompt.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy secrets import</b> <var>file</var> <span class="nw">[<b>--replace</b>]</span></p>
+            <p>Import secrets from a UTF-8 env file with one NAME=value per line.</p>
+            <dl class="opts">
+              <dt>--replace</dt>
+              <dd>Replace secrets with matching names.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy secrets list</b></p>
+            <p>List secret names. Values are never printed.</p>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy secrets status</b></p>
+            <p>Show the storage backend and when the vault file last changed.</p>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy secrets remove</b> <var>name</var></p>
+            <p>Delete a stored secret.</p>
+          </div>
+
+          <h3>Catalog</h3>
+          <div class="cmd">
+            <p class="tag">
+              <b>loopy catalog migrate</b> <span class="nw">[<var>slug</var>]</span> <span class="nw">[<b>--project</b>
+              <var>directory</var>]</span> <span class="nw">[<b>--apply</b>]</span>
+            </p>
+            <p>Upgrade saved global entries or import a legacy project catalog.</p>
+            <dl class="opts">
+              <dt>--project <var>directory</var></dt>
+              <dd>Import registrations from this project's .loopy/loopies directory.</dd>
+              <dt>--apply</dt>
+              <dd>Write catalog changes. By default, report the changes only.</dd>
+            </dl>
+          </div>
+          <div class="cmd">
+            <p class="tag"><b>loopy catalog rollback</b> <var>slug</var> <span class="nw">[<b>--apply</b>]</span></p>
+            <p>Restore a catalog entry from its migration backup.</p>
+            <dl class="opts">
+              <dt>--apply</dt>
+              <dd>Write catalog changes. By default, report the changes only.</dd>
+            </dl>
+          </div>
+
+          <h3>Shell</h3>
+          <div class="cmd">
+            <p class="tag"><b>loopy completion</b> <var>shell</var></p>
+            <p>
+              Print a zsh or bash completion script. It completes saved slugs and their input
+              flags.
+            </p>
+          </div>
+        </section>
+
+        <section id="examples" aria-labelledby="h-examples">
+          <h2 id="h-examples">EXAMPLES</h2>
+          <p>Install loopy and list its commands:</p>
+          <pre><samp>$ <b>bun add -g loopy</b>
+$ <b>loopy --help</b></samp></pre>
+          <p>
+            A workflow that copies a notes folder every night at 01:00, then waits for an answer
+            before it prunes copies older than 30 days. Save it as
+            <b>nightly-backup.loopy.ts</b>:
+          </p>
+          <pre><code>import { branch, eq, log, loopy, sh, wait } from "loopy";
+
+export default loopy("nightly-backup", {
+  description: "Copy notes, then ask before pruning old copies.",
+  schedule: { cron: "0 1 * * *", tz: "Asia/Kolkata" },
+  input: {},
+  run: () => {
+    sh(["rsync", "-a", "notes/", "backup/notes/"], {
+      label: "copy-notes",
+      retry: { attempts: 3 },
+      timeout: "10m",
+    });
+
+    const answer = wait("prune", {
+      payload: { kind: "record", fields: { ok: "boolean" } },
+      timeout: "8h",
+    });
+
+    return branch(eq(answer.get("ok"), true), {
+      yes: () => {
+        sh(["find", "backup", "-mtime", "+30", "-delete"], {
+          label: "prune-old",
+        });
+
+        return { pruned: true };
+      },
+      no: () => {
+        log("Kept every snapshot.");
+
+        return { pruned: false };
+      },
+    });
+  },
+});</code></pre>
+          <p>Compile it and print the graph without saving or running anything:</p>
+          <pre><samp>$ <b>loopy graph nightly-backup.loopy.ts --format text</b>
+0:copy-notes command [next -> 1:prune]
+1:prune wait [next -> 2:branch]
+2:branch branch [arm yes -> 3:prune-old, arm no -> 5:log]
+  3:prune-old command [next -> 4:join]
+  4:join join [join -> 7:join]
+  5:log log [next -> 6:join]
+  6:join join [join -> 7:join]
+7:join join [next -> 8:join]
+8:join join</samp></pre>
+          <p>
+            Save it, turn on its declared schedule in the current directory, start one run now and
+            follow its output:
+          </p>
+          <pre><samp>$ <b>loopy save nightly-backup.loopy.ts</b>
+$ <b>loopy schedule nightly-backup</b>
+$ <b>loopy run nightly-backup</b>
+$ <b>loopy logs</b> <var>run-id</var> <b>--follow</b></samp></pre>
+          <p>Answer the wait so the run continues:</p>
+          <pre><samp>$ <b>loopy hook</b> <var>run-id</var> <b>prune --payload '{"ok":true}'</b></samp></pre>
+          <p>Keep the daemon running after you log out, and store a secret for a workflow:</p>
+          <pre><samp>$ <b>loopy daemon install</b>
+$ <b>loopy secrets set SLACK_WEBHOOK</b></samp></pre>
+        </section>
+
+        <section id="environment" aria-labelledby="h-environment">
+          <h2 id="h-environment">ENVIRONMENT</h2>
+          <dl class="opts">
+            <dt>LOOPY_HOME</dt>
+            <dd>
+              The Loopy home: catalog, bundles, receipts, secrets and runs.sqlite. <b>--home</b>
+              takes precedence. Default: ~/.loopy.
+            </dd>
+            <dt>PATH, LANG</dt>
+            <dd>
+              A sandboxed command step gets these two from the daemon, plus the variables it
+              declares and the workflow's secrets. In full mode a command step inherits the
+              daemon's whole environment.
+            </dd>
+          </dl>
+        </section>
+
+        <section id="files" aria-labelledby="h-files">
+          <h2 id="h-files">FILES</h2>
+          <p>Paths under <b>~/.loopy</b> move with <b>$LOOPY_HOME</b> or <b>--home</b>.</p>
+          <dl class="opts tp">
+            <dt>~/.loopy/loopies/</dt>
+            <dd>Saved definitions, one per slug.</dd>
+            <dt>~/.loopy/graphs/</dt>
+            <dd>Graph revisions. Each run pins one.</dd>
+            <dt>~/.loopy/bundles/</dt>
+            <dd>Compiled code modules.</dd>
+            <dt>~/.loopy/sources/</dt>
+            <dd>Captured source for the dashboard.</dd>
+            <dt>~/.loopy/receipts/</dt>
+            <dd>Start and finish receipts for each execution.</dd>
+            <dt>~/.loopy/runs.sqlite</dt>
+            <dd>Runs, steps, attempts, logs and schedules.</dd>
+            <dt>~/.loopy/secrets.json</dt>
+            <dd>The vault, encrypted with AES-256-GCM.</dd>
+            <dt>~/.loopy/daemon.json</dt>
+            <dd>The running daemon's PID, port and token.</dd>
+            <dt>~/.loopy/logs/daemon.log</dt>
+            <dd>Output of the installed user service.</dd>
+            <dt class="long">~/Library/<wbr />LaunchAgents/<wbr />com.loopy.daemon.plist</dt>
+            <dd>The user service on macOS.</dd>
+            <dt class="long">~/.config/<wbr />systemd/<wbr />user/<wbr />loopy-daemon.service</dt>
+            <dd>The user service on Linux.</dd>
+          </dl>
+        </section>
+
+        <section id="exit-status" aria-labelledby="h-exit-status">
+          <h2 id="h-exit-status">EXIT STATUS</h2>
+          <dl class="opts short">
+            <dt>0</dt>
+            <dd>The command succeeded.</dd>
+            <dt>1</dt>
+            <dd>The command failed. The message on stderr says what failed.</dd>
+          </dl>
+          <p>
+            With <b>--wait</b>, <b>loopy run</b> also exits nonzero when the run fails or is
+            cancelled.
+          </p>
+        </section>
+
+        <section id="see-also" aria-labelledby="h-see-also">
+          <h2 id="h-see-also">SEE ALSO</h2>
+          <p>
+            <a href="https://bun.sh/docs">bun(1)</a>,
+            <a href="https://github.com/containers/bubblewrap">bwrap(1)</a>,
+            <a href="https://man7.org/linux/man-pages/man5/crontab.5.html">crontab(5)</a>,
+            <a href="https://man7.org/linux/man-pages/man1/systemctl.1.html">systemctl(1)</a>,
+            <span class="nw">launchctl(1)</span>, <span class="nw">sandbox-exec(1)</span>
+          </p>
+          <p>
+            The README and the using-loopy skill in
+            <a class="url" href="https://github.com/hatim-s/loopy">https://github.com/hatim-s/loopy</a>.
+          </p>
+          <p class="muted">
+            Other landing page prototypes: <a href="../index.html">All directions</a>.
+          </p>
+        </section>
+
+        <section id="history" aria-labelledby="h-history">
+          <h2 id="h-history">HISTORY</h2>
+          <p>
+            The first commit landed on 17 August 2026. This page describes <span class="nw"><b>loopy</b> 0.4.0</span>.
+          </p>
+        </section>
+
+        <section id="bugs" aria-labelledby="h-bugs">
+          <h2 id="h-bugs">BUGS</h2>
+          <p>
+            Sandbox mode needs /usr/bin/sandbox-exec on macOS and bubblewrap on Linux. Without the
+            tool, a sandboxed run fails rather than run unsandboxed.
+          </p>
+          <p>
+            Masking covers declared secret values as written. A transformed value, such as a
+            base64 copy of a secret, can still reach a log. Inputs, arguments, explicit
+            environment, stdin and results are stored on disk, so keep credentials out of them.
+          </p>
+          <p>
+            <b>loopy cancel</b> refuses a started run whose graph has <b>finally_</b> cleanup,
+            because no host can drive that cleanup yet. A run with an execution still in flight
+            must be resumed before it can be cancelled.
+          </p>
+          <p>
+            Report bugs at
+            <a class="url" href="https://github.com/hatim-s/loopy/issues"
+              >https://github.com/hatim-s/loopy/issues</a
+            >.
+          </p>
+        </section>
+
+        <section id="authors" aria-labelledby="h-authors">
+          <h2 id="h-authors">AUTHORS</h2>
+          <p>See the repository.</p>
+        </section>
+      </main>
+
+      <footer class="tf">
+        <span>loopy 0.4.0</span>
+        <span>December 2026</span>
+        <span>LOOPY(1)</span>
+      </footer>
+    </div>
+
+    <div class="pager" id="pager">
+      <button type="button" class="so" id="prompt" aria-label="Show pager keys">
+        Manual page loopy(1) line 1 (press h for help or q to quit)
+      </button>
+      <form id="search" role="search" hidden>
+        <label class="so" for="q">/</label>
+        <input
+          id="q"
+          name="q"
+          type="search"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          enterkeyhint="search"
+          aria-label="Search the manual page"
+        />
+      </form>
+      <div class="taps">
+        <button type="button" data-act="next" hidden>[next]</button>
+        <button type="button" data-act="search">[search]</button>
+        <button type="button" data-act="help">[help]</button>
+      </div>
+    </div>
+    <p class="sr" aria-live="polite" id="announce"></p>
+
+    <dialog id="help" aria-labelledby="help-title">
+      <div class="page" tabindex="-1" autofocus>
+        <h2 id="help-title">SUMMARY OF PAGER COMMANDS</h2>
+        <p>
+          These keys move through this page the way
+          <a href="https://man7.org/linux/man-pages/man1/less.1.html">less(1)</a> moves through a
+          manual page.
+        </p>
+        <dl class="opts short">
+          <dt><kbd>h</kbd>  <kbd>?</kbd></dt>
+          <dd>Show this summary.</dd>
+          <dt><kbd>q</kbd></dt>
+          <dd>Close this summary. On the page, go back to the first line.</dd>
+          <dt><kbd>j</kbd>  <kbd>k</kbd></dt>
+          <dd>Forward or back one line.</dd>
+          <dt><kbd>space</kbd>  <kbd>f</kbd></dt>
+          <dd>Forward one window.</dd>
+          <dt><kbd>b</kbd></dt>
+          <dd>Back one window.</dd>
+          <dt><kbd>g</kbd>  <kbd>G</kbd></dt>
+          <dd>Go to the first or the last line.</dd>
+          <dt><kbd>/</kbd><var>pattern</var></dt>
+          <dd>Search for pattern. Lowercase patterns ignore case.</dd>
+          <dt><kbd>n</kbd>  <kbd>N</kbd></dt>
+          <dd>Next or previous match.</dd>
+          <dt><kbd>Esc</kbd></dt>
+          <dd>Cancel a search and clear its highlights.</dd>
+        </dl>
+        <p class="muted">
+          Arrow keys, Page Up, Page Down and the scroll wheel work as usual. On a touch screen,
+          use the search and help buttons in the bottom line.
+        </p>
+      </div>
+      <p class="close"><button type="button" id="help-close">HELP  Press q when done</button></p>
+    </dialog>
+
+    <script>
+      (() => {
+        const root = document.documentElement;
+        const page = document.getElementById("page");
+        const top = document.getElementById("top");
+        const pager = document.getElementById("pager");
+        const prompt = document.getElementById("prompt");
+        const form = document.getElementById("search");
+        const input = document.getElementById("q");
+        const announce = document.getElementById("announce");
+        const help = document.getElementById("help");
+        const nextButton = document.querySelector('[data-act="next"]');
+        const compact = matchMedia("(max-width: 640px), (pointer: coarse)");
+
+        const lineHeight = () => parseFloat(getComputedStyle(root).lineHeight) || 24;
+        const firstLine = () => top.getBoundingClientRect().top + scrollY;
+        const lastLine = () => page.getBoundingClientRect().bottom + scrollY;
+
+        // Intro: type "man loopy" at the prompt, then show the page at once, as a pager would.
+        const typed = document.querySelector(".typed");
+        let booting = root.classList.contains("booting");
+        let bootTimer = 0;
+
+        function finishBoot() {
+          if (!booting) {
+            return;
+          }
+          booting = false;
+          clearTimeout(bootTimer);
+          typed.textContent = "";
+          root.classList.remove("booting");
+          update();
+        }
+
+        if (booting) {
+          const text = "man loopy";
+          let index = 0;
+          const step = () => {
+            if (!booting) {
+              return;
+            }
+            if (index < text.length) {
+              index += 1;
+              typed.textContent = text.slice(0, index);
+              bootTimer = setTimeout(step, 55 + Math.random() * 45);
+            } else {
+              bootTimer = setTimeout(finishBoot, 260);
+            }
+          };
+          bootTimer = setTimeout(step, 380);
+          for (const type of ["pointerdown", "wheel", "touchstart"]) {
+            addEventListener(type, finishBoot, { once: true, passive: true });
+          }
+        }
+
+        // Status line.
+        let marks = [];
+        let current = -1;
+        let message = "";
+
+        function topLine() {
+          const l = lineHeight();
+          const total = Math.max(1, Math.round((lastLine() - firstLine()) / l));
+          const line = Math.floor((scrollY - firstLine()) / l + 0.5) + 1;
+          return { line: Math.min(Math.max(line, 1), total), total };
+        }
+
+        function update() {
+          const { line } = topLine();
+          const atEnd = scrollY + innerHeight >= root.scrollHeight - 2;
+          const end = atEnd ? " (END)" : "";
+          if (message) {
+            prompt.textContent = message;
+          } else if (compact.matches) {
+            prompt.textContent = `loopy(1) line ${line}${end}`;
+          } else {
+            prompt.textContent = `Manual page loopy(1) line ${line}${end} (press h for help or q to quit)`;
+          }
+          nextButton.hidden = marks.length === 0;
+        }
+
+        let queued = false;
+        addEventListener(
+          "scroll",
+          () => {
+            if (!queued) {
+              queued = true;
+              requestAnimationFrame(() => {
+                queued = false;
+                update();
+              });
+            }
+          },
+          { passive: true },
+        );
+        addEventListener("resize", update);
+        // A message stays until the next thing the reader does, as in less.
+        for (const type of ["wheel", "touchmove"]) {
+          addEventListener(
+            type,
+            () => {
+              if (message) {
+                message = "";
+                update();
+              }
+            },
+            { passive: true },
+          );
+        }
+        compact.addEventListener("change", update);
+        document.fonts?.ready.then(update);
+
+        function say(text) {
+          message = text;
+          announce.textContent = text;
+          update();
+        }
+
+        // Scrolling, snapped to whole lines.
+        function goToLine(index) {
+          scrollTo(0, firstLine() + index * lineHeight());
+        }
+
+        function byLines(count) {
+          const { line } = topLine();
+          goToLine(Math.max(0, line - 1 + count));
+        }
+
+        function windowLines() {
+          return Math.max(1, Math.floor(innerHeight / lineHeight()) - 2);
+        }
+
+        // Search, highlighting every match the way less does.
+        function clearMarks() {
+          const parents = new Set();
+          for (const mark of marks) {
+            const parent = mark.parentNode;
+            if (parent) {
+              mark.replaceWith(document.createTextNode(mark.textContent));
+              parents.add(parent);
+            }
+          }
+          for (const parent of parents) {
+            parent.normalize();
+          }
+          marks = [];
+          current = -1;
+        }
+
+        function findAll(pattern) {
+          clearMarks();
+          const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const matcher = new RegExp(escaped, /[A-Z]/.test(pattern) ? "g" : "gi");
+          const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
+          const nodes = [];
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.nodeValue.trim() && !node.parentElement.closest(".shell")) {
+              nodes.push(node);
+            }
+          }
+          for (const node of nodes) {
+            const text = node.nodeValue;
+            matcher.lastIndex = 0;
+            let found = matcher.exec(text);
+            if (!found) {
+              continue;
+            }
+            const fragment = document.createDocumentFragment();
+            let last = 0;
+            while (found) {
+              fragment.append(text.slice(last, found.index));
+              const mark = document.createElement("mark");
+              mark.textContent = found[0];
+              fragment.append(mark);
+              marks.push(mark);
+              last = found.index + found[0].length;
+              found = matcher.exec(text);
+            }
+            fragment.append(text.slice(last));
+            node.replaceWith(fragment);
+          }
+        }
+
+        function lineOf(element) {
+          const l = lineHeight();
+          const y = element.getBoundingClientRect().top + scrollY - firstLine();
+          return Math.max(0, Math.floor((y + 2) / l));
+        }
+
+        function show(index) {
+          if (marks.length === 0) {
+            return;
+          }
+          marks[current]?.classList.remove("current");
+          current = (index + marks.length) % marks.length;
+          const mark = marks[current];
+          mark.classList.add("current");
+          goToLine(Math.max(0, lineOf(mark) - 1));
+          say(`match ${current + 1} of ${marks.length}`);
+        }
+
+        function runSearch(pattern) {
+          if (!pattern) {
+            clearMarks();
+            update();
+            return;
+          }
+          findAll(pattern);
+          if (marks.length === 0) {
+            say("Pattern not found");
+            return;
+          }
+          const { line } = topLine();
+          const after = marks.findIndex((mark) => lineOf(mark) >= line);
+          show(after === -1 ? 0 : after);
+        }
+
+        function openSearch() {
+          finishBoot();
+          prompt.hidden = true;
+          form.hidden = false;
+          input.value = "";
+          input.focus();
+        }
+
+        function closeSearch() {
+          form.hidden = true;
+          prompt.hidden = false;
+          if (document.activeElement === input) {
+            input.blur();
+          }
+        }
+
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          const pattern = input.value;
+          closeSearch();
+          runSearch(pattern);
+        });
+
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            closeSearch();
+            update();
+          }
+        });
+
+        input.addEventListener("blur", () => {
+          // Leaving the field without Enter cancels, so the bottom line never stays half open.
+          setTimeout(() => {
+            if (!form.hidden && document.activeElement !== input) {
+              closeSearch();
+              update();
+            }
+          }, 0);
+        });
+
+        // Help.
+        const helpClose = document.getElementById("help-close");
+
+        function openHelp() {
+          finishBoot();
+          helpClose.textContent = compact.matches ? "HELP  Tap here when done" : "HELP  Press q when done";
+          if (!help.open) {
+            help.showModal();
+          }
+        }
+
+        function closeHelp() {
+          if (help.open) {
+            help.close();
+          }
+        }
+
+        help.addEventListener("keydown", (event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey) {
+            return;
+          }
+          if (event.key === "q" || event.key === "h" || event.key === "?") {
+            event.preventDefault();
+            closeHelp();
+          }
+        });
+
+        helpClose.addEventListener("click", closeHelp);
+        prompt.addEventListener("click", openHelp);
+
+        pager.querySelector(".taps").addEventListener("click", (event) => {
+          const action = event.target.closest("button")?.dataset.act;
+          if (action === "search") {
+            openSearch();
+          } else if (action === "help") {
+            openHelp();
+          } else if (action === "next") {
+            show(current + 1);
+          }
+        });
+
+        // Pager keys. They never fire while typing, with a modifier held, or under the help screen.
+        document.addEventListener("keydown", (event) => {
+          if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) {
+            return;
+          }
+          const target = event.target;
+          if (target.closest?.("input, textarea, select, [contenteditable]") || help.open) {
+            return;
+          }
+          if (booting) {
+            finishBoot();
+            return;
+          }
+          const onControl = target.closest?.("a, button");
+          message = "";
+          switch (event.key) {
+            case "j":
+              byLines(1);
+              break;
+            case "k":
+              byLines(-1);
+              break;
+            case " ":
+              if (onControl) {
+                return;
+              }
+              byLines(event.shiftKey ? -windowLines() : windowLines());
+              break;
+            case "f":
+              byLines(windowLines());
+              break;
+            case "b":
+              byLines(-windowLines());
+              break;
+            case "g":
+              scrollTo(0, 0);
+              break;
+            case "G":
+              scrollTo(0, root.scrollHeight);
+              break;
+            case "/":
+              openSearch();
+              break;
+            case "n":
+              show(current + 1);
+              break;
+            case "N":
+              show(current - 1);
+              break;
+            case "h":
+            case "?":
+              openHelp();
+              break;
+            case "q":
+              scrollTo(0, 0);
+              break;
+            case "Escape":
+              if (marks.length === 0) {
+                return;
+              }
+              clearMarks();
+              message = "";
+              update();
+              break;
+            default:
+              return;
+          }
+          event.preventDefault();
+        });
+
+        update();
+      })();
+    </script>
+  </body>
+</html>

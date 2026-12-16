@@ -1,0 +1,21 @@
+export { ServiceError } from "../service";
+
+export { rollbackCatalog } from "./catalog-journal";
+
+export { migrateCatalog } from "./catalog-migration";
+
+export { LocalDaemonError, localDaemon, runLocalDaemon } from "./daemon";
+
+export { daemonUrl, readDaemonFile, writeDaemonFile } from "./daemon/file";
+
+export { installDaemon, uninstallDaemon } from "./daemon/install";
+
+export { daemonLogPath, openDaemonLog } from "./daemon/log";
+
+export { daemonServiceFile } from "./daemon-service-file";
+
+export { defaultHome } from "./home";
+
+export { Registry } from "./registry";
+
+export { type LocalService, makeLocalService } from "./service";

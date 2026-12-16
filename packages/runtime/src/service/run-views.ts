@@ -1,0 +1,142 @@
+import {
+  emptyRunCounts,
+  encodeRunCursor,
+  loopyView,
+  type RunDefinitionCount,
+  type RunPageQuery,
+  type RunView,
+  type routes,
+  runView,
+  type StatusCounts,
+  serverEvent,
+} from "@loopy/contract";
+import type { RunRecord, RuntimeEvent } from "@loopy/core";
+import type { Schema } from "effect";
+import { Effect } from "effect";
+import { runNotFound, type ServiceContext } from "./context";
+
+function definitionCounts(rows: RunDefinitionCount[]) {
+  const projects = new Map<string, Map<string, StatusCounts>>();
+  const global = new Map<string, StatusCounts>();
+
+  for (const row of rows) {
+    const workspace = projects.get(row.workspace) ?? new Map<string, StatusCounts>();
+    projects.set(row.workspace, workspace);
+    const counts = workspace.get(row.slug) ?? emptyRunCounts();
+    counts[row.status] += row.count;
+    workspace.set(row.slug, counts);
+    const total = global.get(row.slug) ?? emptyRunCounts();
+    total[row.status] += row.count;
+    global.set(row.slug, total);
+  }
+
+  return { projects, global };
+}
+
+export function makeRunViews(context: ServiceContext) {
+  const view = Effect.fn("run-views.view")(function* (run: RunRecord) {
+    return (yield* resolve([run]))(run);
+  });
+
+  const resolve = Effect.fn("run-views.resolve")(function* (runs: RunRecord[]) {
+    const now = yield* context.now;
+    const ids = runs.map((run) => run.id);
+    const hooks = yield* context.store.pendingHooks(ids, now);
+
+    return (run: RunRecord): RunView =>
+      runView({
+        run,
+        hook: hooks.get(run.id),
+        ownerStale: context.store.ownerStale(run, now),
+      });
+  });
+
+  const listRuns = Effect.fn("run-views.listRuns")(function* (
+    query: Schema.Schema.Type<typeof routes.runs.query>,
+  ) {
+    // One extra row tells whether an older page exists, so a full last page offers no empty next.
+    const rows = yield* context.store.queryRuns({
+      ...query,
+      limit: query.limit + 1,
+      now: yield* context.now,
+    });
+
+    const runs = rows.slice(0, query.limit);
+    const last = runs.at(-1);
+    const resolved = yield* resolve(runs);
+
+    return {
+      runs: runs.map(resolved),
+      next: rows.length > query.limit && last ? encodeRunCursor(last) : null,
+    };
+  });
+
+  const listLoopies = Effect.fn("run-views.listLoopies")(function* (callerWorkspace: string) {
+    const workspace = yield* context.canonicalWorkspace(callerWorkspace);
+    const registry = yield* context.registry();
+
+    const [definitions, schedules, rows] = yield* Effect.all([
+      registry.listSummaries(),
+      context.store.listSchedules(),
+      context.store.runCountsByDefinition(),
+    ]);
+
+    const counts = definitionCounts(rows);
+
+    const workspaceSchedules = new Map(
+      schedules
+        .filter((schedule) => schedule.workspace === workspace)
+        .map((schedule) => [schedule.slug, schedule]),
+    );
+
+    return yield* Effect.forEach(definitions, (saved) =>
+      Effect.gen(function* () {
+        const filter: Pick<RunPageQuery, "slug" | "workspace"> = { slug: saved.slug };
+        const global = saved.scope === "global";
+
+        if (!global) {
+          filter.workspace = workspace;
+        }
+
+        const recent = yield* context.store.queryRuns({
+          ...filter,
+          limit: 10,
+          now: yield* context.now,
+        });
+
+        const resolved = yield* resolve(recent);
+        const selectedCounts = global ? counts.global : counts.projects.get(workspace);
+
+        return loopyView({ ...saved, workspace }, workspaceSchedules.get(saved.slug) ?? null, {
+          counts: selectedCounts?.get(saved.slug) ?? emptyRunCounts(),
+          latest: recent.map(resolved),
+        });
+      }),
+    );
+  });
+
+  const runSnapshot = Effect.fn("run-views.runSnapshot")(function* (id: string) {
+    const snapshot = yield* context.store.dashboardSnapshot(id);
+
+    if (!snapshot) {
+      return yield* runNotFound(id);
+    }
+
+    return { ...snapshot, run: yield* view(snapshot.run) };
+  });
+
+  const events = Effect.fn("run-views.events")(function* (transaction: RuntimeEvent[]) {
+    const runs = transaction.flatMap((event) => (event.entity === "run" ? [event.record] : []));
+    const view = yield* resolve(runs);
+
+    return transaction.map((event) => serverEvent(event, view));
+  });
+
+  const cursor = Effect.fn("run-views.cursor")(function* () {
+    return yield* context.store.eventCursor();
+  });
+
+  return { view, resolve, listRuns, listLoopies, runSnapshot, events, cursor };
+}
+
+export type RunViews = ReturnType<typeof makeRunViews>;

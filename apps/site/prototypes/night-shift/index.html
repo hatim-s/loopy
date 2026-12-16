@@ -1,0 +1,2360 @@
+<!doctype html>
+<html lang="en" data-palette="dusk" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loopy night shift</title>
+    <meta
+      name="description"
+      content="Loopy runs your scheduled scripts on your own machine overnight, retries what fails, waits for your approval and keeps the log for the morning."
+    />
+    <meta name="theme-color" content="#131726" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&family=Pixelify+Sans:wght@400..700&display=swap"
+    />
+    <style id="palette">
+      /* Copied from ../palettes.css so this file opens on its own. */
+      /*
+       * Loopy palettes, written in the dashboard's own token names (apps/dashboard/src/style.css).
+       * Every landing prototype reads these, and the same block can replace the dashboard's :root
+       * tokens unchanged. Each value is light-dark(light, dark): the system setting picks one, and
+       * data-theme="light" or "dark" on <html> forces it.
+       *
+       * All three keep the same brand blue family and the same status hues (green done, coral failed,
+       * amber held on a person or a clock). They differ in the temperature of the neutrals.
+       *   slate  cool blue-grey. The current dashboard, unchanged.
+       *   dusk   neutrals pulled toward indigo, a softer periwinkle lamp.
+       *   paper  near-neutral grey with a trace of green, a deeper ink blue.
+       */
+      :root {
+        color-scheme: light dark;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      :root,
+      :root[data-palette="slate"] {
+        --page: light-dark(#f7f8fa, #0e1116);
+        --panel: light-dark(#ffffff, #13171d);
+        --sunken: light-dark(#f3f5f8, #0f1318);
+        --raised: light-dark(#eceff3, #1b2129);
+        --hover: light-dark(#f5f7f9, #171c23);
+        --selected: light-dark(rgb(67 96 230 / 0.07), rgb(143 168 255 / 0.08));
+        --ink: light-dark(#14181e, #e8ecf1);
+        --muted: light-dark(#5b6673, #98a2ae);
+        --faint: light-dark(#6a7480, #7d8793);
+        --line: light-dark(#e6e9ee, #222a33);
+        --line-strong: light-dark(#cfd6df, #303a46);
+        --track: light-dark(#838d99, #5a6573);
+        --grid: light-dark(#d3d9e1, #262d36);
+        --active: light-dark(#3653dc, #8fa8ff);
+        --lamp: light-dark(#4360e6, #8fa8ff);
+        --lamp-strong: light-dark(#2f4bd1, #b7c6ff);
+        --success: light-dark(#16774a, #5cd39b);
+        --danger: light-dark(#c43a2f, #f2877e);
+        --attention: light-dark(#8a5d00, #f0c46c);
+        --neutral: light-dark(#5f6975, #8e98a4);
+        --success-soft: light-dark(rgb(22 119 74 / 0.09), rgb(92 211 155 / 0.12));
+        --danger-soft: light-dark(rgb(196 58 47 / 0.08), rgb(242 135 126 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 196 108 / 0.13));
+        --active-soft: light-dark(rgb(67 96 230 / 0.1), rgb(143 168 255 / 0.13));
+        --neutral-soft: light-dark(rgb(95 105 117 / 0.09), rgb(142 152 164 / 0.14));
+        --chart-ok: light-dark(#7bbf9c, #3f8f6b);
+        --chart-bad: light-dark(#d4483c, #f2877e);
+        --chart-cancel: light-dark(#aab3be, #5d6672);
+        --chart-live: light-dark(#4360e6, #8fa8ff);
+        --shadow: 0 14px 36px -17px light-dark(rgb(21 25 31 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(21 25 31 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(21 25 31 / 0.04), rgb(255 255 255 / 0.02));
+      }
+
+      :root[data-palette="dusk"] {
+        --page: light-dark(#f6f6fa, #131726);
+        --panel: light-dark(#ffffff, #181d2f);
+        --sunken: light-dark(#f1f1f7, #10131f);
+        --raised: light-dark(#e9eaf3, #222840);
+        --hover: light-dark(#f3f3f9, #1c2135);
+        --selected: light-dark(rgb(84 94 224 / 0.07), rgb(163 173 247 / 0.09));
+        --ink: light-dark(#161a2b, #e7e8f1);
+        --muted: light-dark(#5a5f78, #a0a5bd);
+        --faint: light-dark(#6b7089, #81869f);
+        --line: light-dark(#e5e6ef, #252b42);
+        --line-strong: light-dark(#cdd0e0, #343b57);
+        --track: light-dark(#858aa3, #5d6482);
+        --grid: light-dark(#d5d8e6, #282e47);
+        --active: light-dark(#4b54d6, #a3adf7);
+        --lamp: light-dark(#545ee0, #a3adf7);
+        --lamp-strong: light-dark(#3c45c4, #c5cbfb);
+        --success: light-dark(#1d7a52, #7dd3a6);
+        --danger: light-dark(#c2413a, #f0948a);
+        --attention: light-dark(#8a5c00, #f0c67e);
+        --neutral: light-dark(#61667d, #9298b0);
+        --success-soft: light-dark(rgb(29 122 82 / 0.09), rgb(125 211 166 / 0.12));
+        --danger-soft: light-dark(rgb(194 65 58 / 0.08), rgb(240 148 138 / 0.13));
+        --attention-soft: light-dark(rgb(176 120 0 / 0.1), rgb(240 198 126 / 0.13));
+        --active-soft: light-dark(rgb(84 94 224 / 0.1), rgb(163 173 247 / 0.13));
+        --neutral-soft: light-dark(rgb(97 102 125 / 0.09), rgb(146 152 176 / 0.14));
+        --chart-ok: light-dark(#7cc19f, #4f9a78);
+        --chart-bad: light-dark(#d24b42, #f0948a);
+        --chart-cancel: light-dark(#adb1c4, #5f6580);
+        --chart-live: light-dark(#545ee0, #a3adf7);
+        --shadow: 0 14px 36px -17px light-dark(rgb(22 26 43 / 0.3), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(22 26 43 / 0.22), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(22 26 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+
+      :root[data-palette="paper"] {
+        --page: light-dark(#eef0ee, #121416);
+        --panel: light-dark(#fafbfa, #171a1d);
+        --sunken: light-dark(#e7e9e6, #0f1113);
+        --raised: light-dark(#e2e5e1, #20242a);
+        --hover: light-dark(#f3f4f2, #1a1e22);
+        --selected: light-dark(rgb(58 85 200 / 0.07), rgb(154 170 240 / 0.08));
+        --ink: light-dark(#191f2b, #e8eae7);
+        --muted: light-dark(#586170, #9ca3aa);
+        --faint: light-dark(#666e7b, #7f868e);
+        --line: light-dark(#dadeda, #23282d);
+        --line-strong: light-dark(#c4c9c4, #323940);
+        --track: light-dark(#868d97, #5c636b);
+        --grid: light-dark(#d0d4cf, #262b30);
+        --active: light-dark(#2f4bbf, #9aaaf0);
+        --lamp: light-dark(#3a55c8, #9aaaf0);
+        --lamp-strong: light-dark(#2a43aa, #bcc7f6);
+        --success: light-dark(#24704b, #6fcf9a);
+        --danger: light-dark(#b9433a, #ee8a80);
+        --attention: light-dark(#855c00, #e9c06f);
+        --neutral: light-dark(#5d6570, #8f969d);
+        --success-soft: light-dark(rgb(36 112 75 / 0.09), rgb(111 207 154 / 0.12));
+        --danger-soft: light-dark(rgb(185 67 58 / 0.08), rgb(238 138 128 / 0.13));
+        --attention-soft: light-dark(rgb(160 112 0 / 0.1), rgb(233 192 111 / 0.13));
+        --active-soft: light-dark(rgb(58 85 200 / 0.1), rgb(154 170 240 / 0.13));
+        --neutral-soft: light-dark(rgb(93 101 112 / 0.09), rgb(143 150 157 / 0.14));
+        --chart-ok: light-dark(#7db89a, #3f8a66);
+        --chart-bad: light-dark(#c9493f, #ee8a80);
+        --chart-cancel: light-dark(#adb3b0, #5c636b);
+        --chart-live: light-dark(#3a55c8, #9aaaf0);
+        --shadow: 0 14px 36px -17px light-dark(rgb(25 31 43 / 0.28), rgb(0 0 0 / 0.75));
+        --shadow-pop:
+          0 17px 45px -12px light-dark(rgb(25 31 43 / 0.2), rgb(0 0 0 / 0.7)), 0 0 0 1px
+          light-dark(rgb(25 31 43 / 0.04), rgb(255 255 255 / 0.02));
+      }
+    </style>
+    <style>
+      /*
+       * Art-only colours for the scene. They sit beside the dusk palette and never reach UI
+       * chrome. Kept low in saturation so the room reads as moonlit, not neon.
+       */
+      :root {
+        --art-wall: #191e31;
+        --art-wall-top: #151a2a;
+        --art-wall-dot: #1d2337;
+        --art-shade: #13172a;
+        --art-trim: #222840;
+        --art-trim-light: #2b3250;
+        --art-floor: #0f1226;
+        --art-floor-line: #0b0e1f;
+        --art-frame: #2a3048;
+        --art-frame-light: #3a4263;
+        --art-curtain: #2c2f52;
+        --art-curtain-dark: #23264a;
+        --art-desk-top: #4a4262;
+        --art-desk: #3a3248;
+        --art-desk-front: #2f283c;
+        --art-desk-dark: #231d2e;
+        --art-knob: #6a5f80;
+        --art-laptop: #262c42;
+        --art-laptop-edge: #343b57;
+        --art-laptop-base: #2c3250;
+        --art-laptop-top: #3d4466;
+        --art-screen-off: #0c0f1b;
+        --art-screen-on: #1a2142;
+        --art-node-idle: #2c3350;
+        --art-moon: #e4e1cf;
+        --art-moon-shade: #bcb9a6;
+        --art-star: #c5cbfb;
+        --art-star-dim: #59608a;
+        --art-city-far: #151b31;
+        --art-city-near: #0b0e1b;
+        --art-city-dawn: #2a2d47;
+        --art-lit: #c9a56a;
+        --art-clock-face: #aeb3c8;
+        --art-clock-hand: #2a2e44;
+        --art-cat-light: #9ca2bc;
+        --art-cat: #6c7290;
+        --art-cat-shade: #50556f;
+        --art-cat-line: #2a2e44;
+        --art-cat-nose: #b08a9a;
+        --art-leaf: #4f7a66;
+        --art-leaf-dark: #3c5e50;
+        --art-pot: #4a5070;
+        --art-pot-rim: #5d6485;
+        --art-mug: #4e5577;
+        --art-lamp: #4a5276;
+        --art-lamp-light: #5a6388;
+        --art-sky-1: #0d1122;
+        --art-sky-2: #10152a;
+        --art-sky-3: #131a31;
+        --art-sky-4: #171e38;
+        --art-sky-5: #1b2340;
+        --art-sky-6: #202848;
+        --art-dawn-1: #2b3158;
+        --art-dawn-2: #3d3f68;
+        --art-dawn-3: #565274;
+        --art-dawn-4: #77667c;
+        --art-dawn-5: #98787f;
+        --art-dawn-6: #b58e86;
+        --art-dawn-tint: 214, 160, 150;
+        --u: 3px;
+        --gutter: 40px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font: 400 16px / 1.6 "Geist", "Geist Variable", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      ol,
+      ul {
+        margin: 0;
+      }
+
+      ol,
+      ul {
+        padding: 0;
+        list-style: none;
+      }
+
+      a {
+        color: var(--active);
+        text-decoration: none;
+      }
+
+      a:hover {
+        color: var(--lamp-strong);
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--lamp);
+        outline-offset: 3px;
+      }
+
+      ::selection {
+        background: var(--active-soft);
+      }
+
+      code,
+      pre,
+      .mono {
+        font-family: "Geist Mono", "Geist Mono Variable", ui-monospace, Menlo, monospace;
+      }
+
+      .wrap {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 0 var(--gutter);
+      }
+
+      .pixel {
+        font-family: "Pixelify Sans", "Geist", system-ui, sans-serif;
+      }
+
+      /* A stepped frame: four offset shadows leave each corner pixel empty. */
+      .px-box {
+        --b: var(--line-strong);
+        background: var(--panel);
+        margin: var(--u);
+        box-shadow:
+          0 calc(var(--u) * -1) 0 0 var(--b),
+          0 var(--u) 0 0 var(--b),
+          calc(var(--u) * -1) 0 0 0 var(--b),
+          var(--u) 0 0 0 var(--b);
+      }
+
+      .px-btn {
+        --b: var(--lamp-strong);
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        height: 36px;
+        padding: 0 14px;
+        margin: var(--u);
+        border: 0;
+        background: var(--lamp);
+        color: var(--page);
+        font: 500 16px / 1 "Pixelify Sans", system-ui, sans-serif;
+        cursor: pointer;
+        box-shadow:
+          0 calc(var(--u) * -1) 0 0 var(--b),
+          0 var(--u) 0 0 var(--b),
+          calc(var(--u) * -1) 0 0 0 var(--b),
+          var(--u) 0 0 0 var(--b);
+      }
+
+      .px-btn:hover {
+        background: var(--lamp-strong);
+        color: var(--page);
+      }
+
+      .px-btn:active {
+        transform: translateY(1px);
+      }
+
+      .px-btn.quiet {
+        --b: var(--line-strong);
+        background: var(--raised);
+        color: var(--ink);
+      }
+
+      .px-btn.quiet:hover {
+        background: var(--hover);
+      }
+
+      /* Navigation */
+      .nav {
+        display: flex;
+        align-items: center;
+        gap: 28px;
+        height: 72px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--ink);
+        font-weight: 600;
+        font-size: 17px;
+        letter-spacing: -0.01em;
+      }
+
+      .brand svg {
+        width: 22px;
+        height: 22px;
+        color: var(--lamp);
+      }
+
+      .nav-links {
+        display: flex;
+        gap: 24px;
+        margin-left: auto;
+        font-size: 14px;
+      }
+
+      .nav-links a {
+        color: var(--muted);
+      }
+
+      .nav-links a:hover {
+        color: var(--ink);
+      }
+
+      /* Hero */
+      .hero-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+        gap: 24px 56px;
+        align-items: end;
+        padding: 20px 0 28px;
+      }
+
+      h1 {
+        font: 500 clamp(38px, 4.4vw, 64px) / 1.04 "Pixelify Sans", system-ui, sans-serif;
+        letter-spacing: 0;
+        max-width: 22ch;
+        text-wrap: balance;
+      }
+
+      .lede {
+        color: var(--muted);
+        font-size: 17px;
+        max-width: 52ch;
+      }
+
+      .install {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 20px;
+        flex-wrap: wrap;
+      }
+
+      .cmd {
+        display: inline-flex;
+        align-items: center;
+        height: 36px;
+        padding: 0 14px;
+        background: var(--sunken);
+        font-size: 14px;
+        color: var(--ink);
+        white-space: nowrap;
+      }
+
+      .cmd .p {
+        color: var(--faint);
+        margin-right: 8px;
+        user-select: none;
+      }
+
+      .stage {
+        display: grid;
+        gap: 24px;
+        align-items: start;
+      }
+
+      .stage.wide {
+        grid-template-columns: auto minmax(0, 1fr);
+      }
+
+      .scene-frame {
+        position: relative;
+        background: var(--sunken);
+        box-shadow:
+          0 calc(var(--u) * -1) 0 0 var(--line-strong),
+          0 var(--u) 0 0 var(--line-strong),
+          calc(var(--u) * -1) 0 0 0 var(--line-strong),
+          var(--u) 0 0 0 var(--line-strong);
+        margin: var(--u);
+      }
+
+      #scene {
+        display: block;
+        width: 100%;
+        height: 100%;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+      }
+
+      .bubble {
+        position: absolute;
+        left: 56%;
+        top: 27%;
+        padding: 6px 12px 7px;
+        background: var(--panel);
+        color: var(--attention);
+        font: 500 clamp(12px, 1.3vw, 18px) / 1.2 "Pixelify Sans", system-ui, sans-serif;
+        white-space: nowrap;
+        box-shadow:
+          0 calc(var(--u) * -1) 0 0 var(--attention),
+          0 var(--u) 0 0 var(--attention),
+          calc(var(--u) * -1) 0 0 0 var(--attention),
+          var(--u) 0 0 0 var(--attention);
+        opacity: 0;
+        transform: translateY(4px);
+        transition:
+          opacity 0.25s steps(3),
+          transform 0.25s steps(3);
+        pointer-events: none;
+      }
+
+      .bubble.on {
+        opacity: 1;
+        transform: none;
+      }
+
+      .frozen .bubble {
+        transition: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .bubble {
+          transition: none;
+        }
+      }
+
+      .bubble small {
+        display: block;
+        color: var(--muted);
+        font: 400 clamp(10px, 0.95vw, 13px) / 1.3 "Geist", system-ui, sans-serif;
+        margin-top: 2px;
+      }
+
+      .hud {
+        display: grid;
+        gap: 20px;
+        padding: 20px;
+        align-content: start;
+      }
+
+      .stage.wide .hud {
+        height: calc(var(--scene-h) - var(--u) * 2);
+        grid-template-rows: auto auto minmax(0, 1fr) auto;
+      }
+
+      .stage:not(.wide) .hud {
+        max-width: calc(var(--scene-w) - var(--u) * 2);
+        grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr);
+        align-items: start;
+      }
+
+      .hud-clock {
+        font: 500 56px / 1 "Pixelify Sans", system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+      }
+
+      .hud-clock span {
+        display: block;
+        margin-top: 8px;
+        font: 400 13px / 1.4 "Geist", system-ui, sans-serif;
+        color: var(--faint);
+      }
+
+      .hud h2 {
+        font: 500 13px / 1.4 "Geist", system-ui, sans-serif;
+        color: var(--muted);
+        margin-bottom: 8px;
+      }
+
+      .sched li {
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 10px;
+        height: 30px;
+        font-size: 13px;
+        border-top: 1px solid var(--line);
+      }
+
+      .sched li:last-child {
+        border-bottom: 1px solid var(--line);
+      }
+
+      .sched time {
+        color: var(--faint);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .sched b {
+        font-weight: 500;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        height: 20px;
+        padding: 0 7px;
+        font: 500 11px / 1 "Geist", system-ui, sans-serif;
+        background: var(--neutral-soft);
+        color: var(--neutral);
+      }
+
+      .tone-ok {
+        background: var(--success-soft);
+        color: var(--success);
+      }
+
+      .tone-bad {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+
+      .tone-warn {
+        background: var(--attention-soft);
+        color: var(--attention);
+      }
+
+      .tone-blue {
+        background: var(--active-soft);
+        color: var(--active);
+      }
+
+      .log {
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .log ol {
+        font: 400 12px / 20px "Geist Mono", ui-monospace, monospace;
+      }
+
+      .log li {
+        display: flex;
+        gap: 10px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--ink);
+      }
+
+      .log li time {
+        color: var(--faint);
+      }
+
+      .log li.ok span {
+        color: var(--success);
+      }
+
+      .log li.bad span {
+        color: var(--danger);
+      }
+
+      .log li.warn span {
+        color: var(--attention);
+      }
+
+      .log li.info span {
+        color: var(--muted);
+      }
+
+      .hud-next {
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .hud-next b {
+        color: var(--ink);
+        font-weight: 500;
+      }
+
+      /* Sections */
+      section.band {
+        padding: 112px 0 0;
+      }
+
+      .band h2.title {
+        font: 500 clamp(30px, 3.4vw, 46px) / 1.05 "Pixelify Sans", system-ui, sans-serif;
+        max-width: 18ch;
+        text-wrap: balance;
+      }
+
+      .band .intro {
+        margin-top: 16px;
+        color: var(--muted);
+        font-size: 17px;
+        max-width: 58ch;
+      }
+
+      .setup {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+        gap: 48px;
+        align-items: start;
+      }
+
+      .steps {
+        margin-top: 32px;
+        display: grid;
+        gap: 14px;
+      }
+
+      .steps li {
+        display: grid;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .steps .cmd {
+        display: block;
+        height: auto;
+        padding: 8px 14px;
+        line-height: 1.5;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
+      .steps li p {
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .window-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 38px;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--line);
+        font: 500 15px / 1 "Pixelify Sans", system-ui, sans-serif;
+        color: var(--muted);
+      }
+
+      .window-bar i {
+        display: block;
+        width: 9px;
+        height: 9px;
+        background: var(--line-strong);
+      }
+
+      pre.code {
+        margin: 0;
+        padding: 18px 20px 20px;
+        font-size: 13px;
+        line-height: 1.75;
+        overflow-x: auto;
+        color: var(--ink);
+      }
+
+      .k {
+        color: var(--active);
+      }
+
+      .s {
+        color: var(--success);
+      }
+
+      .n {
+        color: var(--attention);
+      }
+
+      .c {
+        color: var(--faint);
+      }
+
+      .inventory {
+        margin-top: 40px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px 24px;
+      }
+
+      .inventory li {
+        display: grid;
+        grid-template-columns: 72px minmax(0, 1fr);
+        gap: 20px;
+        align-items: start;
+        padding: 20px;
+      }
+
+      .slot {
+        display: grid;
+        place-items: center;
+        width: 66px;
+        height: 66px;
+        background: var(--sunken);
+        margin: var(--u);
+        box-shadow:
+          0 calc(var(--u) * -1) 0 0 var(--line),
+          0 var(--u) 0 0 var(--line),
+          calc(var(--u) * -1) 0 0 0 var(--line),
+          var(--u) 0 0 0 var(--line);
+      }
+
+      .slot canvas {
+        width: 48px;
+        height: 48px;
+        image-rendering: pixelated;
+      }
+
+      .inventory h3 {
+        font: 500 20px / 1.2 "Pixelify Sans", system-ui, sans-serif;
+        margin: 2px 0 6px;
+      }
+
+      .inventory p {
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .inventory code,
+      .intro code,
+      .note code {
+        font-size: 13px;
+        color: var(--ink);
+        background: var(--sunken);
+        padding: 1px 5px;
+      }
+
+      /* Morning report: dashboard styling inside a pixel window, as the dashboard would show it */
+      .report {
+        margin-top: 40px;
+      }
+
+      .dash {
+        margin: 16px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--panel);
+        font-size: 13px;
+        line-height: 20px;
+        overflow: hidden;
+      }
+
+      .dash-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 48px;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .dash-head b {
+        font-weight: 600;
+        font-size: 14px;
+      }
+
+      .dash-head span {
+        color: var(--muted);
+      }
+
+      .dash-head code {
+        margin-left: auto;
+        color: var(--faint);
+        font-size: 12px;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      th {
+        text-align: left;
+        font-weight: 500;
+        color: var(--muted);
+        padding: 9px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      td {
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        white-space: nowrap;
+      }
+
+      tr:last-child td {
+        border-bottom: 0;
+      }
+
+      td .mono {
+        font-size: 12px;
+      }
+
+      td.faint {
+        color: var(--muted);
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px 0 6px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1;
+      }
+
+      :where(.pill) {
+        background: var(--neutral-soft);
+        color: var(--neutral);
+      }
+
+      .pill::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      .dash-btn {
+        height: 26px;
+        padding: 0 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        background: var(--panel);
+        color: var(--ink);
+        font: 500 12px / 1 "Geist", system-ui, sans-serif;
+        cursor: pointer;
+      }
+
+      .dash-btn:hover {
+        background: var(--raised);
+      }
+
+      .dash-btn:disabled {
+        cursor: default;
+        color: var(--muted);
+        background: transparent;
+        border-color: var(--line);
+      }
+
+      .report-notes {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px 48px;
+        margin-top: 28px;
+      }
+
+      .note {
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .note b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      /* Quick start */
+      .cmds {
+        margin-top: 32px;
+        padding: 8px 0;
+        max-width: 920px;
+      }
+
+      .cmds li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 4px 24px;
+        align-items: center;
+        padding: 12px 20px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .cmds li:last-child {
+        border-bottom: 0;
+      }
+
+      .cmds code {
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+
+      .cmds code .p {
+        color: var(--faint);
+        user-select: none;
+      }
+
+      .cmds span.note {
+        font-size: 14px;
+      }
+
+      footer {
+        margin-top: 120px;
+        padding: 28px 0 80px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 28px;
+      }
+
+      .foot .brand {
+        font-size: 15px;
+      }
+
+      .foot a {
+        color: var(--muted);
+      }
+
+      .foot a:hover {
+        color: var(--ink);
+      }
+
+      .proto-back {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        z-index: 10;
+        padding: 6px 12px;
+        background: var(--raised);
+        color: var(--muted);
+        font-size: 13px;
+        margin: var(--u);
+        box-shadow:
+          0 calc(var(--u) * -1) 0 0 var(--line-strong),
+          0 var(--u) 0 0 var(--line-strong),
+          calc(var(--u) * -1) 0 0 0 var(--line-strong),
+          var(--u) 0 0 0 var(--line-strong);
+      }
+
+      .proto-back:hover {
+        color: var(--ink);
+      }
+
+      @media (max-width: 1100px) {
+        .setup {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+
+      @media (max-width: 900px) {
+        .hero-head {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .stage:not(.wide) .hud {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+
+        .stage:not(.wide) .hud .log {
+          grid-column: 1 / -1;
+        }
+
+        .inventory,
+        .report-notes {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+
+      @media (max-width: 720px) {
+        :root {
+          --gutter: 16px;
+        }
+
+        .nav {
+          gap: 16px;
+        }
+
+        .nav-links a:not(.gh) {
+          display: none;
+        }
+
+        .nav .px-btn {
+          display: none;
+        }
+
+        .hero-head {
+          padding-top: 12px;
+        }
+
+        .stage:not(.wide) .hud {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .hud-clock {
+          font-size: 44px;
+        }
+
+        section.band {
+          padding-top: 80px;
+        }
+
+        .inventory li {
+          grid-template-columns: 52px minmax(0, 1fr);
+          gap: 16px;
+          padding: 16px;
+        }
+
+        .slot {
+          width: 46px;
+          height: 46px;
+        }
+
+        .slot canvas {
+          width: 32px;
+          height: 32px;
+        }
+
+        pre.code {
+          font-size: 12px;
+          padding: 14px 16px 16px;
+        }
+
+        .col-started,
+        .col-run {
+          display: none;
+        }
+
+        th,
+        td {
+          padding-left: 10px;
+          padding-right: 10px;
+        }
+
+        .dash {
+          margin: 10px;
+        }
+
+        .cmds li {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="wrap nav">
+      <a class="brand" href="#top" aria-label="Loopy home">
+        <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <path
+            d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+            stroke="currentColor"
+            stroke-width="3.5"
+            stroke-linejoin="round"
+          />
+        </svg>
+        loopy
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#setup">Set it up</a>
+        <a href="#report">Morning report</a>
+        <a class="gh" href="https://github.com/hatim-s/loopy">GitHub</a>
+      </nav>
+      <a class="px-btn" href="#start">Install</a>
+    </header>
+
+    <main id="top">
+      <div class="wrap">
+        <div class="hero-head">
+          <h1>Your laptop works the night shift.</h1>
+          <div>
+            <p class="lede">
+              Put a script on a schedule and go to bed. Loopy runs it on your machine, retries the
+              step that fails, holds for your approval when the script asks, and keeps every log
+              line for the morning.
+            </p>
+            <div class="install">
+              <span class="cmd mono"><span class="p">$</span>bun add -g loopy</span>
+              <button class="px-btn quiet" type="button" data-copy="bun add -g loopy">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage" id="stage">
+          <div class="scene-frame" id="frame">
+            <canvas
+              id="scene"
+              width="320"
+              height="180"
+              role="img"
+              aria-label="Pixel art of a room at night. A laptop on the desk runs scheduled scripts while a cat sleeps on the windowsill, and the wall clock moves from midnight to seven in the morning."
+            ></canvas>
+            <p class="bubble" id="bubble" aria-hidden="true">
+              1 run awaits you
+              <small>inbox-digest is waiting on approve</small>
+            </p>
+          </div>
+
+          <aside class="hud px-box" aria-label="Tonight's schedule and log">
+            <div class="hud-clock" id="clock">00:30<span>Local time, sped up</span></div>
+            <div>
+              <h2>Schedules</h2>
+              <ol class="sched" id="sched"></ol>
+            </div>
+            <div class="log">
+              <h2>loopy logs --follow</h2>
+              <ol id="log"></ol>
+            </div>
+            <p class="hud-next" id="next"></p>
+          </aside>
+        </div>
+      </div>
+
+      <section class="band" id="setup" aria-labelledby="setup-h">
+        <div class="wrap setup">
+          <div>
+            <h2 class="title" id="setup-h">Set it up before bed.</h2>
+            <p class="intro">
+              A workflow is a <code>.loopy.ts</code> file. Save compiles it into a graph, and the
+              local daemon runs that graph on its schedule.
+            </p>
+            <ol class="steps">
+              <li>
+                <span class="cmd mono"><span class="p">$</span>loopy save deps-audit.loopy.ts</span>
+                <p>Compiles the file and stores the graph under its name.</p>
+              </li>
+              <li>
+                <span class="cmd mono"
+                  ><span class="p">$</span>loopy schedule deps-audit --cron '0 3 * * *' --tz
+                  Asia/Kolkata</span
+                >
+                <p>
+                  Fires at 03:00 your time. A slot up to a minute late fires once, and older slots
+                  are skipped.
+                </p>
+              </li>
+              <li>
+                <span class="cmd mono"><span class="p">$</span>loopy daemon install</span>
+                <p>Registers the daemon with launchd or systemd, so it comes back after a reboot.</p>
+              </li>
+            </ol>
+          </div>
+          <div class="px-box">
+            <div class="window-bar"><i></i>deps-audit.loopy.ts</div>
+            <pre class="code"><code><span class="k">import</span> { loopy, sh } <span class="k">from</span> <span class="s">"loopy"</span>;
+
+<span class="k">export default</span> loopy(<span class="s">"deps-audit"</span>, {
+  schedule: { cron: <span class="s">"0 3 * * *"</span>, tz: <span class="s">"Asia/Kolkata"</span> },
+  input: {},
+  run: () =&gt; {
+    sh([<span class="s">"git"</span>, <span class="s">"pull"</span>, <span class="s">"--ff-only"</span>], { label: <span class="s">"pull"</span> });
+
+    <span class="c">// Retries with backoff. The failure stays on record.</span>
+    <span class="k">const</span> audit = sh([<span class="s">"bun"</span>, <span class="s">"audit"</span>], {
+      label: <span class="s">"audit"</span>,
+      retry: { attempts: <span class="n">3</span>, retryOnExit: <span class="k">true</span> },
+      timeout: <span class="s">"5m"</span>,
+    });
+
+    <span class="k">return</span> { report: audit.get(<span class="s">"stdout"</span>) };
+  },
+});</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" id="handles" aria-labelledby="handles-h">
+        <div class="wrap">
+          <h2 class="title" id="handles-h">What it handles while you sleep.</h2>
+          <ul class="inventory">
+            <li class="px-box">
+              <span class="slot"><canvas width="16" height="16" data-icon="clock"></canvas></span>
+              <div>
+                <h3>Schedules</h3>
+                <p>
+                  Cron with a time zone. A laptop that slept through a slot does not replay the
+                  whole night when it wakes.
+                </p>
+              </div>
+            </li>
+            <li class="px-box">
+              <span class="slot"><canvas width="16" height="16" data-icon="retry"></canvas></span>
+              <div>
+                <h3>Retries</h3>
+                <p>
+                  A failed step retries with backoff within the limits you set. The error stays on
+                  the run either way.
+                </p>
+              </div>
+            </li>
+            <li class="px-box">
+              <span class="slot"><canvas width="16" height="16" data-icon="hourglass"></canvas></span>
+              <div>
+                <h3>Waits and approvals</h3>
+                <p>
+                  A <code>wait</code> step holds the run until you answer with
+                  <code>loopy hook</code> or the Respond button in the dashboard.
+                </p>
+              </div>
+            </li>
+            <li class="px-box">
+              <span class="slot"><canvas width="16" height="16" data-icon="shield"></canvas></span>
+              <div>
+                <h3>Sandbox</h3>
+                <p>
+                  Scripts run in sandbox mode by default. Full mode is there for trusted work that
+                  needs more access.
+                </p>
+              </div>
+            </li>
+            <li class="px-box">
+              <span class="slot"><canvas width="16" height="16" data-icon="key"></canvas></span>
+              <div>
+                <h3>Declared secrets</h3>
+                <p>
+                  A workflow gets only the secrets it names, from the daemon's vault. Logs mask
+                  their values.
+                </p>
+              </div>
+            </li>
+            <li class="px-box">
+              <span class="slot"><canvas width="16" height="16" data-icon="scroll"></canvas></span>
+              <div>
+                <h3>Logs</h3>
+                <p>
+                  <code>loopy logs --follow</code> streams stdout and stderr as a step runs. The
+                  record stays in SQLite on your disk.
+                </p>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="band" id="report" aria-labelledby="report-h">
+        <div class="wrap">
+          <h2 class="title" id="report-h">The morning report.</h2>
+          <p class="intro">
+            Open the dashboard with your coffee. <code>loopy ui</code> prints its address. Every step, retry and log line from the
+            night is there, and the run that waits on you has a Respond button.
+          </p>
+          <div class="report px-box">
+            <div class="window-bar"><i></i>loopy ui</div>
+            <div class="dash">
+              <div class="dash-head">
+                <b>Runs</b><span>last night</span><code>loopy runs</code>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Status</th>
+                    <th>Loopy</th>
+                    <th class="col-run">Run</th>
+                    <th class="col-started">Started</th>
+                    <th>Result</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="pill tone-ok">Succeeded</span></td>
+                    <td>nightly-backup</td>
+                    <td class="col-run"><span class="mono">3f9a1c07</span></td>
+                    <td class="col-started faint">01:00</td>
+                    <td class="faint">4m 36s</td>
+                  </tr>
+                  <tr>
+                    <td><span class="pill tone-ok">Succeeded</span></td>
+                    <td>deps-audit</td>
+                    <td class="col-run"><span class="mono">8b2e6d41</span></td>
+                    <td class="col-started faint">03:00</td>
+                    <td class="faint">10m 18s, 1 retry</td>
+                  </tr>
+                  <tr id="digest-row">
+                    <td><span class="pill tone-warn" id="digest-pill">Awaiting</span></td>
+                    <td>inbox-digest</td>
+                    <td class="col-run"><span class="mono">c93e4aa5</span></td>
+                    <td class="col-started faint">05:30</td>
+                    <td>
+                      <button class="dash-btn" type="button" id="respond">Respond</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="report-notes">
+            <p class="note">
+              <b>Answer from the terminal too.</b>
+              <code>loopy hook c93e4aa5 approve --payload '{"approved":true}'</code> resolves the
+              same wait.
+            </p>
+            <p class="note">
+              <b>Restarts are safe.</b> If the laptop reboots mid-run, the daemon reconciles
+              receipts on start and never repeats a step whose result it lost. It marks that step
+              uncertain instead.
+            </p>
+            <p class="note">
+              <b>Runs keep their graph.</b> Each run pins the graph it started with, so a save at
+              breakfast never changes what last night ran.
+            </p>
+            <p class="note">
+              <b>Agents work nights too.</b> A command step can call <code>codex</code>,
+              <code>claude</code>, <code>opencode</code> or <code>pi</code> with your own login.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" id="start" aria-labelledby="start-h">
+        <div class="wrap">
+          <h2 class="title" id="start-h">Start tonight.</h2>
+          <ol class="cmds px-box">
+            <li>
+              <code><span class="p">$ </span>bun add -g loopy</code>
+              <span class="note">Install the CLI</span>
+            </li>
+            <li>
+              <code><span class="p">$ </span>loopy save nightly-backup.loopy.ts</code>
+              <span class="note">Compile and store it</span>
+            </li>
+            <li>
+              <code
+                ><span class="p">$ </span>loopy schedule nightly-backup --cron '0 1 * * *' --tz
+                Asia/Kolkata</code
+              >
+              <span class="note">Run it every night at 01:00</span>
+            </li>
+            <li>
+              <code><span class="p">$ </span>loopy ui</code>
+              <span class="note">Read the night in the dashboard</span>
+            </li>
+          </ol>
+          <p class="intro">Needs Bun 1.4 or newer. Linux also needs bubblewrap.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap foot">
+        <span class="brand">
+          <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <path
+              d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+              stroke="currentColor"
+              stroke-width="3.5"
+              stroke-linejoin="round"
+            />
+          </svg>
+          loopy
+        </span>
+        <span>Open source under Apache-2.0</span>
+        <a href="https://github.com/hatim-s/loopy">GitHub</a>
+      </div>
+    </footer>
+
+    <a class="proto-back" href="../index.html">All directions</a>
+
+    <script>
+      (() => {
+        const W = 320;
+        const H = 180;
+        const root = document.documentElement;
+        const css = getComputedStyle(root);
+        const art = (name) => css.getPropertyValue(`--art-${name}`).trim();
+
+        // Palette tokens are light-dark() streams, so resolve them through a probe element.
+        const probe = document.createElement("span");
+        probe.style.display = "none";
+        document.body.append(probe);
+        const token = (name) => {
+          probe.style.color = `var(--${name})`;
+          return getComputedStyle(probe).color;
+        };
+
+        const rgb = (c) => {
+          if (c.startsWith("#")) {
+            const n = parseInt(c.slice(1), 16);
+            return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+          }
+          return c.match(/[\d.]+/g).slice(0, 3).map(Number);
+        };
+        const mix = (a, b, t) => {
+          const x = rgb(a);
+          const y = rgb(b);
+          const k = Math.max(0, Math.min(1, t));
+          return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * k)).join(",")})`;
+        };
+        const rgba = (c, a) => `rgba(${rgb(c).join(",")},${a})`;
+        const hash = (x, y) => {
+          const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+          return n - Math.floor(n);
+        };
+
+        const T = {
+          lamp: token("lamp"),
+          ok: token("success"),
+          bad: token("danger"),
+          warn: token("attention"),
+          page: token("page"),
+        };
+
+        // Sprites. One character per pixel, "." is empty.
+        const CAT = [
+          "..d...d.................",
+          ".dpd.dpd.....aaaaaa.....",
+          ".dbbbbbd...aabbbbbbaa...",
+          "dbbbbbbbdaabbbbbbbbbba..",
+          "dbddbddbbbbbbbbbbbbbbbb.",
+          "dbbbpbbbbbbbbbbbbbbbbbbc",
+          ".dbbbbbcbbbbbbbbbbbbbbbc",
+          "..ddccccccbbbbbbbbbbbbcc",
+          ".cccccccccccccbbbbbbbcc.",
+          "..cccccccccccccccccccc..",
+        ];
+        const PLANT = [
+          ".....g......",
+          "....gg...g..",
+          ".g..gG..gg..",
+          ".gg.gG.gg...",
+          "..ggGGgg....",
+          "g...GG....g.",
+          "gg..GG...gg.",
+          ".gggGGgggg..",
+          "...gGGg.....",
+          "....GG......",
+          ".rrrrrrrrrr.",
+          "..pppppppp..",
+          "..pppppppp..",
+          "...pppppp...",
+          "...pppppp...",
+        ];
+        const MOON = [
+          "..ooooo..",
+          ".ooooooo.",
+          "oooocoooo",
+          "ooooooooo",
+          "oocoooooo",
+          "oooooocoo",
+          "ooooooooo",
+          ".ooooooo.",
+          "..ooooo..",
+        ];
+        const MARK = [
+          ".ooo.....ooo.",
+          "o...o...o...o",
+          "o....o.o....o",
+          "o.....o.....o",
+          "o....o.o....o",
+          "o...o...o...o",
+          ".ooo.....ooo.",
+        ];
+        const ZED = ["oooo", "..o.", ".o..", "oooo"];
+
+        const ICONS = {
+          clock: [
+            "................",
+            ".....oooooo.....",
+            "...oo......oo...",
+            "..o..........o..",
+            "..o.....h....o..",
+            ".o......h.....o.",
+            ".o......h.....o.",
+            ".o......chhh..o.",
+            ".o............o.",
+            ".o............o.",
+            "..o..........o..",
+            "..o..........o..",
+            "...oo......oo...",
+            ".....oooooo.....",
+            "................",
+            "................",
+          ],
+          hourglass: [
+            "................",
+            "...oooooooooo...",
+            "....o......o....",
+            "....o.aaaa.o....",
+            ".....o.aa.o.....",
+            "......o..o......",
+            ".......oo.......",
+            ".......oo.......",
+            "......o..o......",
+            ".....o.a..o.....",
+            "....o.aaaa.o....",
+            "....oaaaaaao....",
+            "...oooooooooo...",
+            "................",
+            "................",
+            "................",
+          ],
+          retry: [
+            "................",
+            "......oooo......",
+            "....oo....oo....",
+            "...o........o...",
+            "..o..........o..",
+            "..o........aaaaa",
+            "..o.........aaa.",
+            "..o..........a..",
+            "..o.............",
+            "..o..........o..",
+            "...o........o...",
+            "....oo....oo....",
+            "......oooo......",
+            "................",
+            "................",
+            "................",
+          ],
+          shield: [
+            "................",
+            ".......oo.......",
+            ".....oo..oo.....",
+            "...oo......oo...",
+            "..o..........o..",
+            "..o..........o..",
+            "..o........a.o..",
+            "..o.......aa.o..",
+            "..o..a...aa..o..",
+            "...o.aa.aa..o...",
+            "...o..aaa...o...",
+            "....o..a...o....",
+            ".....o....o.....",
+            "......o..o......",
+            ".......oo.......",
+            "................",
+          ],
+          key: [
+            "................",
+            "................",
+            "................",
+            "................",
+            "..oooo..........",
+            ".o....o.........",
+            "o..aa..o........",
+            "o..aa..ooooooooo",
+            "o......o.....o.o",
+            ".o....o......o.o",
+            "..oooo..........",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+          ],
+          scroll: [
+            "................",
+            "...oooooooooo...",
+            "...o........o...",
+            "...o.aaaaa..o...",
+            "...o........o...",
+            "...o.aaaaaa.o...",
+            "...o........o...",
+            "...o.aaaa...o...",
+            "...o........o...",
+            "...o.aaaaaa.o...",
+            "...o........o...",
+            "...o.aaa....o...",
+            "...o........o...",
+            "...oooooooooo...",
+            "................",
+            "................",
+          ],
+        };
+
+        function sprite(g, rows, map, x, y) {
+          rows.forEach((row, j) => {
+            for (let i = 0; i < row.length; i++) {
+              const color = map[row[i]];
+              if (color) {
+                g.fillStyle = color;
+                g.fillRect(x + i, y + j, 1, 1);
+              }
+            }
+          });
+        }
+
+        // Icons in the "handles" list share the scene's pixel grid.
+        const iconMap = {
+          o: token("ink"),
+          h: T.lamp,
+          c: T.lamp,
+          a: T.lamp,
+        };
+        const iconAccent = { clock: T.lamp, hourglass: T.warn, retry: T.lamp, shield: T.ok, key: T.warn, scroll: token("muted") };
+        document.querySelectorAll("canvas[data-icon]").forEach((c) => {
+          const name = c.dataset.icon;
+          const g = c.getContext("2d");
+          const accent = iconAccent[name];
+          sprite(g, ICONS[name], { ...iconMap, h: accent, c: accent, a: accent }, 0, 0);
+        });
+
+        // The night's schedule, in minutes after midnight.
+        const RUNS = [
+          {
+            slug: "nightly-backup",
+            at: 60,
+            end: 64.6,
+            took: "4m 36s",
+            nodes: 3,
+            steps: [
+              { node: 0, label: "dump database", s: 60, e: 61.6, out: "ok" },
+              { node: 1, label: "archive", s: 61.6, e: 63.1, out: "ok" },
+              { node: 2, label: "copy to backup disk", s: 63.1, e: 64.5, out: "ok" },
+            ],
+          },
+          {
+            slug: "deps-audit",
+            at: 180,
+            end: 190.3,
+            took: "10m 18s",
+            nodes: 3,
+            steps: [
+              { node: 0, label: "pull", s: 180, e: 181.8, out: "ok" },
+              { node: 1, label: "audit", s: 181.8, e: 184.2, out: "failed" },
+              { node: 1, label: "audit", s: 185, e: 187.6, out: "ok", attempt: 2 },
+              { node: 2, label: "write report", s: 187.6, e: 190.2, out: "ok" },
+            ],
+          },
+          {
+            slug: "inbox-digest",
+            at: 330,
+            end: Infinity,
+            nodes: 4,
+            steps: [
+              { node: 0, label: "fetch inbox", s: 330, e: 331.5, out: "ok" },
+              { node: 1, label: "summarize with claude", s: 331.5, e: 333.8, out: "ok" },
+              { node: 2, label: "approve", s: 333.8, e: Infinity, out: "waiting" },
+              { node: 3, label: "send digest", s: Infinity, e: Infinity, out: "pending" },
+            ],
+          },
+        ];
+
+        const EVENTS = [];
+        for (const run of RUNS) {
+          EVENTS.push({ m: run.at, text: `${run.slug} started`, tone: "info" });
+          for (const step of run.steps) {
+            if (step.out === "waiting") {
+              EVENTS.push({ m: step.s + 0.05, text: `${step.label} waiting for a hook`, tone: "warn" });
+            } else if (step.out === "failed") {
+              EVENTS.push({ m: step.e, text: `${step.label} failed with exit 1`, tone: "bad" });
+              EVENTS.push({ m: step.e + 0.05, text: `${step.label} retrying, attempt 2 of 3`, tone: "warn" });
+            } else if (Number.isFinite(step.e)) {
+              const extra = step.attempt ? ` on attempt ${step.attempt}` : "";
+              EVENTS.push({ m: step.e, text: `${step.label} ok${extra}`, tone: "ok" });
+            }
+          }
+          if (Number.isFinite(run.end)) {
+            EVENTS.push({ m: run.end, text: `${run.slug} succeeded in ${run.took}`, tone: "ok" });
+          }
+        }
+        EVENTS.sort((a, b) => a.m - b.m);
+
+        // Real milliseconds to night minutes. The clock races between runs and slows during them.
+        const SEGMENTS = [
+          [1500, 30, 59],
+          [5000, 59, 65.5],
+          [3000, 65.5, 179],
+          [8000, 179, 191.5],
+          [3500, 191.5, 329],
+          [5500, 329, 335],
+          [3500, 335, 418],
+          [2000, 418, 422],
+          [4000, 422, 424],
+        ];
+        const LOOP = SEGMENTS.reduce((sum, [d]) => sum + d, 0);
+
+        function minuteAt(ms) {
+          let t = ms % LOOP;
+          for (const [d, from, to] of SEGMENTS) {
+            if (t < d) {
+              return from + ((to - from) * t) / d;
+            }
+            t -= d;
+          }
+          return 424;
+        }
+
+        const fmt = (m) => {
+          const mins = Math.floor(m) % 1440;
+          return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
+        };
+
+        function nodeState(run, index, m) {
+          const steps = run.steps.filter((s) => s.node === index);
+          let state = "pending";
+          for (const step of steps) {
+            if (m < step.s) {
+              break;
+            }
+            if (m < step.e) {
+              state = step.out === "waiting" ? "waiting" : "running";
+              break;
+            }
+            state = step.out;
+          }
+          return state;
+        }
+
+        function runStatus(run, m) {
+          if (m < run.at) {
+            return { label: "scheduled", tone: "" };
+          }
+          if (m >= run.end) {
+            return { label: "succeeded", tone: "tone-ok" };
+          }
+          const states = Array.from({ length: run.nodes }, (_, i) => nodeState(run, i, m));
+          if (states.includes("waiting")) {
+            return { label: "awaiting", tone: "tone-warn" };
+          }
+          if (states.includes("failed")) {
+            return { label: "retrying", tone: "tone-warn" };
+          }
+          return { label: "running", tone: "tone-blue" };
+        }
+
+        function currentRun(m) {
+          let last = null;
+          for (const run of RUNS) {
+            if (m >= run.at) {
+              last = run;
+            }
+          }
+          return last;
+        }
+
+        // Scene layers.
+        const canvas = document.getElementById("scene");
+        const ctx = canvas.getContext("2d");
+        ctx.imageSmoothingEnabled = false;
+
+        const layer = () => {
+          const c = document.createElement("canvas");
+          c.width = W;
+          c.height = H;
+          return c;
+        };
+        const back = layer();
+        const front = layer();
+        const glow = layer();
+
+        const px = (g, x, y, w, h, color) => {
+          g.fillStyle = color;
+          g.fillRect(x, y, w, h);
+        };
+
+        function disc(g, cx, cy, r, fill, rim) {
+          for (let y = -r - 1; y <= r + 1; y++) {
+            for (let x = -r - 1; x <= r + 1; x++) {
+              const d = Math.hypot(x, y);
+              if (d <= r - 1.2) {
+                px(g, cx + x, cy + y, 1, 1, fill);
+              } else if (d <= r + 0.4) {
+                px(g, cx + x, cy + y, 1, 1, rim);
+              }
+            }
+          }
+        }
+
+        function line(g, x0, y0, x1, y1, color) {
+          let dx = Math.abs(x1 - x0);
+          let dy = -Math.abs(y1 - y0);
+          const sx = x0 < x1 ? 1 : -1;
+          const sy = y0 < y1 ? 1 : -1;
+          let err = dx + dy;
+          for (;;) {
+            px(g, x0, y0, 1, 1, color);
+            if (x0 === x1 && y0 === y1) {
+              break;
+            }
+            const e2 = 2 * err;
+            if (e2 >= dy) {
+              err += dy;
+              x0 += sx;
+            }
+            if (e2 <= dx) {
+              err += dx;
+              y0 += sy;
+            }
+          }
+        }
+
+        function drawBack() {
+          const g = back.getContext("2d");
+          px(g, 0, 0, W, 148, art("wall"));
+          px(g, 0, 0, W, 7, art("wall-top"));
+          for (let y = 14; y < 140; y += 12) {
+            for (let x = (y / 12) % 2 ? 6 : 0; x < W; x += 12) {
+              px(g, x, y, 1, 1, art("wall-dot"));
+            }
+          }
+          px(g, 0, 142, W, 6, art("trim"));
+          px(g, 0, 142, W, 1, art("trim-light"));
+          px(g, 0, 148, W, 32, art("floor"));
+          [154, 161, 168, 175].forEach((y, row) => {
+            px(g, 0, y, W, 1, art("floor-line"));
+            for (let k = 0; k < 7; k++) {
+              const x = (row * 37 + k * 58) % W;
+              px(g, x, y - 6, 1, 6, art("floor-line"));
+            }
+          });
+        }
+
+        function drawFront() {
+          const g = front.getContext("2d");
+          // curtain and rod
+          for (let x = 14; x < 28; x++) {
+            const color = (x - 14) % 4 < 2 ? art("curtain") : art("curtain-dark");
+            px(g, x, 11, 1, 105 + ((x * 7) % 3), color);
+          }
+          px(g, 10, 9, 138, 2, art("frame-light"));
+          px(g, 9, 8, 2, 4, art("frame-light"));
+          px(g, 147, 8, 2, 4, art("frame-light"));
+          // window frame with mullions
+          px(g, 26, 16, 109, 4, art("frame"));
+          px(g, 26, 100, 109, 2, art("frame"));
+          px(g, 26, 16, 4, 86, art("frame"));
+          px(g, 131, 16, 4, 86, art("frame"));
+          px(g, 79, 20, 2, 80, art("frame"));
+          px(g, 30, 59, 101, 2, art("frame"));
+          px(g, 30, 19, 101, 1, art("frame-light"));
+          px(g, 29, 20, 1, 80, art("frame-light"));
+          // sill
+          px(g, 22, 102, 117, 2, art("frame-light"));
+          px(g, 22, 104, 117, 3, art("frame"));
+          // radiator under the window
+          px(g, 44, 116, 72, 2, art("frame-light"));
+          for (let x = 45; x < 115; x += 5) {
+            px(g, x, 118, 4, 20, art("frame"));
+            px(g, x, 118, 1, 20, art("frame-light"));
+          }
+          px(g, 44, 138, 72, 1, art("trim"));
+          px(g, 48, 139, 2, 3, art("frame"));
+          px(g, 110, 139, 2, 3, art("frame"));
+          // wall clock
+          disc(g, 174, 38, 10, art("clock-face"), art("frame"));
+          px(g, 174, 30, 1, 2, art("clock-hand"));
+          px(g, 181, 38, 2, 1, art("clock-hand"));
+          px(g, 174, 45, 1, 2, art("clock-hand"));
+          px(g, 166, 38, 2, 1, art("clock-hand"));
+          // framed loop mark
+          px(g, 236, 18, 31, 27, art("frame"));
+          px(g, 236, 18, 31, 1, art("frame-light"));
+          px(g, 238, 20, 27, 23, art("shade"));
+          sprite(g, MARK, { o: mix(T.lamp, art("shade"), 0.35) }, 245, 28);
+          // desk
+          px(g, 189, 116, 111, 32, art("shade"));
+          px(g, 146, 112, 165, 1, art("desk-top"));
+          px(g, 146, 113, 165, 2, art("desk"));
+          px(g, 146, 115, 165, 1, art("desk-dark"));
+          px(g, 150, 116, 39, 32, art("desk-front"));
+          px(g, 150, 116, 1, 32, art("desk-dark"));
+          px(g, 188, 116, 1, 32, art("desk-dark"));
+          px(g, 150, 126, 39, 1, art("desk-dark"));
+          px(g, 150, 137, 39, 1, art("desk-dark"));
+          [121, 131, 142].forEach((y) => px(g, 168, y, 3, 1, art("knob")));
+          px(g, 300, 116, 5, 32, art("desk-front"));
+          px(g, 304, 116, 1, 32, art("desk-dark"));
+          // plant, mug, lamp
+          sprite(
+            g,
+            PLANT,
+            { g: art("leaf"), G: art("leaf-dark"), r: art("pot-rim"), p: art("pot") },
+            152,
+            97,
+          );
+          px(g, 182, 104, 6, 8, art("mug"));
+          px(g, 182, 104, 6, 1, art("pot-rim"));
+          px(g, 183, 105, 4, 1, art("desk-dark"));
+          px(g, 188, 106, 2, 1, art("mug"));
+          px(g, 189, 107, 1, 2, art("mug"));
+          px(g, 188, 109, 2, 1, art("mug"));
+          px(g, 278, 109, 15, 3, art("lamp"));
+          px(g, 278, 109, 15, 1, art("lamp-light"));
+          px(g, 285, 92, 2, 17, art("lamp"));
+          for (let i = 0; i < 8; i++) {
+            px(g, 286 - i, 92 - i, 2, 1, art("lamp"));
+          }
+          [
+            [272, 80, 8],
+            [271, 81, 10],
+            [270, 82, 12],
+            [269, 83, 13],
+            [269, 84, 13],
+            [268, 85, 14],
+          ].forEach(([x, y, w]) => px(g, x, y, w, 1, art("lamp")));
+          px(g, 272, 80, 8, 1, art("lamp-light"));
+          px(g, 268, 86, 14, 1, art("cat-line"));
+          px(g, 273, 87, 4, 1, art("cat-shade"));
+        }
+
+        function drawGlow() {
+          const g = glow.getContext("2d");
+          for (let y = 44; y < 126; y++) {
+            for (let x = 160; x < 298; x++) {
+              const e = ((x - 228) / 68) ** 2 + ((y - 89) / 40) ** 2;
+              let level = 0;
+              if (e < 0.18) {
+                level = 4;
+              } else if (e < 0.4) {
+                level = 3;
+              } else if (e < 0.7) {
+                level = 2;
+              } else if (e < 1) {
+                level = (x + y) % 2 === 0 ? 1 : 0;
+              }
+              if (level) {
+                px(g, x, y, 1, 1, rgba(T.lamp, 0.028 * level));
+              }
+            }
+          }
+        }
+
+        const SKY_NIGHT = [1, 2, 3, 4, 5, 6].map((i) => art(`sky-${i}`));
+        const SKY_DAWN = [1, 2, 3, 4, 5, 6].map((i) => art(`dawn-${i}`));
+        const STARS = [
+          [36, 24], [44, 31], [52, 22], [63, 28], [71, 36], [88, 25], [96, 40], [104, 23],
+          [112, 33], [121, 27], [127, 44], [58, 45], [40, 50], [118, 52], [84, 48], [67, 23],
+        ];
+        const FAR = [[30, 14, 22], [46, 10, 30], [58, 12, 25], [72, 9, 34], [83, 14, 27], [98, 10, 31], [110, 12, 24], [122, 9, 29]];
+        const NEAR = [
+          [30, 8, 14], [38, 6, 20], [44, 10, 11], [54, 7, 24], [61, 9, 16], [70, 5, 28], [75, 10, 13],
+          [85, 8, 19], [93, 6, 9], [99, 11, 22], [110, 7, 15], [117, 9, 26], [126, 5, 12],
+        ];
+
+        function drawSky(m, t, dawn) {
+          const edges = [20, 33, 46, 59, 72, 86, 100];
+          const bands = SKY_NIGHT.map((c, i) => mix(c, SKY_DAWN[i], dawn));
+          for (let i = 0; i < 6; i++) {
+            px(ctx, 30, edges[i], 101, edges[i + 1] - edges[i], bands[i]);
+          }
+          for (let i = 1; i < 6; i++) {
+            for (let x = 30; x < 131; x += 2) {
+              px(ctx, x + (i % 2), edges[i], 1, 1, bands[i - 1]);
+            }
+          }
+          // stars fade as the sky lightens
+          STARS.forEach(([x, y], i) => {
+            const tw = 0.5 + 0.5 * Math.sin(t / 700 + i * 1.7);
+            const level = Math.round(tw * 2) / 2;
+            const a = (1 - dawn) * (0.35 + 0.65 * level);
+            if (a <= 0.05) {
+              return;
+            }
+            px(ctx, x, y, 1, 1, rgba(art("star"), a));
+            if (level === 1 && i % 3 === 0) {
+              px(ctx, x - 1, y, 3, 1, rgba(art("star-dim"), a));
+              px(ctx, x, y - 1, 1, 3, rgba(art("star-dim"), a));
+              px(ctx, x, y, 1, 1, rgba(art("star"), a));
+            }
+          });
+          // the moon sinks across the night
+          const q = Math.max(0, Math.min(1, (m - 30) / 394));
+          const mx = Math.round(46 + q * 66);
+          const my = Math.round(26 + q * 34);
+          ctx.globalAlpha = 1 - dawn * 0.45;
+          sprite(ctx, MOON, { o: art("moon"), c: art("moon-shade") }, mx, my);
+          ctx.globalAlpha = 1;
+          // skyline, with windows going dark through the night
+          const far = mix(art("city-far"), art("city-dawn"), dawn * 0.9);
+          const near = mix(art("city-near"), art("city-dawn"), dawn * 0.6);
+          FAR.forEach(([x, w, h]) => px(ctx, x, 100 - h, w, h, far));
+          NEAR.forEach(([x, w, h]) => {
+            px(ctx, x, 100 - h, w, h, near);
+            for (let wy = 100 - h + 3; wy < 98; wy += 3) {
+              for (let wx = x + 1; wx < x + w - 1; wx += 2) {
+                const h1 = hash(wx, wy);
+                const off = 40 + hash(wy, wx) * 420;
+                if (h1 < 0.32 && m < off) {
+                  px(ctx, wx, wy, 1, 1, rgba(art("lit"), 0.85 - dawn * 0.5));
+                }
+              }
+            }
+          });
+        }
+
+        function drawMoonlight(dawn) {
+          const a = 0.07 * (1 - dawn);
+          if (a <= 0) {
+            return;
+          }
+          const color = rgba(art("star"), a);
+          for (let y = 148; y < H; y++) {
+            const off = Math.round((y - 148) * 0.75);
+            const x0 = 34 + off;
+            const x1 = 126 + off;
+            for (let x = x0; x <= x1; x++) {
+              const local = x - off;
+              if (local >= 78 && local <= 81) {
+                continue;
+              }
+              const edge = x - x0 < 2 || x1 - x < 2;
+              if (edge && (x + y) % 2) {
+                continue;
+              }
+              px(ctx, x, y, 1, 1, color);
+            }
+          }
+        }
+
+        function drawClockHands(m) {
+          const cx = 174;
+          const cy = 38;
+          const ma = ((m % 60) / 60) * Math.PI * 2;
+          const ha = (((m / 60) % 12) / 12) * Math.PI * 2;
+          line(ctx, cx, cy, Math.round(cx + Math.sin(ha) * 4.6), Math.round(cy - Math.cos(ha) * 4.6), art("clock-hand"));
+          line(ctx, cx, cy, Math.round(cx + Math.sin(ma) * 7.2), Math.round(cy - Math.cos(ma) * 7.2), mix(art("clock-hand"), T.lamp, 0.3));
+          px(ctx, cx, cy, 1, 1, T.lamp);
+        }
+
+        function screenState(m) {
+          const run = currentRun(m);
+          if (!run) {
+            return { run: null, level: 0.12 };
+          }
+          const status = runStatus(run, m);
+          if (status.label === "succeeded") {
+            return { run, level: 0.3, status };
+          }
+          if (status.label === "awaiting") {
+            return { run, level: 0.55, status };
+          }
+          return { run, level: 1, status };
+        }
+
+        const NODE_COLORS = () => ({
+          pending: art("node-idle"),
+          ok: mix(T.ok, art("screen-on"), 0.15),
+          failed: T.bad,
+          waiting: T.warn,
+          running: T.lamp,
+        });
+
+        function drawLaptop(m, t, state) {
+          // lid and base
+          px(ctx, 200, 70, 57, 38, art("laptop"));
+          px(ctx, 200, 70, 57, 1, art("laptop-edge"));
+          px(ctx, 228, 71, 1, 1, art("laptop-edge"));
+          px(ctx, 194, 108, 69, 1, art("laptop-top"));
+          px(ctx, 194, 109, 69, 2, art("laptop-base"));
+          px(ctx, 194, 111, 69, 1, art("laptop"));
+          px(ctx, 222, 110, 13, 1, art("laptop"));
+          // screen
+          const base = mix(art("screen-off"), art("screen-on"), Math.min(1, state.level * 1.2));
+          px(ctx, 203, 73, 51, 33, base);
+          if (!state.run) {
+            sprite(ctx, MARK, { o: mix(art("screen-off"), T.lamp, 0.3) }, 222, 86);
+            if (Math.floor(t / 600) % 2 === 0) {
+              px(ctx, 207, 101, 2, 1, mix(art("screen-off"), T.lamp, 0.5));
+            }
+            return;
+          }
+          const run = state.run;
+          const colors = NODE_COLORS();
+          const statusColor =
+            state.status.label === "succeeded" ? colors.ok : state.status.label === "running" ? T.lamp : T.warn;
+          px(ctx, 206, 76, 2, 2, statusColor);
+          px(ctx, 210, 76, Math.round(run.slug.length * 1.4), 1, mix(base, "#e7e8f1", 0.55));
+          px(ctx, 210, 78, 12, 1, mix(base, "#e7e8f1", 0.25));
+          const n = run.nodes;
+          const total = n * 7 + (n - 1) * 4;
+          const x0 = 229 - Math.floor(total / 2);
+          const y0 = 87;
+          for (let i = 0; i < n; i++) {
+            const x = x0 + i * 11;
+            const s = nodeState(run, i, m);
+            if (i < n - 1) {
+              const done = s === "ok";
+              px(ctx, x + 7, y0 + 2, 4, 1, done ? colors.ok : colors.pending);
+            }
+            let fill = colors[s] || colors.pending;
+            if (s === "running" && Math.floor(t / 260) % 2) {
+              fill = mix(T.lamp, base, 0.45);
+            }
+            if (s === "failed" && Math.floor(t / 200) % 2) {
+              fill = mix(T.bad, base, 0.4);
+            }
+            if (s === "waiting") {
+              fill = mix(T.warn, base, 0.35 - 0.35 * Math.sin(t / 380));
+            }
+            px(ctx, x, y0, 7, 5, fill);
+            px(ctx, x, y0 + 5, 7, 1, mix(fill, base, 0.6));
+            // a retry draws a small loop over the node
+            const retried = run.steps.some((st) => st.node === i && st.attempt && m >= st.s);
+            if (retried) {
+              px(ctx, x + 1, y0 - 3, 1, 2, T.warn);
+              px(ctx, x + 1, y0 - 3, 5, 1, T.warn);
+              px(ctx, x + 5, y0 - 3, 1, 2, T.warn);
+            }
+          }
+          // the last log lines as short dashes
+          const seen = EVENTS.filter((e) => e.m <= m && e.m >= run.at).slice(-3);
+          const tones = { ok: colors.ok, bad: T.bad, warn: T.warn, info: mix(base, "#e7e8f1", 0.35) };
+          seen.forEach((e, i) => {
+            const len = Math.min(40, 8 + e.text.length);
+            px(ctx, 207, 97 + i * 2, Math.round(len * 0.9), 1, rgba(tones[e.tone], 0.85));
+          });
+        }
+
+        function drawCat(t, still) {
+          const map = {
+            a: art("cat-light"),
+            b: art("cat"),
+            c: art("cat-shade"),
+            d: art("cat-line"),
+            p: art("cat-nose"),
+          };
+          const x = 94;
+          const y = 92;
+          sprite(ctx, CAT, map, x, y);
+          const inhale = still ? false : Math.sin(t / 900) > 0.1;
+          if (inhale) {
+            px(ctx, x + 13, y, 6, 1, map.a);
+            px(ctx, x + 12, y + 1, 1, 1, map.a);
+            px(ctx, x + 19, y + 1, 1, 1, map.a);
+          }
+          if (still) {
+            return;
+          }
+          // a z drifts up every few seconds
+          const cycle = (t % 3200) / 3200;
+          if (cycle < 0.7) {
+            const p = cycle / 0.7;
+            const zx = Math.round(x + 3 + p * 6);
+            const zy = Math.round(y - 3 - p * 12);
+            ctx.globalAlpha = p < 0.7 ? 0.8 : 0.8 * (1 - (p - 0.7) / 0.3);
+            sprite(ctx, ZED, { o: art("cat-light") }, zx, zy);
+            ctx.globalAlpha = 1;
+          }
+        }
+
+        // HUD
+        const clockEl = document.getElementById("clock");
+        const schedEl = document.getElementById("sched");
+        const logEl = document.getElementById("log");
+        const nextEl = document.getElementById("next");
+        const bubble = document.getElementById("bubble");
+        let lastClock = "";
+        let lastSched = "";
+        let lastLog = -1;
+
+        function updateHud(m) {
+          const clock = fmt(m);
+          if (clock !== lastClock) {
+            lastClock = clock;
+            clockEl.firstChild.nodeValue = clock;
+          }
+          const rows = RUNS.map((run) => {
+            const s = runStatus(run, m);
+            return `<li><time>${fmt(run.at)}</time><b>${run.slug}</b><span class="tag ${s.tone}">${s.label}</span></li>`;
+          }).join("");
+          if (rows !== lastSched) {
+            lastSched = rows;
+            schedEl.innerHTML = rows;
+          }
+          const seen = EVENTS.filter((e) => e.m <= m);
+          if (seen.length !== lastLog) {
+            lastLog = seen.length;
+            const tail = seen.slice(-7);
+            logEl.innerHTML = tail.length
+              ? tail.map((e) => `<li class="${e.tone}"><time>${fmt(e.m)}</time><span>${e.text}</span></li>`).join("")
+              : `<li class="info"><time>${fmt(m)}</time><span>daemon idle, 3 schedules</span></li>`;
+          }
+          const upcoming = RUNS.find((r) => r.at > m);
+          const next = upcoming
+            ? `Next run <b>${fmt(upcoming.at)} ${upcoming.slug}</b>`
+            : `Next run <b>01:00 nightly-backup</b>, tomorrow`;
+          if (nextEl.innerHTML !== next) {
+            nextEl.innerHTML = next;
+          }
+          bubble.classList.toggle("on", m >= 420);
+        }
+
+        function render(m, t, fade, still) {
+          const dawn = Math.max(0, Math.min(1, (m - 370) / 50));
+          ctx.drawImage(back, 0, 0);
+          drawSky(m, t, dawn);
+          drawMoonlight(dawn);
+          ctx.drawImage(front, 0, 0);
+          const state = screenState(m);
+          let level = state.level;
+          if (state.status && state.status.label === "awaiting") {
+            level += 0.12 * Math.sin(t / 380);
+          }
+          ctx.globalAlpha = Math.max(0, Math.min(1, level));
+          ctx.drawImage(glow, 0, 0);
+          ctx.globalAlpha = 1;
+          drawLaptop(m, t, state);
+          drawClockHands(m);
+          drawCat(t, still);
+          if (dawn > 0) {
+            ctx.fillStyle = `rgba(${art("dawn-tint")},${0.07 * dawn})`;
+            ctx.fillRect(0, 0, W, H);
+          }
+          if (fade > 0) {
+            ctx.fillStyle = rgba(T.page, fade);
+            ctx.fillRect(0, 0, W, H);
+          }
+          updateHud(m);
+        }
+
+        drawBack();
+        drawFront();
+        drawGlow();
+
+        // Size the canvas to whole multiples of 320x180 where the space allows.
+        const stage = document.getElementById("stage");
+        const frame = document.getElementById("frame");
+        function fit() {
+          const width = stage.clientWidth;
+          const u = 6;
+          const maxH = Math.max(340, innerHeight - 250);
+          const wideRaw = Math.min((width - 340 - 24 - u) / W, maxH / H);
+          const stackRaw = Math.min((width - u) / W, Math.max(maxH, 540) / H);
+          const wide = width >= 1000 && Math.floor(wideRaw) >= Math.max(2, Math.floor(stackRaw));
+          let s;
+          if (wide) {
+            s = Math.floor(wideRaw);
+          } else {
+            s = stackRaw >= 2 ? Math.floor(stackRaw) : stackRaw;
+          }
+          stage.classList.toggle("wide", wide);
+          frame.style.width = `${W * s}px`;
+          frame.style.height = `${H * s}px`;
+          stage.style.setProperty("--scene-w", `${W * s + u}px`);
+          stage.style.setProperty("--scene-h", `${H * s + u}px`);
+        }
+        fit();
+        addEventListener("resize", fit);
+
+        const params = new URLSearchParams(location.search);
+        const frozen = params.get("t");
+        const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        let fixed = null;
+        if (frozen && /^\d{1,2}:\d{2}$/.test(frozen)) {
+          const [h, mm] = frozen.split(":").map(Number);
+          fixed = h * 60 + mm;
+          root.classList.add("frozen");
+        } else if (reduce) {
+          fixed = 183;
+        }
+
+        if (reduce) {
+          const draw = () => render(fixed, 0, 0, true);
+          draw();
+          addEventListener("resize", draw);
+        } else {
+          const start = performance.now();
+          let lastFrame = 0;
+          const tick = (now) => {
+            requestAnimationFrame(tick);
+            // Pixel art reads better at a low frame rate, and it costs less.
+            if (now - lastFrame < 66) {
+              return;
+            }
+            lastFrame = now;
+            const t = now - start;
+            const loopT = t % LOOP;
+            let fade = 0;
+            if (fixed === null) {
+              if (loopT > LOOP - 500) {
+                fade = (loopT - (LOOP - 500)) / 500;
+              } else if (loopT < 400) {
+                fade = 1 - loopT / 400;
+              }
+            }
+            render(fixed ?? minuteAt(t), t, Math.round(fade * 4) / 4, false);
+          };
+          requestAnimationFrame(tick);
+        }
+
+        // Copy buttons
+        document.querySelectorAll("[data-copy]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            try {
+              await navigator.clipboard.writeText(button.dataset.copy);
+              button.textContent = "Copied";
+            } catch {
+              button.textContent = "Select and copy";
+            }
+            setTimeout(() => {
+              button.textContent = "Copy";
+            }, 1600);
+          });
+        });
+
+        // Respond in the morning report: the run moves on and finishes.
+        const respond = document.getElementById("respond");
+        const pill = document.getElementById("digest-pill");
+        respond.addEventListener("click", () => {
+          respond.disabled = true;
+          respond.textContent = "Approved";
+          pill.className = "pill tone-blue";
+          pill.textContent = "Running";
+          setTimeout(() => {
+            pill.className = "pill tone-ok";
+            pill.textContent = "Succeeded";
+            respond.textContent = "Sent";
+          }, 1400);
+        });
+      })();
+    </script>
+  </body>
+</html>
