@@ -19,6 +19,9 @@ export const DAEMON_STOP_WAIT_MS = 90_000;
 
 const DEFAULT_START_MS = 15_000;
 
+/** How long a daemon that no longer answers may take to withdraw its discovery. */
+const WITHDRAW_GRACE_MS = 5_000;
+
 type DaemonRecord = NonNullable<ReturnType<typeof readDaemonFile>>;
 
 const discovered = (home: string) =>
@@ -74,6 +77,18 @@ const answersAsDaemon = (record: DaemonRecord) =>
   }).pipe(Effect.orElseSucceed(() => false));
 
 /**
+ * True once the record is withdrawn or replaced. A daemon told to stop drops its connections a few
+ * milliseconds before it withdraws discovery, and a service manager returns within that gap.
+ */
+const withdrawn = (home: string, record: DaemonRecord, waitMs: number) =>
+  poll(
+    Math.min(WITHDRAW_GRACE_MS, waitMs),
+    Effect.map(discovered(home), (current) =>
+      current?.token === record.token ? undefined : (true as const),
+    ),
+  ).pipe(Effect.map((result) => result ?? false));
+
+/**
  * Waits until no stopping daemon holds this home: the lock is free, or a daemon other than the
  * stopped ones has published discovery. A holder without discovery is still draining, or is between
  * removing its lock marker and releasing the OS lock, so it is waited for too.
@@ -124,7 +139,7 @@ type StopOptions = {
 /**
  * Signals the daemon discovery names for this home and waits until it releases the home lock.
  * Discovery is not enough, because a daemon withdraws it before its bounded drain. Returns the
- * stopped PID, or undefined when none was running.
+ * stopped PID, or undefined when none was running or it was already stopping.
  */
 export const stopDiscoveredDaemon = (
   home: string,
@@ -138,6 +153,11 @@ export const stopDiscoveredDaemon = (
     }
 
     if (!(yield* answersAsDaemon(running))) {
+      // It is already stopping. The caller waits for the lock, or for a replacement to publish.
+      if (yield* withdrawn(home, running, waitMs)) {
+        return undefined;
+      }
+
       return yield* Effect.fail(
         new DaemonControlError({
           message: `Discovery names PID ${running.pid}, but no daemon answered for this home on port ${running.port}, so Loopy will not signal that process. Wait for a starting daemon to publish, or stop the old one, then rerun ${retry}.`,
