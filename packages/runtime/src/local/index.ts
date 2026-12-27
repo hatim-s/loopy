@@ -4,7 +4,9 @@ export { rollbackCatalog } from "./catalog-journal";
 
 export { migrateCatalog } from "./catalog-migration";
 
-export { LocalDaemonError, localDaemon, runLocalDaemon } from "./daemon";
+export { localDaemon, runLocalDaemon } from "./daemon";
+
+export { LocalDaemonError } from "./daemon/error";
 
 export { daemonUrl, readDaemonFile, writeDaemonFile } from "./daemon/file";
 
