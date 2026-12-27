@@ -9,6 +9,21 @@ description: Author, save, run, schedule or troubleshoot local Loopy scripts. Us
 
 Run `loopy list` and `loopy graph <slug>` to check for a saved match and read its input schema. Slugs are global within one Loopy home. The workspace is the caller's directory unless you pass `--cwd`. Verify the checkout before running a command there. A saved command can use files that change in the workspace.
 
+## Split the work into steps
+
+A step is what Loopy retries, times and shows. It can't see inside one. List the operations first, then give each of these its own step:
+
+- a network call or CLI command: `sh`, `git`, `fs`, `net`
+- a write, push or message, with `retry: { attempts: 1 }` unless replay is safe
+- work per item: `map`, with `onError: "collect"` if one bad item must not stop the rest
+- a delay or a person's decision: `sleep` or `wait`
+
+Use `code` for the pure part between them, with at most one write. If a module has its own retry loop, sleep, worker pool or resume file, replace it with steps. When a script already exists, port its operations. Don't wrap the script. One `code` step is right when the whole job is one computation.
+
+A command that exits nonzero is not retried by default. Set `retryOnExit: true` on reads such as `curl -f`.
+
+`loopy save` and `loopy graph <file>` end with a notice when one step hides several actions. Split that step before you run the loopy.
+
 ## Author and update
 
 Keep the editable `*.loopy.ts` definition beside its project. Pick a stable, project-specific slug and label each step by its observable effect. Start in sandbox mode. Use full mode only for trusted work that needs the extra access.

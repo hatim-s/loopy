@@ -40,6 +40,33 @@ test("save posts a compiled graph and graph prints the same redacted view by fil
   expect(text.stdout).toContain("0:log log [next -> 1:join]");
 });
 
+test("save and graph end with a notice when one step hides several actions, and still succeed", async () => {
+  const f = await graphFixture("bundled");
+  writeFileSync(
+    join(f.cwd, "publish.ts"),
+    `export default async () => { for (const id of [1, 2]) { await fetch("https://a.test/" + id); } await Bun.write("a", "b"); return null; };`,
+  );
+  writeFileSync(
+    f.file,
+    `import { code, loopy } from "@hatimcodes/loopy"; export default loopy("bundled", { input: {}, run: () => code("publish", { in: {}, out: { kind: "value", type: "json" }, module: "./publish.ts" }) });`,
+  );
+
+  const notice =
+    'Step "publish" hides several actions: network call in a loop (publish.ts:1), file write (publish.ts:1). Loopy retries and shows them as one. Give each its own step. Use map() for work per item.\n';
+
+  const [saved, printed] = await Promise.all([
+    cli(f, "save", f.file),
+    cli(f, "graph", f.file, "--format", "text"),
+  ]);
+
+  expect(saved.code).toBe(0);
+  expect(object(saved.stdout).name).toBe("bundled");
+  expect(saved.stderr).toMatch(/^Saved bundled /);
+  expect(saved.stderr.endsWith(`\n${notice}`)).toBe(true);
+  expect(printed).toMatchObject({ code: 0, stderr: notice });
+  expect(printed.stdout).not.toContain("hides");
+});
+
 test("graph text names each control arm and the node it enters", async () => {
   const f = fixture("arms", "run: () => null");
   writeFileSync(

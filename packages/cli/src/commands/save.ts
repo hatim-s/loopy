@@ -5,6 +5,7 @@ import { request } from "../client";
 import { defineCommand } from "../command";
 import { compileFile } from "../compile";
 import { printJson, report } from "../output";
+import { stepNoticeLines } from "../step-notices";
 
 const REVISION_PREFIX = 8;
 
@@ -66,5 +67,6 @@ export const save = defineCommand({
 
       printJson(saved);
       saveHints(compiled.graph, compiled.revision).forEach(report);
+      stepNoticeLines(compiled.notices).forEach(report);
     }),
 });
