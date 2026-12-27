@@ -13,6 +13,7 @@ import {
 } from "./errors";
 import { evaluate } from "./evaluate";
 import { restrict } from "./restrict";
+import { stepNotices } from "./step-notices";
 import type { CompileResult } from "./types";
 
 export const compile = (path: string): Effect.Effect<CompileResult, CompilationError> =>
@@ -36,6 +37,8 @@ export const compile = (path: string): Effect.Effect<CompileResult, CompilationE
         bundles,
         revision: compiledRevision,
         sourceArtifact: captureSource(graph, compiledRevision, modules),
+        // Advice must not block a save, so a module the scan cannot handle yields none.
+        notices: yield* stepNotices(graph, file).pipe(Effect.catchCause(() => Effect.succeed([]))),
       } satisfies CompileResult;
     }),
     resolve(path),

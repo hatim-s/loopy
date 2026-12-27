@@ -6,7 +6,8 @@ import { request } from "../client";
 import { defineCommand } from "../command";
 import { compileFile } from "../compile";
 import { CliError, cliIO } from "../errors";
-import { printJson, printLine } from "../output";
+import { printJson, printLine, report } from "../output";
+import { stepNoticeLines } from "../step-notices";
 
 function text(graph: GraphView) {
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -52,12 +53,14 @@ export const graph = defineCommand({
     Effect.gen(function* () {
       const [target] = cli.args;
       let view: GraphView;
+      let notices: string[] = [];
 
       const file = resolve(cli.cwd, target);
 
       if (yield* cliIO(() => Bun.file(file).exists())) {
         const compiled = yield* compileFile(cli.cwd, target);
         view = graphView(compiled.graph);
+        notices = stepNoticeLines(compiled.notices);
       } else if (looksLikePath(target)) {
         return yield* new CliError({
           message: `File not found: ${file}. Check the path, or pass a saved loopy's name.`,
@@ -74,5 +77,7 @@ export const graph = defineCommand({
       } else {
         printJson(view);
       }
+
+      notices.forEach(report);
     }),
 });

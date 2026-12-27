@@ -1,6 +1,7 @@
 import type { PutLoopyBody, SourceArtifact } from "@loopy/contract";
 import type { DiagnosticCode, Graph } from "@loopy/core";
 import type { CallSyntax } from "@loopy/sdk/graph-host";
+import type { StepNotice } from "./step-notices";
 
 /** The only module specifier that binds trusted builder calls in author source. */
 export const SDK_SPECIFIER = "@hatimcodes/loopy";
@@ -50,6 +51,7 @@ export type CompileResult =
       bundles: Bundle[];
       revision: string;
       sourceArtifact: SourceArtifact;
+      notices: StepNotice[];
     }
   | { ok: false; diagnostics: CompilerDiagnostic[] };
 

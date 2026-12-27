@@ -58,6 +58,8 @@ Besides `input` and `run`, a definition may set `description`, `mode`, `secrets`
 
 Every step gets 3 attempts by default. Loopy retries a step after an execution failure such as a timeout, with backoff that starts at one second and caps at a minute. A command that exits nonzero fails without a retry unless you set `retry: { retryOnExit: true }`. A step that timed out may have finished its side effect, so set `retry: { attempts: 1 }` on writes that are unsafe to repeat, such as a push, a deploy or a sent message. Set `timeout: "10m"` on slow steps.
 
+Loopy retries, times and shows whole steps, so give each network call, command and write its own step, and use `map` for work per item. `loopy save` and `loopy graph <file>` end with a notice on stderr when one `code` module does several of these, or when one script file does all of a loopy's work. The notice never blocks a save.
+
 To call another CLI with typed flags, generate a command module from its help output with `loopy types <cli> [subcommand...] --out <file.ts>`, for example `loopy types codex exec --out codex.ts`. The file exports a `defineCommand` descriptor. Import it into a definition and call it as a step, as [review](examples/review.loopy.ts) does with [codex.ts](examples/codex.ts). Pass `--name` to choose the exported identifier. Edit the generated file when the help output misses a flag.
 
 To try a change without touching your saved workflows and runs, pass `--home <dir>` or set `LOOPY_HOME` to a throwaway directory. Each home has its own daemon, catalog, secrets and SQLite database.
