@@ -38,8 +38,6 @@ if (mode === "late") {
   await Bun.sleep(500);
 }
 
-writeDaemonFile(home, { pid: process.pid, port: server.port ?? 0, token, startedAt });
-
 process.on("SIGTERM", async () => {
   if (mode === "ignore-term") {
     return;
@@ -47,7 +45,7 @@ process.on("SIGTERM", async () => {
 
   if (mode === "deaf") {
     await server.stop(true);
-    await Bun.sleep(500);
+    await Bun.sleep(1_000);
   }
 
   removeDaemonFile(home, token);
@@ -60,5 +58,8 @@ process.on("SIGTERM", async () => {
     mode === "drain" ? 500 : 0,
   );
 });
+
+// Published last, as in the real daemon, so a signal sent on sight of it always finds the handler.
+writeDaemonFile(home, { pid: process.pid, port: server.port ?? 0, token, startedAt });
 
 setInterval(() => {}, 1000);

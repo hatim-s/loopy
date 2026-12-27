@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { readDaemonFile } from "../src/local";
@@ -50,9 +51,9 @@ test("stop signals a daemon from an older version and waits until it releases th
 test("stop waits for a daemon that holds the lock before it publishes, then stops it", async () => {
   const home = qualityTestRoot("handover-starting");
   const child = spawnOwner(home, "late");
-  await until("the starting daemon's lock", () =>
-    probePidLock(join(home, "daemon.lock")).kind === "held" ? true : undefined,
-  );
+  // Probing would take the OS lock for a moment and could refuse the starting daemon. The marker
+  // appears only once the daemon holds that lock.
+  await until("the starting daemon's lock marker", () => existsSync(join(home, "daemon.lock")));
   expect(readDaemonFile(home)).toBeUndefined();
 
   expect(await Effect.runPromise(stopDaemon(home, retry))).toEqual({
