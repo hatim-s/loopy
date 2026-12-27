@@ -63,6 +63,27 @@ test("stop waits for a daemon that holds the lock before it publishes, then stop
   expect(probePidLock(join(home, "daemon.lock")).kind).toBe("free");
 });
 
+test("stop waits out a daemon that stopped answering before it withdrew discovery", async () => {
+  const home = qualityTestRoot("handover-deaf");
+  const { child, record } = await publishedOwner(home, "deaf");
+  // A service manager signals the daemon and returns before it has shut down.
+  child.kill("SIGTERM");
+  await until("the closed listener", () =>
+    fetch(`http://127.0.0.1:${record.port}`).then(
+      () => undefined,
+      () => true,
+    ),
+  );
+  expect(readDaemonFile(home)?.pid).toBe(child.pid);
+
+  expect(await Effect.runPromise(stopDaemon(home, retry))).toEqual({
+    pid: child.pid,
+    service: false,
+  });
+  expect(await child.exited).toBe(0);
+  expect(probePidLock(join(home, "daemon.lock")).kind).toBe("free");
+});
+
 test("stop refuses to continue when the running daemon outlives the bounded wait", async () => {
   const home = qualityTestRoot("handover-stuck");
   const { record } = await publishedOwner(home, "ignore-term");
@@ -99,7 +120,11 @@ test("stop will not signal a reused PID that a crashed daemon's records still na
   });
 
   expect(readDaemonFile(home)?.pid).toBe(bystander.pid);
-  const error = await Effect.runPromise(Effect.flip(stopDiscoveredDaemon(home, { retry })));
+
+  const error = await Effect.runPromise(
+    Effect.flip(stopDiscoveredDaemon(home, { retry, waitMs: 300 })),
+  );
+
   expect(error.message).toStartWith(`Discovery names PID ${bystander.pid}, but no daemon answered`);
   expect(bystander.exitCode).toBeNull();
 });
