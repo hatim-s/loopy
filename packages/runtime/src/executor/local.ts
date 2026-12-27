@@ -7,6 +7,7 @@ import {
   ExecutorError,
   isCancelRequest,
   type PublishAttemptLogs,
+  type SecretDeclaration,
   specBundles,
 } from "@loopy/core";
 import { Duration, Effect } from "effect";
@@ -19,7 +20,7 @@ import { LIVE_WORKER } from "./worker-snapshot";
 
 type Options = Pick<WorkerOptions, "home" | "workspace" | "mode"> & {
   bundlePath: (hash: string) => string;
-  secrets: readonly string[];
+  secrets: readonly SecretDeclaration[];
   secretStore?: Pick<SecretStore, "values">;
   /** The worker file to spawn. A daemon passes its startup snapshot; others run the live module. */
   worker?: string;

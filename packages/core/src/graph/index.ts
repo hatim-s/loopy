@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import { counter, struct } from "../codec";
 import { nodeSchema } from "./nodes";
+import { secretDeclarationSchema } from "./secrets";
 import { graphRecord, nodeIdSchema, recordSpecSchema, refSchema } from "./values";
 
 export { arms } from "./context";
@@ -12,6 +13,8 @@ export * from "./node-id";
 export * from "./node-run";
 
 export * from "./nodes";
+
+export { type SecretBinding, type SecretDeclaration, secretBinding } from "./secrets";
 
 export * from "./values";
 
@@ -64,7 +67,7 @@ export const DEFAULT_TIME_ZONE = "UTC";
 export const graphMetaSchema = struct({
   description: Schema.NullOr(Schema.String),
   schedule: Schema.NullOr(struct({ cron: Schema.String, tz: Schema.String })),
-  secrets: Schema.Array(Schema.String).pipe(Schema.mutable),
+  secrets: Schema.Array(secretDeclarationSchema).pipe(Schema.mutable),
   mode: Schema.Literals(EXECUTION_MODES),
   scope: Schema.Literals(LOOPY_SCOPES),
 });
@@ -82,7 +85,10 @@ export const authorMetaSchema = Schema.Struct({
     ),
     null,
   ),
-  secrets: withDefault(Schema.Array(Schema.String), []),
+  secrets: withDefault(
+    Schema.Union([Schema.Array(Schema.String), Schema.Record(Schema.String, Schema.String)]),
+    [],
+  ),
   mode: withDefault(Schema.Literals(EXECUTION_MODES), "sandbox"),
   scope: withDefault(Schema.Literals(LOOPY_SCOPES), "project"),
 });

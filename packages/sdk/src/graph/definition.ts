@@ -3,13 +3,16 @@ import {
   FIELD_TYPES,
   inputValidationIssue,
   inputValidationSchema,
+  isRecord,
   type RecordSpec,
+  type SecretDeclaration,
+  validateEnvironmentName,
   validateSchedule,
   validateSecretName,
   validateSlug,
 } from "@loopy/core";
 import { Result, Schema, SchemaIssue } from "effect";
-import type { LoopyDefinition } from "./loopy";
+import type { AuthorSecrets, LoopyDefinition } from "./loopy";
 
 const definitionFields = {
   ...authorMetaSchema.fields,
@@ -25,6 +28,22 @@ const decodeDefinition = Schema.decodeUnknownResult(definitionSchema, {
   onExcessProperty: "error",
 });
 
+/** Same-name bindings stay plain names, so both author forms compile to one graph and revision. */
+function secretDeclarations(secrets: AuthorSecrets): SecretDeclaration[] {
+  if (!isRecord(secrets)) {
+    secrets.forEach(validateSecretName);
+
+    return [...secrets];
+  }
+
+  return Object.entries(secrets).map(([env, secret]) => {
+    validateEnvironmentName(env);
+    validateSecretName(secret);
+
+    return env === secret ? secret : { env, secret };
+  });
+}
+
 const formatIssue = SchemaIssue.makeFormatterDefault();
 
 // BOUNDARY: JavaScript author definitions need validation before their metadata enters a graph.
@@ -37,7 +56,6 @@ export function parseDefinition(name: string, value: unknown) {
   }
 
   const { input, inputValidation, description, schedule, secrets, mode, scope } = decoded.success;
-  secrets.forEach(validateSecretName);
 
   if (schedule !== null) {
     validateSchedule(schedule);
@@ -52,6 +70,6 @@ export function parseDefinition(name: string, value: unknown) {
   return {
     input,
     inputValidation,
-    meta: { description, schedule, secrets: [...secrets], mode, scope },
+    meta: { description, schedule, secrets: secretDeclarations(secrets), mode, scope },
   };
 }

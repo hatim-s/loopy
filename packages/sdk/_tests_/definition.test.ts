@@ -57,6 +57,28 @@ test("normalized graph metadata and schema do not retain caller-owned arrays or 
   expect(graph.input).toEqual(input);
 });
 
+test("a secrets map binds environment variables to stored names", () => {
+  const graph = loopy("test", {
+    input: {},
+    secrets: { OPENAI_API_KEY: "openai-personal", GH_TOKEN: "GH_TOKEN" },
+    run: () => null,
+  });
+
+  expect(graph.meta.secrets).toEqual([
+    { env: "OPENAI_API_KEY", secret: "openai-personal" },
+    "GH_TOKEN",
+  ]);
+  expect(loopy("test", { input: {}, secrets: { A: "A" }, run: () => null })).toEqual(
+    loopy("test", { input: {}, secrets: ["A"], run: () => null }),
+  );
+  expect(() =>
+    loopy("test", { input: {}, secrets: { "openai-key": "OPENAI" }, run: () => null }),
+  ).toThrow("Environment variable 'openai-key' is invalid.");
+  expect(() =>
+    loopy("test", { input: {}, secrets: { OPENAI_API_KEY: "open ai" }, run: () => null }),
+  ).toThrow("Secret names must contain");
+});
+
 for (const cron of ["* * * *", "60 * * * *", "*/0 * * * *", "0 0 * wat *"]) {
   test(`graph definition rejects invalid cron ${cron}`, () => {
     expect(() => loopy("test", { input: {}, schedule: { cron }, run: () => null })).toThrow(

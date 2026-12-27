@@ -5,6 +5,8 @@ const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,79}$/;
 
 const SECRET_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
 
+const ENVIRONMENT_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+
 export function validateSlug(slug: string): void {
   if (!SLUG_PATTERN.test(slug)) {
     throw new Error(
@@ -19,6 +21,19 @@ const SECRET_NAME_MESSAGE =
 export function validateSecretName(name: string): void {
   if (!SECRET_NAME_PATTERN.test(name)) {
     throw new Error(SECRET_NAME_MESSAGE);
+  }
+}
+
+export const environmentNameSchema = Schema.String.check(
+  Schema.isPattern(ENVIRONMENT_NAME_PATTERN),
+);
+
+/** A shell can expand every accepted name, so any step can read a bound secret as $NAME. */
+export function validateEnvironmentName(name: string): void {
+  if (!ENVIRONMENT_NAME_PATTERN.test(name)) {
+    throw new Error(
+      `Environment variable '${name}' is invalid. Use letters, numbers, or underscores, starting with a letter or underscore.`,
+    );
   }
 }
 

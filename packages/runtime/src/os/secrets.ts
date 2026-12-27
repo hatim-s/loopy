@@ -1,6 +1,12 @@
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { SecretError, setOwnProperty, validateSecretName } from "@loopy/core";
+import {
+  type SecretDeclaration,
+  SecretError,
+  secretBinding,
+  setOwnProperty,
+  validateSecretName,
+} from "@loopy/core";
 import { Effect } from "effect";
 import { acquireFileLock } from "./file-lock";
 import { writeFileAtomically } from "./fs";
@@ -134,8 +140,11 @@ export class SecretStore {
     }));
   }
 
-  values(names: readonly string[]): Effect.Effect<Record<string, string>, SecretError> {
-    if (names.length === 0) {
+  /** The declared secrets, each keyed by the environment variable it binds to. */
+  values(
+    declared: readonly SecretDeclaration[],
+  ): Effect.Effect<Record<string, string>, SecretError> {
+    if (declared.length === 0) {
       return Effect.succeed({});
     }
 
@@ -145,14 +154,14 @@ export class SecretStore {
           try: () => {
             const selected: Record<string, string> = {};
 
-            for (const name of names) {
-              const value = Object.hasOwn(snapshot, name) ? snapshot[name] : undefined;
+            for (const { env, secret } of declared.map(secretBinding)) {
+              const value = Object.hasOwn(snapshot, secret) ? snapshot[secret] : undefined;
 
               if (value === undefined) {
-                throw new Error(`No stored secret '${name}'. Use loopy secrets set ${name}.`);
+                throw new Error(`No stored secret '${secret}'. Run loopy secret add ${secret}.`);
               }
 
-              setOwnProperty(selected, name, value);
+              setOwnProperty(selected, env, value);
             }
 
             return selected;
@@ -211,7 +220,9 @@ export class SecretStore {
                 throw new SecretError({
                   operation: "import",
                   reason: "conflict",
-                  cause: new Error(`Secret '${name}' is already stored. Retry with --replace.`),
+                  cause: new Error(
+                    `Secret '${name}' is already stored. Replace it with loopy secret set ${name}, or pass --replace to an import.`,
+                  ),
                 });
               }
 

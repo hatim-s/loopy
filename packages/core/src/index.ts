@@ -52,6 +52,7 @@ export * from "./model";
 export {
   MAX_SECRET_VALUE_BYTES,
   secretValueSchema,
+  validateEnvironmentName,
   validateSecretName,
   validateSlug,
 } from "./names";

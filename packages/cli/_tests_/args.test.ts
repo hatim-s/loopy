@@ -124,8 +124,8 @@ test("ambiguous, incomplete or unknown arguments fail before execution", () => {
       "Choose a daemon action. Use loopy daemon run, install, uninstall, status, stop or restart.",
     ],
     [
-      ["secrets", "rotate"],
-      "Unknown secrets action 'rotate'. Use loopy secrets set, import, list, status or remove.",
+      ["secret", "rotate"],
+      "Unknown secret action 'rotate'. Use loopy secret add, set, delete, import, list or status.",
     ],
   ] as const) {
     expect(failure([...args])).toStartWith(message);
@@ -163,7 +163,7 @@ test("CLI argument failures report their message", async () => {
   for (const [argv, message] of [
     [["unknown-command"], "Unknown command 'unknown-command'."],
     [["types", "bun"], "--out is required."],
-    [["secrets", "remove"], "Secret name is required. Run loopy secrets remove --help for usage."],
+    [["secret", "delete"], "Secret name is required. Run loopy secret delete --help for usage."],
   ] as const) {
     expect((await Effect.runPromise(Effect.flip(main([...argv])))).message).toStartWith(message);
   }

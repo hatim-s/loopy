@@ -70,7 +70,7 @@ test("oversized endless secret input releases stdin and exits with a typed failu
 
   const child = spawnCli(
     { cwd: root, home: root },
-    ["secrets", "set", "FOO_TOKEN", "--stdin"],
+    ["secret", "set", "FOO_TOKEN", "--stdin"],
     producer.stdout,
   );
 
@@ -97,7 +97,7 @@ test("invalid piped secret input never appears in command output", async () => {
   ] as const;
 
   for (const [input, error] of invalid) {
-    const child = spawnCli({ cwd, home: cwd }, ["secrets", "set", "TOKEN", "--stdin"], "pipe");
+    const child = spawnCli({ cwd, home: cwd }, ["secret", "set", "TOKEN", "--stdin"], "pipe");
     child.stdin.write(input);
     child.stdin.end();
 
@@ -134,7 +134,7 @@ test("CLI stdin entry and name-only listing do not disclose values", async () =>
 
     return readDaemonFile(home);
   });
-  const child = spawnCli(place, ["secrets", "set", "orbit-cookie", "--stdin"], "pipe");
+  const child = spawnCli(place, ["secret", "set", "orbit-cookie", "--stdin"], "pipe");
   child.stdin.write("sensitive-marker\n");
   child.stdin.end();
   expect(await child.exited).toBe(0);
@@ -144,9 +144,26 @@ test("CLI stdin entry and name-only listing do not disclose values", async () =>
     "orbit-cookie": "sensitive-marker",
   });
 
-  const listed = await cli(place, "secrets", "list");
+  const add = async (value: string) => {
+    const adding = spawnCli(place, ["secret", "add", "openai-key", "--stdin"], "pipe");
+    adding.stdin.write(value);
+    adding.stdin.end();
+
+    return { code: await adding.exited, stderr: await new Response(adding.stderr).text() };
+  };
+
+  expect(await add("first-fixture-key")).toEqual({ code: 0, stderr: "" });
+  expect(await add("second-fixture-key")).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("Replace it with loopy secret set openai-key."),
+  });
+  expect(await Effect.runPromise(secretStore.values(["openai-key"]))).toEqual({
+    "openai-key": "first-fixture-key",
+  });
+
+  const listed = await cli(place, "secret", "list");
   expect(listed.code).toBe(0);
-  expect(JSON.parse(listed.stdout)).toEqual(["orbit-cookie"]);
+  expect(JSON.parse(listed.stdout)).toEqual(["openai-key", "orbit-cookie"]);
 });
 
 test("env-file import is atomic, preserves literal values and only replaces on request", async () => {
@@ -182,14 +199,14 @@ test("env-file import is atomic, preserves literal values and only replaces on r
     `# synthetic credentials\r\nexport COOKIE='${cookie}'\r\nAPI_TOKEN=rotated-fixture-token # trailing comment\r\n`,
   );
 
-  const conflict = await cli(place, "secrets", "import", "fixture.env");
+  const conflict = await cli(place, "secret", "import", "fixture.env");
   expect(conflict.code).toBe(1);
   expect(conflict.stderr).not.toContain("rotated-fixture-token");
   expect(await Effect.runPromise(secretStore.snapshot())).toEqual({
     API_TOKEN: "initial-fixture-token",
   });
 
-  const imported = await cli(place, "secrets", "import", "fixture.env", "--replace");
+  const imported = await cli(place, "secret", "import", "fixture.env", "--replace");
   expect(imported).toMatchObject({ code: 0, stderr: "" });
   expect(imported.stderr).toBe("");
   expect(JSON.parse(imported.stdout)).toEqual({ names: ["COOKIE", "API_TOKEN"] });
@@ -198,7 +215,7 @@ test("env-file import is atomic, preserves literal values and only replaces on r
     API_TOKEN: "rotated-fixture-token",
   });
 
-  const status = await cli(place, "secrets", "status");
+  const status = await cli(place, "secret", "status");
   expect(status.code).toBe(0);
   expect(JSON.parse(status.stdout)).toEqual({
     backend: expect.any(String),
@@ -206,13 +223,13 @@ test("env-file import is atomic, preserves literal values and only replaces on r
   });
 
   await Bun.write(file, "FIRST=fixture-first\nSECOND='hidden-fixture-value\n");
-  const invalid = await cli(place, "secrets", "import", "fixture.env", "--replace");
+  const invalid = await cli(place, "secret", "import", "fixture.env", "--replace");
   expect(invalid.code).toBe(1);
   expect(invalid.stderr).toContain("line 2");
   expect(invalid.stderr).not.toContain("hidden-fixture-value");
   expect(await Effect.runPromise(secretStore.list())).toEqual(["API_TOKEN", "COOKIE"]);
 
-  const removed = await cli(place, "secrets", "remove", "API_TOKEN");
+  const removed = await cli(place, "secret", "delete", "API_TOKEN");
   expect(removed.code).toBe(0);
   expect(await Effect.runPromise(secretStore.list())).toEqual(["COOKIE"]);
 });

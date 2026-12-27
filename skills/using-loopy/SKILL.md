@@ -25,7 +25,9 @@ export default loopy("project-greeting", {
 });
 ```
 
-The callback builds a graph. Use `input.get("name")` for a future value, `branch` for decisions and `code` for a separately bundled module. Pass command arguments as an array. Set `timeout` on slow steps, for example `timeout: "10m"`. Every step gets 3 attempts by default, so set `retry: { attempts: 1 }` on writes unless replay is safe. Keep secrets out of source, inputs, flags, stdin, results and log messages. Declare the names in `secrets` and use the daemon's vault.
+The callback builds a graph. Use `input.get("name")` for a future value, `branch` for decisions and `code` for a separately bundled module. Pass command arguments as an array. Set `timeout` on slow steps, for example `timeout: "10m"`. Every step gets 3 attempts by default, so set `retry: { attempts: 1 }` on writes unless replay is safe. Keep secrets out of source, inputs, flags, stdin, results and log messages. Declare them in `secrets` and use the daemon's vault.
+
+For an API key, run `loopy secret list` to see the stored names. Bind each environment variable to a stored name with `secrets: { OPENAI_API_KEY: "openai-personal" }`, or use `secrets: ["OPENAI_API_KEY"]` when both names match. A `code` module reads `process.env.OPENAI_API_KEY`. A command inherits the variable, but `$OPENAI_API_KEY` in an argument array is not expanded, so send it from a `code` module or an `sh -c` step. If a key is not stored, ask the user to run `loopy secret add <name>` in their own terminal, where the prompt hides the value. Do not ask for the value in chat or write it to a `.env` file.
 
 Compile with `loopy graph path/to/script.loopy.ts --format text`. Test a change with isolated state and a harmless input before saving from its canonical file. For isolated state, pass `--home <tmp dir>` to every command or set `LOOPY_HOME`, so the test gets its own daemon, catalog and runs. Check the side effects and returned artifact. Use `loopy save --replace` only for an intentional transfer of slug ownership.
 

@@ -254,7 +254,7 @@ test("a missing declared secret fails the step without retrying or claiming", as
     kind: "failed",
     error: {
       code: "validation",
-      message: expect.stringContaining("loopy secrets set MISSING_FIXTURE_SECRET"),
+      message: expect.stringContaining("loopy secret add MISSING_FIXTURE_SECRET"),
     },
   });
   expect(await Effect.runPromise(executor.lookup(f.key, 1))).toEqual({ kind: "none" });
