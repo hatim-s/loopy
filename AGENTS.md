@@ -2,6 +2,12 @@
 
 Read this before changing code. `bun run check` builds the package and dashboard, lints, typechecks and runs the tests. It must pass before a push. The architecture test enforces layer imports.
 
+## Keep private information out
+
+This repo is public. Never include information from work or other private repos in anything that lands here or on its GitHub: loopies, examples, docs, comments, tests, fixtures, branch names, commit messages, and PR or issue titles, descriptions and comments. That covers names as well as values: companies, clients, people, projects, internal hosts and paths, tickets, and stored secret names.
+
+Use invented names such as `github-personal` and `GITHUB_TOKEN`. When a private workflow prompts a change, describe the general problem and leave out where it came from. Before each commit, push or PR, read the diff, the message and the PR text for private names. Deleting one later leaves it in the history.
+
 ## Where code goes
 
 ```text
