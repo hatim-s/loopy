@@ -302,7 +302,7 @@ Store a key once and every loopy you save on the machine can bind to it. `add` r
 A definition declares the secrets it needs, and every step reads them from its environment. A map binds each environment variable to a stored name. A list is shorthand for variables that share the stored name.
 
 ```ts
-secrets: { OPENAI_API_KEY: "openai-personal", UA_COOKIE: "vector-uat-cookie" }
+secrets: { OPENAI_API_KEY: "openai-personal", GITHUB_TOKEN: "github-personal" }
 secrets: ["NPM_TOKEN", "SESSION_COOKIE"]
 ```
 
