@@ -75,14 +75,22 @@ test("sandbox runs refuse a workspace that holds the user's home and full runs a
 });
 
 test("a missing declared secret is refused at admission and names the command to fix it", async () => {
-  const f = await fixture({ mode: "sandbox", secrets: ["PILOT_TOKEN", "OTHER_TOKEN"] });
+  const f = await fixture({
+    mode: "sandbox",
+    secrets: [
+      { env: "TOKEN", secret: "PILOT_TOKEN" },
+      { env: "SAME_TOKEN", secret: "PILOT_TOKEN" },
+      "OTHER_TOKEN",
+    ],
+  });
+
   await run(f.secretStore.set("OTHER_TOKEN", "stored"));
   const { run: started, schedule } = await f.refusal(f.project);
 
   for (const error of [started, schedule]) {
     expect(error).toMatchObject({
       code: "bad_request",
-      message: "Loopy 'admit' needs secret PILOT_TOKEN. Run loopy secrets set PILOT_TOKEN.",
+      message: "Loopy 'admit' needs secret PILOT_TOKEN. Run loopy secret add PILOT_TOKEN.",
     });
   }
 

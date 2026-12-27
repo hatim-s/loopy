@@ -1,4 +1,10 @@
-import { isTerminalRun, type NodeRun, type RunView } from "@loopy/contract";
+import {
+  isTerminalRun,
+  type NodeRun,
+  type RunView,
+  type SecretDeclaration,
+  secretBinding,
+} from "@loopy/contract";
 import type { ScopeTuple } from "./view-models";
 
 export function span(ms: number): string {
@@ -48,6 +54,12 @@ export function formatRecordSpec(fields: Record<string, string>, braced = true):
     .join(", ");
 
   return braced ? `{ ${pairs} }` : pairs;
+}
+
+export function formatSecret(declared: SecretDeclaration): string {
+  const { env, secret } = secretBinding(declared);
+
+  return env === secret ? env : `${env} from ${secret}`;
 }
 
 export function until(at: string, now: number): string {

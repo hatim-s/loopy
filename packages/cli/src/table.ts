@@ -21,12 +21,13 @@ import { runs } from "./commands/runs";
 import { save } from "./commands/save";
 import { schedule, schedules } from "./commands/schedule";
 import {
-  secretsImport,
-  secretsList,
-  secretsRemove,
-  secretsSet,
-  secretsStatus,
-} from "./commands/secrets";
+  secretAdd,
+  secretDelete,
+  secretImport,
+  secretList,
+  secretSet,
+  secretStatus,
+} from "./commands/secret";
 import { stop } from "./commands/stop";
 import { types } from "./commands/types";
 import { ui } from "./commands/ui";
@@ -55,11 +56,12 @@ export const COMMANDS: readonly Command[] = [
   daemonStop,
   daemonRestart,
   types,
-  secretsSet,
-  secretsImport,
-  secretsList,
-  secretsStatus,
-  secretsRemove,
+  secretAdd,
+  secretSet,
+  secretDelete,
+  secretImport,
+  secretList,
+  secretStatus,
   ui,
   completion,
   makeCompleteCommand(() => COMMANDS),

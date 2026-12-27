@@ -1,5 +1,5 @@
 import type { Json, SavedLoopy } from "@loopy/contract";
-import { validateGraphInput } from "@loopy/core";
+import { secretBinding, validateGraphInput } from "@loopy/core";
 import { Effect } from "effect";
 import { secretFailure } from "./definition";
 import { ServiceError } from "./error";
@@ -26,18 +26,18 @@ export const requireSecrets = Effect.fn("input.requireSecrets")(function* (
   secrets: Pick<SecretAdministration, "list">,
   saved: SavedLoopy,
 ) {
-  const declared = saved.graph.meta.secrets;
+  const declared = new Set(saved.graph.meta.secrets.map((entry) => secretBinding(entry).secret));
 
-  if (declared.length === 0) {
+  if (declared.size === 0) {
     return;
   }
 
   const stored = new Set(yield* secrets.list().pipe(Effect.catchTag("SecretError", secretFailure)));
-  const missing = declared.filter((name) => !stored.has(name));
+  const missing = [...declared].filter((name) => !stored.has(name));
 
   if (missing.length > 0) {
     const names = missing.join(", ");
-    const commands = missing.map((name) => `loopy secrets set ${name}`).join(" and ");
+    const commands = missing.map((name) => `loopy secret add ${name}`).join(" and ");
 
     return yield* Effect.fail(
       new ServiceError(

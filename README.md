@@ -287,19 +287,28 @@ flowchart TD
 ## Secrets and local state
 
 ```sh
-loopy secrets set NPM_TOKEN
-loopy secrets set NPM_TOKEN --stdin
-loopy secrets import /private/path/service.env
-loopy secrets status
-loopy secrets list
-loopy secrets remove NPM_TOKEN
+loopy secret add openai-personal
+loopy secret set openai-personal --stdin
+loopy secret delete openai-personal
+loopy secret import /private/path/service.env
+loopy secret list
+loopy secret status
 ```
 
-Use the hidden prompt or pipe a value to `--stdin`. Declare the names a workflow needs, for example `secrets: ["NPM_TOKEN", "SESSION_COOKIE"]`. Read them from the step's environment. Set the same name again to rotate a value. Replace expired cookies manually. `list` prints names only. `status` reports the backend and last file update.
+Store a key once and every loopy you save on the machine can bind to it. `add` refuses a name that is already stored. `set` stores or replaces, so use it to rotate a value. Both read the value from a hidden prompt or from `--stdin`. `list` prints names only. `status` reports the backend and last file update. Replace expired cookies manually.
+
+A definition declares the secrets it needs, and every step reads them from its environment. A map binds each environment variable to a stored name. A list is shorthand for variables that share the stored name.
+
+```ts
+secrets: { OPENAI_API_KEY: "openai-personal", UA_COOKIE: "vector-uat-cookie" }
+secrets: ["NPM_TOKEN", "SESSION_COOKIE"]
+```
+
+A code module reads `process.env.OPENAI_API_KEY`. A program that `sh` starts inherits the variable, but no shell expands `$OPENAI_API_KEY` inside its arguments. Use a code module or `sh(["sh", "-c", "..."])` when the value belongs in a header. Two loopies can bind the same variable to different stored keys.
 
 `import` accepts a regular UTF-8 file up to 1 MiB with one `NAME=value` per line. An optional `export` prefix and single or double quotes are supported. Quote values containing `#`. There is no expansion or shell execution. A duplicate name, an invalid value or a conflict rejects the whole import. Use `--replace` to update existing names. Protect the input file separately.
 
-The daemon encrypts `secrets.json` with AES-256-GCM. A random key per canonical Loopy home lives in macOS Keychain or Linux Secret Service. Run the daemon in a user session with access to that keyring. A normal read or write migrates a legacy plaintext file after verifying that the key can be retrieved. A missing key or failed authentication blocks access. Loopy keeps the existing file intact.
+The daemon encrypts `secrets.json` with AES-256-GCM. A random key per canonical Loopy home lives in macOS Keychain or Linux Secret Service. The default home is `~/.loopy`, so its vault serves every workspace, and a run with another `--home` or `LOOPY_HOME` does not see it. Run the daemon in a user session with access to that keyring. A normal read or write migrates a legacy plaintext file after verifying that the key can be retrieved. A missing key or failed authentication blocks access. Loopy keeps the existing file intact.
 
 Only declared vault entries reach an attempt. `loopy run` refuses to start while a declared secret is missing and names it. A scheduled fire with a missing secret records a schedule failure and retries, so setting the secret resumes the schedule. A secret removed during a run fails the next step that needs it, without a retry. Previously finished receipts can replay without the old key or value. Loopy masks declared values in captured output, but transformed values and external files can still leak information. Inputs, arguments, explicit environment, stdin and results can be persisted. Keep credentials out of those fields. External programs may read their own configuration or `.env` files.
 
@@ -344,7 +353,7 @@ for dir in loopies graphs bundles sources; do
 done
 ```
 
-Transfer that directory privately. On the destination, point `LOOPY_HOME` at the copy and run `loopy list`. Runs there start with a fresh SQLite database. Saved bundles can execute after the author checkout goes away. Install any external programs a command calls and provide any files it expects in the run workspace. Use `loopy secrets set` to supply declared secrets on the destination.
+Transfer that directory privately. On the destination, point `LOOPY_HOME` at the copy and run `loopy list`. Runs there start with a fresh SQLite database. Saved bundles can execute after the author checkout goes away. Install any external programs a command calls and provide any files it expects in the run workspace. Use `loopy secret add` to supply declared secrets on the destination.
 
 Keep the editable TypeScript project with its helper files in source control or a separate backup. Dashboard source captures can be redacted or absent. To move schedules or suspended runs, stop the service, let its workers finish and back up the home with its file permissions, including SQLite and its sidecars, receipts and secrets. Restore the workspaces at their original paths. Start the service on one machine only.
 

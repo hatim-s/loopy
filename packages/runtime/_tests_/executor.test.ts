@@ -19,7 +19,13 @@ const KILLED = 'process.kill(process.pid, "SIGKILL");';
 for (const ending of ["success", "killed", "output_limit", "nonzero"] as const) {
   test(`bundle ${ending} masks secrets printed as plain text on stdout and stderr`, async () => {
     const f = await fixture();
-    const secrets = { TOKEN: 'alpha"beta', WINDOWS: "C:\\new", MULTILINE: "line1\nline2" };
+
+    const secrets = {
+      "bound-token": 'alpha"beta',
+      WINDOWS: "C:\\new",
+      MULTILINE: "line1\nline2",
+    };
+
     const store = fixtureSecretStore(f.home);
 
     for (const [name, value] of Object.entries(secrets)) {
@@ -30,7 +36,7 @@ for (const ending of ["success", "killed", "output_limit", "nonzero"] as const) 
       home: f.home,
       workspace: f.workspace,
       mode: "sandbox",
-      secrets: Object.keys(secrets),
+      secrets: [{ env: "TOKEN", secret: "bound-token" }, "WINDOWS", "MULTILINE"],
       secretStore: store,
       bundlePath: () => f.bundle,
     });

@@ -2,7 +2,7 @@ import type { GraphRevisionView, LoopyView } from "@loopy/contract";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useClock } from "../../lib/clock";
-import { formatRecordSpec } from "../../lib/format";
+import { formatRecordSpec, formatSecret } from "../../lib/format";
 import { CronReading, NextSchedule } from "../schedules/text";
 import { StartRunForm } from "../start-run-form";
 
@@ -62,7 +62,7 @@ export function LoopyHead({ loopy, graph }: { loopy: LoopyView; graph: GraphRevi
                 {graph.graph.meta.secrets.length > 0 && (
                   <span>
                     <span>Secrets</span>
-                    <code>{graph.graph.meta.secrets.join(", ")}</code>
+                    <code>{graph.graph.meta.secrets.map(formatSecret).join(", ")}</code>
                   </span>
                 )}
               </>
