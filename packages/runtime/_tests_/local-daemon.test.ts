@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { readDaemonFile } from "../src/local";
 import { removeDaemonFile, writeDaemonFile } from "../src/local/daemon/file";
+import { tryFileLock } from "../src/os/file-lock";
 import { publishDaemonFile } from "./fixtures/daemon-file";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
 import { openTestDaemon } from "./fixtures/server";
@@ -73,6 +74,39 @@ test("one daemon owns a home until it stops, and starting it again returns its a
         expect(readDaemonFile(home)).toBeUndefined();
         const successor = yield* daemonIn(home, cwd);
         expect(yield* successor.start).not.toBe(url);
+      }),
+    ),
+  );
+});
+
+// Reading discovery takes the OS lock for an instant without naming a holder.
+const checkHomeLock = (home: string) => {
+  const release = tryFileLock(join(home, "daemon.lock.sqlite"));
+
+  if (release === null) {
+    throw new Error("Expected a free home lock.");
+  }
+
+  return release;
+};
+
+test("a starting daemon waits out a brief lock check and gives up on one that never ends", async () => {
+  const home = directory();
+  const cwd = directory();
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const daemon = yield* daemonIn(home, cwd);
+        const endless = checkHomeLock(home);
+        expect((yield* Effect.flip(daemon.start)).message).toContain(
+          "Another daemon is starting for this home",
+        );
+        endless();
+
+        const brief = checkHomeLock(home);
+        setTimeout(brief, 200);
+        yield* daemon.start;
+        expect(readDaemonFile(home)?.pid).toBe(process.pid);
       }),
     ),
   );

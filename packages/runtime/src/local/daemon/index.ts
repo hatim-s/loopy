@@ -1,31 +1,18 @@
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { errorMessage, type RunRecord } from "@loopy/core";
+import type { RunRecord } from "@loopy/core";
 import type { Cause } from "effect";
-import { Clock, Data, Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { LocalExecutor, snapshotWorker } from "../../executor";
 import { makeDaemon, PreparationError, ScheduleDefinitionError } from "../../host";
-import { SecretStore, tryPidLock } from "../../os";
+import { SecretStore } from "../../os";
 import { requireDefinition, requireSecrets } from "../../service";
 import { openRunStore, type SqlRunStore } from "../../store";
 import { Registry } from "../registry";
 import { startServer } from "../server/start-server";
 import { makeLocalService } from "../service";
+import { claimDaemonHome } from "./claim";
+import { LocalDaemonError } from "./error";
 import { removeDaemonFile, writeDaemonFile } from "./file";
-
-export class LocalDaemonError extends Data.TaggedError("LocalDaemonError")<{
-  operation: "start" | "stop";
-  cause: unknown;
-  reason: "failed" | "timeout";
-}> {
-  override get message() {
-    return this.operation === "start"
-      ? `Cannot start daemon: ${errorMessage(this.cause)}`
-      : this.reason === "timeout"
-        ? "Daemon shutdown timed out. Check the process before restarting."
-        : `Daemon shutdown failed: ${errorMessage(this.cause)} Check the process before restarting.`;
-  }
-}
 
 type DaemonOptions = {
   home: string;
@@ -42,23 +29,10 @@ type DaemonOptions = {
   onError?: (cause: Cause.Cause<unknown>, run?: RunRecord) => void;
 };
 
-function claimDaemonHome(home: string) {
-  const lock = tryPidLock(join(home, "daemon.lock"));
-
-  if (lock.kind === "held") {
-    throw new Error(
-      `A daemon is already running for this home (PID ${lock.pid}). Use loopy ui to open it.`,
-    );
-  }
-
-  if (lock.kind === "starting") {
-    throw new Error("Another daemon is starting for this home. Use loopy ui to open it.");
-  }
-
-  return lock.release;
-}
-
-const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
+const composeDaemon = (
+  options: DaemonOptions,
+  claimLock?: Effect.Effect<() => void, LocalDaemonError>,
+) =>
   Effect.gen(function* () {
     const secretStore = options.secretStore ?? new SecretStore(options.home);
 
@@ -137,11 +111,21 @@ const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
     let releaseLock: (() => void) | undefined;
     let stopped = false;
 
-    const start = Effect.suspend(() => {
-      if (server && !stopped) {
-        return Effect.succeed(server.url);
-      }
+    // Uninterruptible, so a claimed lock always reaches the finalizer that releases it.
+    const claim =
+      claimLock === undefined
+        ? Effect.void
+        : Effect.uninterruptible(
+            Effect.map(claimLock, (release) => {
+              releaseLock = release;
+            }),
+          );
 
+    const start = Effect.suspend(() =>
+      server && !stopped ? Effect.succeed(server.url) : Effect.andThen(claim, listen),
+    );
+
+    const listen = Effect.suspend(() => {
       let created = false;
 
       return Effect.try({
@@ -149,8 +133,6 @@ const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
           if (stopped) {
             throw new Error("This daemon has stopped. Create a new daemon scope.");
           }
-
-          releaseLock = claimLock?.();
 
           // Discovery is published after the listener binds, so it always names a live port.
           server = startServer({
@@ -258,7 +240,7 @@ const composeDaemon = (options: DaemonOptions, claimLock?: () => () => void) =>
 
 /** Compose a daemon with a caller-owned store. The daemon scope closes before the store scope. */
 export const localDaemon = (options: DaemonOptions) =>
-  composeDaemon(options, () => claimDaemonHome(options.home));
+  composeDaemon(options, claimDaemonHome(options.home));
 
 /** The foreground owner holds the home lock from before SQLite migration until the store closes. */
 export const runLocalDaemon = (
@@ -269,13 +251,9 @@ export const runLocalDaemon = (
     Effect.gen(function* () {
       yield* Effect.acquireRelease(
         Effect.try({
-          try: () => {
-            mkdirSync(options.home, { recursive: true, mode: 0o700 });
-
-            return claimDaemonHome(options.home);
-          },
+          try: () => mkdirSync(options.home, { recursive: true, mode: 0o700 }),
           catch: (cause) => new LocalDaemonError({ operation: "start", reason: "failed", cause }),
-        }),
+        }).pipe(Effect.andThen(claimDaemonHome(options.home))),
         (release) => Effect.sync(release),
       );
       const store = yield* openRunStore(options.home, { leaseMs: options.leaseMs });
