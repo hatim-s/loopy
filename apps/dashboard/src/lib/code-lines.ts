@@ -2,7 +2,7 @@ import type { SourceRange } from "./view-models";
 
 export type TokenKind = "plain" | "keyword" | "string" | "number" | "comment" | "call";
 
-export type Token = { kind: TokenKind; text: string };
+type Token = { kind: TokenKind; text: string };
 
 const KEYWORDS = new Set([
   "as",

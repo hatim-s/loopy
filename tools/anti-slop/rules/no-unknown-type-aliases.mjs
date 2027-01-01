@@ -1,7 +1,5 @@
-import {
-  createTypeAliasEnvironment,
-  resolvedTypeMatches
-} from "../shared/type-alias-resolution.mjs";
+import { sourceBindings } from "../shared/scope.mjs";
+import { resolvedTypeMatches } from "../shared/type-alias-resolution.mjs";
 export const noUnknownTypeAliasesRule = {
   meta: {
     type: "problem",
@@ -13,22 +11,12 @@ export const noUnknownTypeAliasesRule = {
     }
   },
   create(context) {
-    let environment = null;
-    const resolvesToUnknown = (type) => environment !== null && resolvedTypeMatches(type, environment, (resolved, matches) => {
-      if (resolved.type === "TSUnknownKeyword")
-        return true;
-      if (resolved.type === "TSParenthesizedType") {
-        return matches(resolved.typeAnnotation);
-      }
-      return resolved.type === "TSUnionType" && resolved.types.some(matches);
-    });
+    const environment = sourceBindings(context.sourceCode);
     return {
-      Program(node) {
-        environment = createTypeAliasEnvironment(node, context.sourceCode.visitorKeys);
-      },
       TSTypeAliasDeclaration(node) {
-        if (!resolvesToUnknown(node.typeAnnotation))
+        if (!resolvedTypeMatches(node.typeAnnotation, environment, "TSUnknownKeyword")) {
           return;
+        }
         context.report({
           node: node.id,
           messageId: "unknownAlias",

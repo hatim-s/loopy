@@ -18,10 +18,12 @@ const daemonFileSchema = Schema.Struct({
 
 export type DaemonFile = typeof daemonFileSchema.Type;
 
+const decodeDaemonFile = decodeJson(daemonFileSchema);
+
 function readRecord(home: string): DaemonFile | undefined {
   const bytes = readRegularFile(join(home, "daemon.json"), MAX_DAEMON_FILE_BYTES);
 
-  return bytes === null ? undefined : decodeJson(daemonFileSchema)(bytes.toString("utf8"));
+  return bytes === null ? undefined : decodeDaemonFile(bytes.toString("utf8"));
 }
 
 function removeRecord(home: string) {

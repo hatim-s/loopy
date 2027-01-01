@@ -1,28 +1,68 @@
-import type { RuntimeEvent } from "@loopy/core";
+import { type EventListener, type EventsQuery, streamPreviews } from "@loopy/contract/server";
+import { type RuntimeEvent, type RuntimeEventChange, wakeTargets } from "@loopy/core";
 import { Effect } from "effect";
 
-type Listener = (events: RuntimeEvent[]) => void;
-
-function control(entity: RuntimeEvent["entity"]) {
-  return entity === "run" || entity === "hook" || entity === "schedule";
+// Match replay and isolate each listener, including proxies that structuredClone rejects.
+function copyEvents(events: RuntimeEvent[]): RuntimeEvent[] {
+  return events.length ? JSON.parse(JSON.stringify(events)) : [];
 }
 
-// Delivery runs after commit. A listener failure must not turn a committed write into a storage
-// error, so a throwing listener is logged and unsubscribed instead of being called again.
-export class EventListeners {
-  private readonly all = new Set<Listener>();
-  private readonly control = new Set<Listener>();
+// Listener failures after commit cannot roll back the write.
+function deliver<A>(listeners: Set<A>, send: (listener: A) => void) {
+  // Subscriptions added during delivery start on the next commit.
+  for (const listener of [...listeners]) {
+    if (!listeners.has(listener)) {
+      continue;
+    }
 
-  wants(entity: RuntimeEvent["entity"]) {
-    return this.all.size > 0 || (this.control.size > 0 && control(entity));
+    try {
+      send(listener);
+    } catch (cause) {
+      listeners.delete(listener);
+      Effect.runSync(Effect.logError("A store event listener threw and was unsubscribed.", cause));
+    }
+  }
+}
+
+export class EventListeners {
+  private readonly listeners = new Set<{ listener: EventListener; query?: EventsQuery }>();
+  private readonly wakes = new Map<string | null, Set<() => void>>();
+
+  fullRunEvents() {
+    for (const { query } of this.listeners) {
+      if (!query) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
-  subscribe(listener: Listener, scope?: "control"): () => void {
-    const listeners = scope === "control" ? this.control : this.all;
-    listeners.add(listener);
+  subscribed(change: RuntimeEventChange) {
+    return (
+      this.listeners.size > 0 ||
+      (this.wakes.size > 0 && wakeTargets(change).some((id) => this.wakes.has(id)))
+    );
+  }
+
+  subscribe(listener: EventListener, query?: EventsQuery): () => void {
+    const subscription = { listener, query: query && { ...query } };
+    this.listeners.add(subscription);
 
     return () => {
-      listeners.delete(listener);
+      this.listeners.delete(subscription);
+    };
+  }
+
+  subscribeWake(id: string | null, wake: () => void) {
+    const listeners = this.wakes.get(id) ?? new Set<() => void>();
+    listeners.add(wake);
+    this.wakes.set(id, listeners);
+
+    return () => {
+      if (listeners.delete(wake) && listeners.size === 0) {
+        this.wakes.delete(id);
+      }
     };
   }
 
@@ -31,30 +71,42 @@ export class EventListeners {
       return;
     }
 
-    // One copy per commit detaches listeners from the writer's records. Listeners only read it.
-    const delivered = structuredClone(events);
+    const previews = new Map<EventsQuery["watch"], RuntimeEvent[]>();
 
-    const selected =
-      this.all.size > 0 && this.control.size > 0
-        ? delivered.filter((event) => control(event.entity))
-        : delivered;
+    // A wake callback may register a new reader. It must never see a batch retained only for wakes.
+    deliver(this.listeners, ({ listener, query }) => {
+      if (!query) {
+        listener(copyEvents(events));
 
-    this.deliver(this.all, delivered);
+        return;
+      }
 
-    if (selected.length > 0) {
-      this.deliver(this.control, selected);
-    }
-  }
+      const { runId, watch } = query;
+      let batch = previews.get(watch);
 
-  private deliver(listeners: Set<Listener>, delivered: RuntimeEvent[]) {
-    for (const listener of listeners) {
-      try {
-        listener(delivered);
-      } catch (cause) {
-        listeners.delete(listener);
-        Effect.runSync(
-          Effect.logError("A store event listener threw and was unsubscribed.", cause),
-        );
+      if (!batch) {
+        batch = streamPreviews(events, watch);
+        previews.set(watch, batch);
+      }
+
+      const visible = runId === undefined ? batch : batch.filter((event) => event.runId === runId);
+      listener(copyEvents(visible), {
+        first: events[0]!.sequence,
+        cursor: events[events.length - 1]!.sequence,
+      });
+    });
+
+    if (this.wakes.size) {
+      for (const id of new Set(events.flatMap(wakeTargets))) {
+        const listeners = this.wakes.get(id);
+
+        if (listeners) {
+          deliver(listeners, (wake) => wake());
+
+          if (this.wakes.get(id)?.size === 0) {
+            this.wakes.delete(id);
+          }
+        }
       }
     }
   }

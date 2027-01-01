@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useLoopyRows, useScheduleOverview } from "../../lib/ui-data";
+import { useCatalog, useScheduleOverview } from "../../lib/ui-data";
 import { pageCount, useAwaitingRuns } from "../../lib/waiting";
 import { BrandMark } from "../brand-mark";
 import { Icon } from "../ui/icon";
@@ -38,7 +38,7 @@ function NavLink(props: { item: NavItem; count: string | null; onNavigate: () =>
 }
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const loopies = useLoopyRows();
+  const loopies = useCatalog();
   const schedules = useScheduleOverview();
   const awaiting = useAwaitingRuns();
 

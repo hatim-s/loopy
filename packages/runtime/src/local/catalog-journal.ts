@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { decodeJson, LOCAL_MAX_REQUEST_BYTES } from "@loopy/contract";
 import { hashSchema } from "@loopy/core";
@@ -102,6 +102,6 @@ export function rollbackCatalog(home: string, slug: string, mode: CatalogMode) {
       return rollback();
     }
 
-    return readJournal(file) === null ? missing : withCatalogLock(target, rollback);
+    return lstatSync(file, { throwIfNoEntry: false }) ? withCatalogLock(target, rollback) : missing;
   });
 }

@@ -17,24 +17,16 @@ test("real parsed git, filesystem, text and redirecting curl executions persist 
   await mkdir(worktreePath);
   const gitEnv = { PATH: process.env.PATH, HOME: f.home, LOOPY_HOME: f.home, LANG: "C.UTF-8" };
 
-  const init = Bun.spawn(["git", "init", "--quiet", f.workspace], {
-    env: gitEnv,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  expect(await init.exited).toBe(0);
-
-  const initWorktree = Bun.spawn(
-    ["git", "init", "--quiet", "--initial-branch=main", worktreePath],
-    {
+  for (const args of [[f.workspace], ["--initial-branch=main", worktreePath]]) {
+    const init = Bun.spawn(["git", "init", "--quiet", ...args], {
       env: gitEnv,
       stdout: "pipe",
       stderr: "pipe",
-    },
-  );
+    });
 
-  expect(await initWorktree.exited).toBe(0);
+    expect(await init.exited).toBe(0);
+  }
+
   await writeFile(join(f.workspace, "words.txt"), "hello world\nsecond line\n");
   const body = "HTTP/1.1 200 body text\n__LOOPY_CURL__inside";
 

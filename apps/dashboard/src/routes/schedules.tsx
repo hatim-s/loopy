@@ -9,7 +9,7 @@ import { Load, Note } from "../components/ui/load";
 import { Segmented } from "../components/ui/segmented";
 import { useClock } from "../lib/clock";
 import { searchField } from "../lib/search";
-import { useLoopyRows, useScheduleOverview, useSchedules } from "../lib/ui-data";
+import { useCatalog, useLoopyRows, useScheduleOverview, useSchedules } from "../lib/ui-data";
 import { suggestedWorkspace } from "../lib/workspace";
 
 /**
@@ -69,11 +69,11 @@ function NewSchedule({ loopy }: { loopy: LoopyView }) {
 function SchedulesPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const loopies = useLoopyRows();
+  const loopies = useCatalog();
   const overview = useScheduleOverview();
 
   const loopyWorkspaces =
-    loopies.state === "ready" ? [...new Set(loopies.data.map((loopy) => loopy.workspace))] : [];
+    loopies.state === "ready" ? loopies.data.map((loopy) => loopy.workspace) : [];
 
   const scheduleWorkspaces = overview.state === "ready" ? overview.data.workspaces : [];
 
@@ -94,13 +94,11 @@ function SchedulesPage() {
   const slug = search.slug;
 
   // Until both reads answer, a scheduled slug could look unscheduled, so nothing is offered.
+  const scheduled = schedules.state === "ready" && new Set(schedules.data.map((row) => row.slug));
+
   const unscheduled =
-    scoped.state === "ready" && schedules.state === "ready"
-      ? scoped.data.filter(
-          (loopy) =>
-            loopy.workspace === workspace &&
-            !schedules.data.some((schedule) => schedule.slug === loopy.slug),
-        )
+    scoped.state === "ready" && scheduled
+      ? scoped.data.filter((loopy) => loopy.workspace === workspace && !scheduled.has(loopy.slug))
       : [];
 
   // A null workspace skips the schedule read, which stays loading; that case has its own note.

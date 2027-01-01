@@ -4,9 +4,10 @@ import { Effect, type Scope } from "effect";
 import { localDaemon, makeLocalService } from "../../src/local";
 import type { SecretStore } from "../../src/os";
 import { openRunStore, type SqlRunStore } from "../../src/store";
-import { fixture, save } from "./project";
+import { builtBody } from "./compiled";
+import { fixture } from "./project";
 import { fixtureStore } from "./service-runtime";
-import { fixtureScope, runScoped } from "./test-scope";
+import { runScoped } from "./test-scope";
 import { TEST_VERSION } from "./version";
 
 type TestDaemonOptions = {
@@ -43,9 +44,7 @@ export function openTestDaemon(options: Omit<TestDaemonOptions, "scope">) {
 }
 
 /** Opens a local daemon on port 0, starts its HTTP server, and binds cleanup to the test scope. */
-export async function startTestDaemon(options: TestDaemonOptions) {
-  const scope = options.scope ?? fixtureScope();
-
+export function startTestDaemon(options: TestDaemonOptions) {
   return runScoped(
     Effect.gen(function* () {
       const { store, daemon } = yield* openTestDaemon(options);
@@ -58,20 +57,17 @@ export async function startTestDaemon(options: TestDaemonOptions) {
 
       return { store, daemon, url, token };
     }),
-    scope,
+    options.scope,
   );
 }
 
 /** A saved one-node loopy with its store and a local service over them. */
 export async function serviceFixture(name: string) {
   const f = fixture(loopy(name, { input: {}, run: () => 1 }));
-  await save(f);
   const store = await fixtureStore(f.home);
-
-  const service = makeLocalService({
-    store,
-    home: f.home,
-  });
+  const service = makeLocalService({ store, home: f.home });
+  const body = await builtBody(f.graph, { path: f.file, workspace: f.cwd });
+  await Effect.runPromise(service.saveRevision(name, body));
 
   return { f, store, service };
 }

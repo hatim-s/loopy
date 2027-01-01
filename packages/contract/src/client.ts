@@ -6,9 +6,8 @@ import { type ErrorBody, errorBodySchema } from "./errors";
 export type RouteName = keyof typeof routes;
 
 // A slot is optional when every field in it is optional, so empty params and queries vanish.
-type Slot<K extends string, T> = Record<never, never> extends T
-  ? { readonly [P in K]?: T }
-  : { readonly [P in K]: T };
+type Slot<K extends string, T> =
+  Record<never, never> extends T ? { readonly [P in K]?: T } : { readonly [P in K]: T };
 
 type BodySlot<T> = undefined extends T ? { readonly body?: undefined } : { readonly body: T };
 

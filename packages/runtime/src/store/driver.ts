@@ -9,6 +9,8 @@ export interface SqlStatement<Row, Params extends SqlValue[]> {
 }
 
 export interface SqlDriver {
+  /** SQLite can size a text column from its header without loading the entire value. */
+  readonly supportsOctetLength?: boolean;
   query<Row = Record<string, SqlValue>, Params extends SqlValue[] = SqlValue[]>(
     sql: string,
   ): SqlStatement<Row, Params>;

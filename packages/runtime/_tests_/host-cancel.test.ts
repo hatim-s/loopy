@@ -1,67 +1,22 @@
 import { expect, test } from "bun:test";
-import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
+import { join } from "node:path";
 import { type Executor, isCancelRequest } from "@loopy/core";
-import { code, loopy } from "@loopy/sdk";
+import { finally_, log, loopy, sh } from "@loopy/sdk";
 import { Deferred, Effect, Fiber } from "effect";
-import { newRun } from "../../core/_tests_/fixtures/run";
+import { FakeExecutor, newRun } from "../../core/_tests_/fixtures/run";
 import { activate } from "../src/host";
 import { activateRun, PreparationError } from "../src/host/daemon-activation";
 import { withBundles } from "./fixtures/compiled";
-import { policySuccess, policyWork } from "./fixtures/host-policy";
-import { MemorySqlStore } from "./fixtures/stores";
-import { onCleanup } from "./fixtures/test-scope";
-
-function twoSteps() {
-  const graph = loopy("cancel-boundary", {
-    input: {},
-    run: () => {
-      code("first", { in: {}, out: { kind: "value", type: "number" }, module: "./work.ts" });
-
-      return policyWork();
-    },
-  });
-
-  withBundles(graph);
-
-  return graph;
-}
+import { fenceTurn, policySuccess, policyWork, twoSteps } from "./fixtures/host-policy";
+import { qualityTestRoot } from "./fixtures/quality-test-root";
+import { MemorySqlStore, openTestStore } from "./fixtures/stores";
 
 test("a cancel that lands while a turn commits keeps the settlement and starts nothing new", async () => {
-  let starts = 0;
-
-  // Requests the cancel after the host read the run as running, inside the turn's own commit.
-  class CancellingStore extends MemorySqlStore {
-    override apply(batch: Parameters<MemorySqlStore["apply"]>[0]) {
-      const apply = super.apply(batch);
-
-      return Effect.gen({ self: this }, function* () {
-        if (
-          !batch.cancelling &&
-          batch.effects.some(
-            (effect) => effect.kind === "write_log" && effect.log.message === "success",
-          )
-        ) {
-          yield* this.requestCancel(batch.runId);
-        }
-
-        return yield* apply;
-      });
-    }
-  }
-
-  const store = new CancellingStore();
-  onCleanup(() => Effect.runPromise(store.close()));
+  const store = new MemorySqlStore();
+  fenceTurn(store, store.requestCancel("run"), "completion");
   const graph = twoSteps();
-
-  const executor: Executor = {
-    lookup: () => Effect.succeed({ kind: "none" }),
-    execute: () =>
-      Effect.sync(() => {
-        starts++;
-
-        return policySuccess;
-      }),
-  };
+  const executor = new FakeExecutor();
+  executor.result = policySuccess;
 
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -69,7 +24,7 @@ test("a cancel that lands while a turn commits keeps the settlement and starts n
       expect(yield* activate({ store, executor, graph, runId: "run" })).toEqual({
         status: "cancelled",
       });
-      expect(starts).toBe(1);
+      expect(executor.calls).toHaveLength(1);
       expect((yield* store.getNodeRuns("run")).map((node) => node.status)).toEqual([
         "succeeded",
         "cancelled",
@@ -79,9 +34,44 @@ test("a cancel that lands while a turn commits keeps the settlement and starts n
   );
 });
 
+test("a cancellation from another connection fences the next dispatch and runs cleanup once", async () => {
+  const file = join(qualityTestRoot("cancel-race"), "runs.sqlite");
+  const store = openTestStore(file);
+  const sender = openTestStore(file);
+
+  const graph = withBundles(
+    loopy("race", {
+      input: {},
+      run: () =>
+        finally_(
+          () => {
+            policyWork();
+
+            return sh(["true"]);
+          },
+          () => log("cleanup"),
+        ),
+    }),
+  );
+
+  const executor: Executor = {
+    lookup: () => Effect.succeed({ kind: "none" }),
+    execute: (...[, , spec]) =>
+      spec.kind === "command"
+        ? Effect.die(new Error("Dispatched work after cancellation"))
+        : sender.requestCancel("run").pipe(Effect.as(policySuccess), Effect.orDie),
+  };
+
+  await Effect.runPromise(store.createRun(newRun()));
+  expect(await Effect.runPromise(activate({ store, executor, graph, runId: "run" }))).toEqual({
+    status: "cancelled",
+  });
+  const logs = await Effect.runPromise(store.getLogs("run"));
+  expect(logs.map((log) => log.message)).toEqual(["success", "cleanup"]);
+});
+
 test("cancel aborts the running attempt with a cancel request and records it uncertain", async () => {
   const store = new MemorySqlStore();
-  onCleanup(() => Effect.runPromise(store.close()));
   const graph = twoSteps();
   const started = Deferred.makeUnsafe<void>();
   const signals: boolean[] = [];
@@ -129,26 +119,7 @@ test("cancel aborts the running attempt with a cancel request and records it unc
 });
 
 test("a cancel that fences a reclaimed run's first turn still reconciles its running attempt", async () => {
-  // Requests the cancel once, inside the next turn's commit, after the host read the run.
-  class FenceStore extends MemorySqlStore {
-    armed = false;
-
-    override apply(batch: Parameters<MemorySqlStore["apply"]>[0]) {
-      const apply = super.apply(batch);
-
-      return Effect.gen({ self: this }, function* () {
-        if (this.armed && !batch.cancelling) {
-          this.armed = false;
-          yield* this.requestCancel(batch.runId);
-        }
-
-        return yield* apply;
-      });
-    }
-  }
-
-  const store = new FenceStore();
-  onCleanup(() => Effect.runPromise(store.close()));
+  const store = new MemorySqlStore();
   const graph = twoSteps();
   const started = Deferred.makeUnsafe<void>();
   const cancels: boolean[] = [];
@@ -185,7 +156,7 @@ test("a cancel that fences a reclaimed run's first turn still reconciles its run
       yield* Deferred.await(started);
       yield* Fiber.interrupt(first);
 
-      store.armed = true;
+      fenceTurn(store, store.requestCancel("run"), "next");
 
       const outcome = yield* activate({ store, executor: next, graph, runId: "run" }).pipe(
         Effect.timeout(5000),
@@ -199,31 +170,11 @@ test("a cancel that fences a reclaimed run's first turn still reconciles its run
 
 test("a cancelling run whose graph cannot be prepared fails instead of staying due", async () => {
   const store = new MemorySqlStore();
-  onCleanup(() => Effect.runPromise(store.close()));
 
   await Effect.runPromise(
     Effect.gen(function* () {
-      yield* store.createRun(newRun());
-      const claimed = yield* store.claim("run", "old");
-      yield* store.apply({
-        runId: "run",
-        token: "old",
-        effects: [
-          {
-            kind: "write_node_run",
-            nodeRun: {
-              key: { runId: "run", nodeId: decodeBoundary(nodeIdSchema)("0:work"), scope: [] },
-              status: "running",
-              attempt: 1,
-              maxAttempts: 1,
-              startedAt: claimed.createdAt,
-              receipt: "none",
-            },
-          },
-        ],
-      });
-      yield* store.release("run", "old");
-      expect(yield* store.requestCancel("run")).toEqual({ kind: "cancelling" });
+      const run = { ...newRun(), status: "cancelling" } as const;
+      yield* store.createRun(run);
 
       const advanced = yield* activateRun(
         {
@@ -232,7 +183,7 @@ test("a cancelling run whose graph cannot be prepared fails instead of staying d
           stopping: Deferred.makeUnsafe<void>(),
           report: () => Effect.void,
         },
-        (yield* store.getRun("run"))!,
+        run,
       );
 
       expect(advanced).toBe(true);

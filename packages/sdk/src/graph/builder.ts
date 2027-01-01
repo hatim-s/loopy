@@ -1,6 +1,9 @@
 import {
+  bindingIds,
+  type ControlNode,
+  checkPredicate,
+  declaredOutput,
   type Edge,
-  formatBindingId,
   formatNodeId,
   type Graph,
   type GraphMeta,
@@ -11,49 +14,31 @@ import {
   type NodeId,
   nodeNames,
   type OutSchema,
+  type Predicate,
   type RecordSpec,
   refId,
 } from "@loopy/core";
 import { type AuthorValue, REF, type Ref, Reference, type RefValue, serialize } from "./ref";
 import { refuse, validateLabel } from "./validate";
 
-type Tail = { id: NodeId; kind: "next" | "join" };
-
 type Frame = {
-  scope: NodeId | null;
+  owner: NodeId | null;
   token: symbol;
   labels: Set<string>;
   first: NodeId | null;
-  tails: Tail[];
+  tail: Node | null;
+  failure?: NodeId;
 };
 
-type NodeData = Node extends infer N
-  ? N extends Node
-    ? Omit<N, "id" | "scope" | "label">
-    : never
-  : never;
-
-type ControlKind = "branch" | "switch" | "map" | "parallel" | "finally" | "rescue";
-
-type ControlArm = { name: string; run: () => AuthorValue };
+type NodeData<N = Node> = N extends Node ? Omit<N, "id" | "scope" | "label"> : never;
 
 type Control = {
-  arms: readonly ControlArm[];
-  node: (entry: (arm: string) => NodeId) => Extract<NodeData, { kind: ControlKind }>;
+  arms: Record<string, () => AuthorValue>;
+  node: (entry: (arm: string) => NodeId) => NodeData<ControlNode>;
 };
 
-function frame(scope: NodeId | null): Frame {
-  return { scope, token: Symbol(), labels: new Set(), first: null, tails: [] };
-}
-
-type Activation = { builder: GraphBuilder | null };
-
-const activation: Activation = { builder: null };
-
-export function currentBuilder(): GraphBuilder {
-  return (
-    activation.builder ?? refuse("inactive_builder", "Create nodes inside a synchronous loopy run.")
-  );
+function frame(owner: NodeId | null): Frame {
+  return { owner, token: Symbol(), labels: new Set(), first: null, tail: null };
 }
 
 export function retryPolicy(retry?: Partial<GraphRetry>): GraphRetry {
@@ -65,7 +50,12 @@ export class GraphBuilder {
   readonly edges: Edge[] = [];
   private readonly frames: Frame[] = [frame(null)];
   private readonly prefixes: string[] = [];
+  private readonly byId = new Map<NodeId, Node>();
   private readonly order = new Map<NodeId, number>();
+  private readonly index = {
+    bindings: new Map<string, Node>(),
+    armTails: new Map<NodeId, NodeId>(),
+  };
 
   constructor(
     readonly name: string,
@@ -76,28 +66,8 @@ export class GraphBuilder {
     Object.keys(input).forEach(validateLabel);
   }
 
-  get scope(): Frame {
-    const value = this.frames.at(-1);
-
-    if (!value) {
-      return refuse("invalid_scope", "The builder requires an active scope.");
-    }
-
-    return value;
-  }
-
-  run<T>(callback: () => T): T {
-    if (activation.builder) {
-      refuse("inactive_builder", "Finish the active builder before starting another loopy.");
-    }
-
-    activation.builder = this;
-
-    try {
-      return callback();
-    } finally {
-      activation.builder = null;
-    }
+  private get scope(): Frame {
+    return this.frames.at(-1) ?? refuse("invalid_scope", "The builder requires an active scope.");
   }
 
   expand<T>(label: string, callback: () => T): T {
@@ -114,11 +84,11 @@ export class GraphBuilder {
     }
   }
 
-  allocate(label: string | null, fallback: string) {
+  private allocate(label: string | null, fallback: string) {
     validateLabel(fallback);
-    const name = [...this.prefixes, label ?? fallback].join("/");
+    const scope = this.scope;
 
-    if (label !== null && this.scope.labels.has(name)) {
+    if (label !== null && scope.labels.has(label)) {
       refuse(
         "duplicate_label",
         `Label '${label}' is already used in this scope. Give each step in a scope its own label.`,
@@ -126,41 +96,55 @@ export class GraphBuilder {
     }
 
     if (label !== null) {
-      this.scope.labels.add(name);
+      scope.labels.add(label);
     }
 
     const nodeId = formatNodeId(this.order.size, this.prefixes, label ?? fallback);
     this.order.set(nodeId, this.order.size);
 
-    return { id: nodeId, label, scope: this.scope.scope };
+    return { id: nodeId, label, scope: scope.owner };
   }
 
-  add(data: NodeData, label: string | null = null) {
+  add<T, Fields = never>(data: NodeData, label: string | null = null): Ref<T, Fields> {
     const base = this.allocate(label, data.kind === "command" ? data.key : data.kind);
     const node = { ...base, ...data };
     this.record(node);
 
-    return base;
+    return this.ref(node.id, declaredOutput(node));
   }
 
-  record(node: Node) {
+  private join(result: Extract<Node, { kind: "join" }>["result"], tails?: readonly NodeId[]) {
+    const base = this.allocate(null, "join");
+    this.record({ ...base, kind: "join", result }, tails);
+
+    return base.id;
+  }
+
+  private record(node: Node, joins?: readonly NodeId[]) {
     nodeNames(node).forEach(validateLabel);
     this.nodes.push(node);
-    this.scope.first ??= node.id;
+    this.byId.set(node.id, node);
+    const scope = this.scope;
+    scope.first ??= node.id;
 
-    for (const tail of this.scope.tails) {
-      this.edge(tail.id, node.id, tail.kind);
+    if (joins?.length) {
+      for (const from of joins) {
+        this.edges.push({ from, to: node.id, kind: "join" });
+      }
+    } else if (scope.tail) {
+      this.edges.push({ from: scope.tail.id, to: node.id, kind: "next" });
     }
 
-    this.scope.tails = node.kind === "fail" ? [] : [{ id: node.id, kind: "next" }];
+    if (node.kind === "fail") {
+      // A later, unreachable statement cannot change the arm's result type.
+      scope.failure ??= node.id;
+      scope.tail = null;
+    } else {
+      scope.tail = node;
+    }
   }
 
-  binding(owner: NodeId, name: string) {
-    return formatBindingId(owner, name);
-  }
-
-  ref<T, Fields = never>(id: string, schema?: OutSchema | null): Ref<T, Fields>;
-  ref(id: string, schema: OutSchema | null = null): RefValue {
+  ref<T, Fields = never>(id: string, schema: OutSchema | null = null): Ref<T, Fields> {
     return new Reference({ owner: this, scope: this.scope.token, id: refId(id), schema });
   }
 
@@ -172,84 +156,88 @@ export class GraphBuilder {
     }
   }
 
-  edge(from: NodeId, to: NodeId, kind: Edge["kind"]) {
-    this.edges.push({ from, to, kind });
+  validatePredicate(predicate: Predicate) {
+    const issue = checkPredicate(predicate, graphTypeResolver(this, this.byId, this.index))[0];
+
+    if (issue) {
+      refuse(issue.code, issue.message);
+    }
   }
 
-  control(kind: ControlKind, build: (id: NodeId) => Control) {
+  control<T, Fields = never>(
+    kind: ControlNode["kind"],
+    build: (id: NodeId) => Control,
+  ): Ref<T, Fields> {
     const base = this.allocate(null, kind);
     const { arms, node } = build(base.id);
-    const index = this.nodes.length;
-    // Type resolution inside the arms needs the control's bindings before its arm entries exist.
-    this.record({ ...base, ...node(() => base.id) });
+    const callbacks = Object.entries(arms);
+    // Arm predicates may refer to the owner's bindings before we know the arm entries.
+    const control = { ...base, ...node(() => base.id) };
+    this.record(control);
+
+    for (const binding of bindingIds(control)) {
+      this.index.bindings.set(binding, control);
+    }
+
     const entries = new Map<string, NodeId>();
     const tails: NodeId[] = [];
 
-    for (const arm of arms) {
-      const expanded = this.arm(base.id, arm.run);
-      entries.set(arm.name, expanded.entry);
-      tails.push(...expanded.tails);
+    for (const [name, run] of callbacks) {
+      const { entry, tail } = this.arm(base.id, run);
+      entries.set(name, entry);
+
+      if (!tail) {
+        continue;
+      }
+
+      // Each map item joins back to the owner, which can succeed with an empty array.
+      if (kind === "map") {
+        this.edges.push({ from: tail, to: base.id, kind: "join" });
+      } else {
+        tails.push(tail);
+      }
     }
 
-    this.nodes[index] = { ...base, ...node((arm) => entries.get(arm) ?? base.id) };
+    Object.assign(
+      control,
+      node((arm) => entries.get(arm) ?? base.id),
+    );
 
-    return { id: base.id, tails };
+    const value = { ref: refId(base.id), path: [] };
+
+    const terminal =
+      kind !== "map" && graphTypeResolver(this, this.byId, this.index)(value) === "never";
+
+    this.join(terminal ? { kind: "none" } : { kind: "value", value }, tails);
+
+    return this.ref(base.id);
   }
 
-  arm(owner: NodeId, callback: () => AuthorValue) {
+  private arm(owner: NodeId, callback: () => AuthorValue) {
     const child = frame(owner);
     this.frames.push(child);
 
     try {
       const result = callback();
 
-      if (child.first === null || child.tails.length > 0) {
-        const nonReturning =
-          child.tails.length > 0 &&
-          child.tails.every((tail) =>
-            this.nodes.some(
-              (node) => node.id === tail.id && node.kind === "join" && node.result.kind === "none",
-            ),
-          );
-
-        this.add({
-          kind: "join",
-          result: nonReturning
-            ? { kind: "none" }
-            : { kind: "value", value: serialize(result, this) },
-        });
+      if (child.first === null || child.tail !== null) {
+        const terminal = child.tail?.kind === "join" && child.tail.result.kind === "none";
+        this.join(terminal ? { kind: "none" } : { kind: "value", value: serialize(result, this) });
       }
 
-      return { entry: child.first ?? owner, tails: child.tails.map((tail) => tail.id) };
+      const entry = child.first ?? owner;
+      this.index.armTails.set(entry, child.failure ?? child.tail?.id ?? entry);
+
+      return { entry, tail: child.tail?.id };
     } finally {
       this.frames.pop();
     }
   }
 
-  continueFrom(owner: NodeId, tails: NodeId[]) {
-    this.scope.tails =
-      tails.length === 0
-        ? [{ id: owner, kind: "next" }]
-        : tails.map((nodeId) => ({ id: nodeId, kind: "join" }));
-
-    const value = { ref: refId(owner), path: [] };
-
-    const type = graphTypeResolver({ input: this.input, nodes: this.nodes, edges: this.edges })(
-      value,
-    );
-
-    return this.add({
-      kind: "join",
-      result: type === "never" ? { kind: "none" } : { kind: "value", value },
-    });
-  }
-
   finish(result: AuthorValue): Graph {
-    const terminal = this.scope.first !== null && this.scope.tails.length === 0;
+    const terminal = this.scope.first !== null && this.scope.tail === null;
 
-    const output = terminal
-      ? null
-      : this.add({ kind: "join", result: { kind: "value", value: serialize(result, this) } });
+    const output = terminal ? null : this.join({ kind: "value", value: serialize(result, this) });
 
     const entry =
       this.scope.first ?? refuse("missing_entry", "The builder requires an entry node.");
@@ -265,7 +253,7 @@ export class GraphBuilder {
         (a, b) => (this.order.get(a.from) ?? 0) - (this.order.get(b.from) ?? 0),
       ),
       entry,
-      outputs: output === null ? null : { ref: refId(output.id), path: [] },
+      outputs: output === null ? null : { ref: refId(output), path: [] },
     };
   }
 }

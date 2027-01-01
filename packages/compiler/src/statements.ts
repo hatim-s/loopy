@@ -1,16 +1,16 @@
-import type { Statement } from "oxc-parser";
-import { type Context, declarationKind, refuse } from "./ast";
+import type { ExportDefaultDeclaration, Statement } from "oxc-parser";
+import { type Context, declarationKind } from "./ast";
 import { expressionRule, inspectConstants } from "./rules";
 
-export const DEFAULT_LOOPY = "Default-export a loopy() builder result.";
+const DEFAULT_LOOPY = "Default-export a loopy() builder result.";
 
-export function declarations(statement: Statement) {
+function declarations(statement: Statement) {
   return statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
 }
 
 function defaultExport(
   context: Context,
-  statement: Extract<Statement, { type: "ExportDefaultDeclaration" }>,
+  statement: ExportDefaultDeclaration,
   requireLoopy: boolean,
 ) {
   const expression = statement.declaration;
@@ -21,7 +21,7 @@ function defaultExport(
     expression.type === "TSInterfaceDeclaration";
 
   if (declared || (requireLoopy && declarationKind(expression, context.scope) !== "graph")) {
-    refuse(context, statement, "default_loopy", DEFAULT_LOOPY);
+    context.refuse(statement, "default_loopy", DEFAULT_LOOPY);
   }
 
   if (!declared) {
@@ -37,12 +37,21 @@ export function inspectStatements(
   for (const statement of statements) {
     const node = declarations(statement);
 
+    if (node?.type === "FunctionDeclaration" && node.id) {
+      context.scope.set(node.id.name, "function");
+    }
+  }
+
+  let missingDefault = requireLoopy;
+
+  for (const statement of statements) {
+    const node = declarations(statement);
+
     if (
       statement.type === "ExportAllDeclaration" ||
       (statement.type === "ExportNamedDeclaration" && statement.source)
     ) {
-      refuse(
-        context,
+      context.refuse(
         statement,
         "module_import",
         "Import and export author bindings explicitly without re-exports. Import the binding, then export it by name.",
@@ -64,22 +73,20 @@ export function inspectStatements(
     }
 
     if (node.type === "VariableDeclaration" && node.kind === "const") {
-      inspectConstants(
-        context,
-        node.declarations,
-        context.scope,
-        (init) => declarationKind(init, context.scope),
-        "Use unique const declarations with a plain name and an initial value.",
-      );
+      inspectConstants(context, node);
     } else if (statement.type === "ExportDefaultDeclaration") {
+      missingDefault = false;
       defaultExport(context, statement, requireLoopy);
     } else {
-      refuse(
-        context,
+      context.refuse(
         statement,
         "module_effect",
         "Builder modules allow imports, const data, descriptors and subgraphs only. Use const for module values and move other logic into a code() step.",
       );
     }
+  }
+
+  if (missingDefault) {
+    context.refuse({ start: 0 }, "default_loopy", DEFAULT_LOOPY);
   }
 }

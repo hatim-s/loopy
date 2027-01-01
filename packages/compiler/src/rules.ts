@@ -1,34 +1,33 @@
 import { isBoolean, isNumber, isString } from "@loopy/core";
-import type { Expression, Statement } from "oxc-parser";
-import { type Binding, type Context, name, refuse, type Scope, unwrap } from "./ast";
+import type { Expression, Statement, VariableDeclaration } from "oxc-parser";
+import { type Context, declarationKind, name, type Scope, unwrap } from "./ast";
 import { callRule, propertyRule, type RuleVisitors } from "./call-rules";
 
-export function inspectConstants(
-  context: Context,
-  declarations: Extract<Statement, { type: "VariableDeclaration" }>["declarations"],
-  scope: Scope,
-  bindingFor: (init: Expression) => Binding,
-  message: string,
-) {
-  for (const declaration of declarations) {
-    if (
-      declaration.id.type !== "Identifier" ||
-      !declaration.init ||
-      scope.has(declaration.id.name)
-    ) {
-      refuse(context, declaration, "invalid_binding", message);
+export function inspectConstants(context: Context, statement: VariableDeclaration, local?: Scope) {
+  const scope = local ?? context.scope;
+
+  for (const declaration of statement.declarations) {
+    const { id, init } = declaration;
+
+    if (id.type !== "Identifier" || !init || scope.has(id.name)) {
+      context.refuse(
+        declaration,
+        "invalid_binding",
+        local
+          ? "Use unique const bindings for graph values, with a plain name and an initial value."
+          : "Use unique const declarations with a plain name and an initial value.",
+      );
       continue;
     }
 
-    expressionRule(context, declaration.init, scope);
-    scope.set(declaration.id.name, bindingFor(declaration.init));
+    expressionRule(context, init, scope);
+    scope.set(id.name, local ? "ref" : declarationKind(init, scope));
   }
 }
 
 function callback(context: Context, node: Expression, scope: Scope) {
   if (node.type !== "ArrowFunctionExpression" || node.async) {
-    refuse(
-      context,
+    context.refuse(
       node,
       "synchronous_run",
       "Use a synchronous arrow function for graph construction. Move async work into a code() step.",
@@ -52,8 +51,7 @@ function callback(context: Context, node: Expression, scope: Scope) {
         ) {
           local.set(property.value.name, "ref");
         } else {
-          refuse(
-            context,
+          context.refuse(
             property,
             "invalid_binding",
             "Use simple reference bindings such as ({ input }), without defaults, rest or computed keys.",
@@ -61,8 +59,7 @@ function callback(context: Context, node: Expression, scope: Scope) {
         }
       }
     } else {
-      refuse(
-        context,
+      context.refuse(
         parameter,
         "invalid_binding",
         "Use simple reference bindings such as (item) or ({ input }), without defaults or rest.",
@@ -92,8 +89,7 @@ export function expressionRule(context: Context, raw: Expression, scope: Scope):
         !isNumber(node.value) &&
         !isBoolean(node.value)
       ) {
-        refuse(
-          context,
+        context.refuse(
           node,
           "forbidden_expression",
           "Use JSON literals in graph construction. Build other values in a code() step.",
@@ -106,8 +102,7 @@ export function expressionRule(context: Context, raw: Expression, scope: Scope):
         !["value", "ref", "graph"].includes(scope.get(node.name) ?? "") &&
         node.name !== "undefined"
       ) {
-        refuse(
-          context,
+        context.refuse(
           node,
           "invalid_reference",
           `'${node.name}' is not a literal or a graph reference. Use a const declared from literals or SDK calls.`,
@@ -126,8 +121,7 @@ export function expressionRule(context: Context, raw: Expression, scope: Scope):
     case "ArrayExpression":
       for (const item of node.elements) {
         if (item === null || item.type === "SpreadElement") {
-          refuse(
-            context,
+          context.refuse(
             node,
             "forbidden_expression",
             "Use explicit array items, without spreads or holes.",
@@ -149,8 +143,7 @@ export function expressionRule(context: Context, raw: Expression, scope: Scope):
 
       break;
     case "AwaitExpression":
-      refuse(
-        context,
+      context.refuse(
         node,
         "await_forbidden",
         "Graph construction cannot await. Move async work into a code() step.",
@@ -162,12 +155,12 @@ export function expressionRule(context: Context, raw: Expression, scope: Scope):
         return;
       }
 
-      refuse(context, node, "template_reference", "Use format() to interpolate graph references.");
+      context.refuse(node, "template_reference", "Use format() to interpolate graph references.");
 
       return;
   }
 
-  refuse(context, node, "forbidden_expression", forbiddenExpression(node));
+  context.refuse(node, "forbidden_expression", forbiddenExpression(node));
 }
 
 function forbiddenExpression(node: Expression) {
@@ -216,13 +209,7 @@ function forbiddenStatement(statement: Statement) {
 
 function statementRule(context: Context, statement: Statement, scope: Scope) {
   if (statement.type === "VariableDeclaration" && statement.kind === "const") {
-    inspectConstants(
-      context,
-      statement.declarations,
-      scope,
-      () => "ref",
-      "Use unique const bindings for graph values, with a plain name and an initial value.",
-    );
+    inspectConstants(context, statement, scope);
   } else if (statement.type === "ReturnStatement") {
     if (statement.argument) {
       expressionRule(context, statement.argument, scope);
@@ -230,6 +217,6 @@ function statementRule(context: Context, statement: Statement, scope: Scope) {
   } else if (statement.type === "ExpressionStatement") {
     expressionRule(context, statement.expression, scope);
   } else {
-    refuse(context, statement, "forbidden_statement", forbiddenStatement(statement));
+    context.refuse(statement, "forbidden_statement", forbiddenStatement(statement));
   }
 }

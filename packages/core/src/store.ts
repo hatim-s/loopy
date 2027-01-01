@@ -4,7 +4,14 @@ import type { StoreEffect } from "./effects";
 import type { AttemptLog } from "./executor";
 import type { ExecutionKey, NodeRun } from "./graph";
 import type { Json } from "./json";
-import type { LogRecord, RunRecord, RuntimeEvent, Schedule, WaitRecord } from "./model";
+import type {
+  LogRecord,
+  RunRecord,
+  RuntimeEvent,
+  RuntimeEventChange,
+  Schedule,
+  WaitRecord,
+} from "./model";
 import type { RateLimitResult } from "./rate-limit";
 
 export class StorageError extends Data.TaggedError("StorageError")<{
@@ -41,6 +48,10 @@ export type WaitResolution =
   | { kind: "resolved"; runId: string }
   | { kind: "rejected"; code: "unknown_hook" | "bad_request"; message: string };
 
+type HookSignal = { payload: Json; at: string };
+
+export type NamedHookSignal = HookSignal & { runId: string; name: string };
+
 type ScheduleSlot = Pick<Schedule, "workspace" | "slug" | "version" | "nextFireAt">;
 
 // The source path is private to stored schedule work. Retained rows may have no binding.
@@ -51,13 +62,42 @@ export type ScheduleFailure = Pick<Schedule, "workspace" | "slug"> & {
   retryAt: string | null;
 };
 
+const NONE = [] as const;
+
+const DAEMON = [null] as const;
+
+/** A null target wakes the daemon. An active run listens under its own id. */
+export function wakeTargets(event: RuntimeEventChange): readonly (string | null)[] {
+  const { runId } = event;
+
+  if (event.entity === "run" && event.kind === "cancel_requested") {
+    return runId === null ? DAEMON : [null, runId];
+  }
+
+  if (
+    (event.entity === "run" &&
+      (event.kind === "woken" || (event.kind === "created" && event.record.status === "queued"))) ||
+    (event.entity === "schedule" && event.kind === "saved")
+  ) {
+    return DAEMON;
+  }
+
+  if (
+    runId !== null &&
+    ((event.entity === "hook" && event.kind === "resolved") ||
+      (event.entity === "run" && event.kind === "pause_requested"))
+  ) {
+    return [runId];
+  }
+
+  return NONE;
+}
+
 export interface Store {
   getWaits(runId: string): Effect.Effect<WaitRecord[], StorageError>;
-  resolveWait(options: {
-    token: string;
-    payload: Json;
-    at: string;
-  }): Effect.Effect<WaitResolution, StorageError>;
+  resolveWait(options: HookSignal & { token: string }): Effect.Effect<WaitResolution, StorageError>;
+  /** Resolve a unique pending name under the same lock as its token. */
+  resolveNamedWait?(options: NamedHookSignal): Effect.Effect<WaitResolution, StorageError>;
   wakeRun(runId: string, at: string): Effect.Effect<WakeError | undefined, StorageError>;
   pauseRun(runId: string): Effect.Effect<WakeError | undefined, StorageError>;
   /**
@@ -74,10 +114,10 @@ export interface Store {
   pruneEvents(now: string): Effect.Effect<number, StorageError>;
   /**
    * Delivers each non-empty batch after it commits through this store instance. Writes from
-   * another connection are not observed. Control subscribers need only run, hook and schedule
-   * events. A store may still send them the full batch.
+   * another connection are not observed; the daemon is the only writer of a local home.
    */
-  subscribe(listener: (events: RuntimeEvent[]) => void, scope?: "control"): () => void;
+  subscribe(listener: (events: RuntimeEvent[]) => void): () => void;
+  subscribeWake?(runId: string | null, wake: () => void): () => void;
   acquireRateLimit(
     key: string,
     count: number,

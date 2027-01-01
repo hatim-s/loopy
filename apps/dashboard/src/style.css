@@ -1,4 +1,5 @@
-@import "tailwindcss";
+@import "tailwindcss" source("./");
+@source "../index.html";
 
 /*
  * Tokens from the approved round 4 dashboard (option 9). Dark is the primary theme and light
@@ -322,7 +323,7 @@
   }
 
   .table-scroll {
-    @apply overflow-x-auto;
+    @apply relative overflow-x-auto;
   }
 
   .data {

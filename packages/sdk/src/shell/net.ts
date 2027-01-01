@@ -1,6 +1,8 @@
 import type { Prepare } from "../descriptor";
 import { builtin, namespace, PATHS } from "./builtin";
-import { CURL_WRITE_OUT, parseCurl } from "./parse/net";
+import { CURL_MARKER, parseCurl } from "./parse/net";
+
+const CURL_WRITE_OUT = `${CURL_MARKER}%{json}`;
 
 const curlInput: Prepare = (input) => {
   const urls = (input.args?.length ?? 0) + (input.flags?.url === undefined ? 0 : 1);

@@ -1,7 +1,6 @@
 import { isBoolean, isNumber, isString } from "../validation";
 import type { DiagnosticCode } from ".";
-import { refs } from "./context";
-import { isRef } from "./ref";
+import { isRef, refs } from "./ref";
 import {
   arrayType,
   type ComparisonOperand,

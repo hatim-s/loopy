@@ -1,13 +1,14 @@
-import { isTerminalRun, type RunSnapshotView } from "@loopy/contract";
+import { isTerminalRun } from "@loopy/contract";
 import { Link } from "@tanstack/react-router";
 import { elapsed, runElapsed, timestamp } from "../../lib/format";
+import type { RunDetails } from "../../lib/view-models";
 import { isWaiting } from "../../lib/waiting";
 import { Button } from "../button";
 import { RunPill } from "../ui/status";
 import { RunActions, RunPayload, Waiting } from "./header-parts";
 
 export function RunHeader(props: {
-  snapshot: RunSnapshotView;
+  snapshot: RunDetails;
   olderThanLatest: boolean;
   now: number;
   onShowFailure: (() => void) | null;
@@ -67,7 +68,7 @@ export function RunHeader(props: {
             )}
           </p>
         </div>
-        <RunActions snapshot={snapshot} />
+        <RunActions run={run} />
       </div>
       {snapshot.hasUncertainExecutions && (
         <p role="alert" className="text-sm text-attention">

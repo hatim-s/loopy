@@ -7,7 +7,6 @@ import {
   unavailableSource,
 } from "@loopy/contract";
 import { validateCompiled } from "@loopy/contract/server";
-import { canonicalJson } from "@loopy/core";
 import { Clock, Effect } from "effect";
 import { canonicalPath, publishExclusive, readRegularFile, writeFileAtomically } from "../os";
 import {
@@ -18,10 +17,8 @@ import {
 } from "../service";
 import {
   acquireCatalogLock,
-  migrationRequired,
-  readRegistration,
+  readDefinition,
   registrationPath,
-  serializeRegistration,
   storeGraphPin,
 } from "./catalog-files";
 import type { Registry } from "./registry";
@@ -41,7 +38,7 @@ function storeBundlePin(file: string, bytes: Uint8Array) {
 }
 
 export const saveCompiled = Effect.fn(function* (registry: Registry, body: PutLoopyBody) {
-  const { bundles, sourceArtifact } = yield* validateCompiled(body).pipe(
+  const { bundles, sourceArtifact, graphJson } = yield* validateCompiled(body).pipe(
     Effect.catchTag("CompiledValidationError", (cause) =>
       Effect.fail(new ArtifactValidationError({ cause })),
     ),
@@ -61,15 +58,10 @@ export const saveCompiled = Effect.fn(function* (registry: Registry, body: PutLo
     registrySync("lock definition", () => acquireCatalogLock(file)),
     () =>
       Effect.gen(function* () {
-        const { previous, owner } = yield* registrySync("compare definition", () => {
-          const registration = readRegistration(file);
-
-          if (registration?.kind === "legacy") {
-            throw migrationRequired(file);
-          }
-
-          return { previous: registration?.entry, owner: canonicalPath(source.path) };
-        });
+        const { previous, owner } = yield* registrySync("compare definition", () => ({
+          previous: readDefinition(file),
+          owner: canonicalPath(source.path),
+        }));
 
         if (previous && previous.source !== owner && !replace) {
           return yield* new RegistryConflictError({
@@ -98,11 +90,14 @@ export const saveCompiled = Effect.fn(function* (registry: Registry, body: PutLo
             });
           }
 
-          for (const bundle of bundles) {
-            storeBundlePin(registry.bundlePath(bundle.bundleHash), bundle.bytes);
+          // Validation checks every node's bytes, but equal hashes share one pin.
+          const pins = new Map(bundles.map(({ bundleHash, bytes }) => [bundleHash, bytes]));
+
+          for (const [hash, bytes] of pins) {
+            storeBundlePin(registry.bundlePath(hash), bytes);
           }
 
-          storeGraphPin(graphFile, canonicalJson(graph));
+          storeGraphPin(graphFile, graphJson);
         });
         yield* registry.pinSource(slug, capture);
 
@@ -121,7 +116,7 @@ export const saveCompiled = Effect.fn(function* (registry: Registry, body: PutLo
         };
 
         yield* registrySync("publish definition", () =>
-          writeFileAtomically(file, serializeRegistration(entry), 0o600),
+          writeFileAtomically(file, `${JSON.stringify(entry)}\n`, 0o600),
         );
 
         return entry;

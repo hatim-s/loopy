@@ -1,21 +1,25 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  type DefinitionSummary,
   decodeJson,
   definitionSummary,
-  LOCAL_MAX_REQUEST_BYTES,
+  type Graph,
   MAX_SOURCE_JSON_BYTES,
   type PutLoopyBody,
+  type SavedLoopy,
   type SourceArtifact,
   sourceArtifactSchema,
   unavailableSource,
 } from "@loopy/contract";
 import { canonicalJson, hashSchema, validateSlug } from "@loopy/core";
-import { Effect, Schema } from "effect";
+import { Duration, Effect, Exit, Schema } from "effect";
 import { canonicalPath, publishExclusive, readRegularFile, SecretStore } from "../os";
 import { type ArtifactRegistry, RegistryError, registrySync } from "../service";
 import {
-  migrationRequired,
+  catalogVersion,
+  readCatalogText,
+  readDefinition,
   readRegistration,
   registrationNames,
   registrationPath,
@@ -26,6 +30,8 @@ import { redactSourceArtifact } from "./source-view";
 
 const isHash = Schema.is(hashSchema);
 
+const decodeSource = decodeJson(sourceArtifactSchema);
+
 function artifactName(hash: string, extension: string): string {
   if (!isHash(hash)) {
     throw new Error("Invalid artifact hash. Save the loopy again.");
@@ -34,14 +40,42 @@ function artifactName(hash: string, extension: string): string {
   return `${hash}.${extension}`;
 }
 
-const registryPromise = <A>(operation: string, run: () => Promise<A>) =>
-  Effect.tryPromise({
-    try: run,
-    catch: (cause) => new RegistryError({ operation, cause }),
+// Share concurrent reads of the same file version. Only successful validations are reusable.
+function recentArtifacts<A>() {
+  const cache = new Map<string, Effect.Effect<A, RegistryError>>();
+
+  return Effect.fnUntraced(function* (file: string, load: Effect.Effect<A, RegistryError>) {
+    const key = yield* registrySync("inspect artifact", () => catalogVersion(file));
+
+    if (!key) {
+      return yield* load;
+    }
+
+    let cached = cache.get(key);
+
+    if (!cached) {
+      const oldest = cache.keys().next();
+
+      if (cache.size >= 8 && !oldest.done) {
+        cache.delete(oldest.value);
+      }
+
+      cached = yield* Effect.cachedWithTTL(load, (exit) =>
+        Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
+      );
+      cache.set(key, cached);
+    }
+
+    // Callers can mutate their own graphs and registrations.
+    return structuredClone(yield* cached);
   });
+}
 
 export class Registry implements ArtifactRegistry {
   readonly globalDirectory: string;
+  private summaries = new Map<string, DefinitionSummary | null>();
+  private readonly definitions = recentArtifacts<SavedLoopy | null>();
+  private readonly graphs = recentArtifacts<Graph>();
 
   static make(home: string, secretStore?: Pick<SecretStore, "snapshot">) {
     return registrySync("open registry", () => {
@@ -59,11 +93,36 @@ export class Registry implements ArtifactRegistry {
   }
 
   listSummaries() {
-    return this.list().pipe(
-      Effect.map((entries) =>
-        entries.map((entry) => ({ ...definitionSummary(entry), scope: "global" as const })),
-      ),
-    );
+    return registrySync("list definitions", () => {
+      const active = new Map<string, DefinitionSummary | null>();
+      const summaries: DefinitionSummary[] = [];
+
+      for (const slug of registrationNames(this.globalDirectory)) {
+        const file = registrationPath(this.globalDirectory, slug);
+        const version = catalogVersion(file);
+        let summary = version ? this.summaries.get(version) : undefined;
+
+        if (summary === undefined) {
+          const registration = readRegistration(file);
+          summary =
+            registration?.kind === "current"
+              ? { ...definitionSummary(registration.entry), scope: "global" }
+              : null;
+        }
+
+        if (version) {
+          active.set(version, summary);
+        }
+
+        if (summary) {
+          summaries.push(summary);
+        }
+      }
+
+      this.summaries = active;
+
+      return structuredClone(summaries);
+    });
   }
 
   save(body: PutLoopyBody) {
@@ -71,26 +130,16 @@ export class Registry implements ArtifactRegistry {
   }
 
   get(slug: string) {
-    return registrySync("read definition", () => {
-      const file = registrationPath(this.globalDirectory, slug);
-      const registration = readRegistration(file);
+    return Effect.gen({ self: this }, function* () {
+      const file = yield* registrySync("read definition", () =>
+        registrationPath(this.globalDirectory, slug),
+      );
 
-      if (registration?.kind === "legacy") {
-        throw migrationRequired(file);
-      }
-
-      return registration?.entry ?? null;
+      return yield* this.definitions(
+        file,
+        registrySync("read definition", () => readDefinition(file)),
+      );
     });
-  }
-
-  list() {
-    return registrySync("list definitions", () =>
-      registrationNames(this.globalDirectory).flatMap((slug) => {
-        const registration = readRegistration(registrationPath(this.globalDirectory, slug));
-
-        return registration?.kind === "current" ? [registration.entry] : [];
-      }),
-    );
   }
 
   bundlePath(hash: string): string {
@@ -133,16 +182,14 @@ export class Registry implements ArtifactRegistry {
       }
 
       const artifact = yield* registrySync("decode source", () =>
-        decodeJson(sourceArtifactSchema)(contents.toString("utf8")),
+        decodeSource(contents.toString("utf8")),
       );
 
       if (artifact.revision !== revision) {
-        return yield* Effect.fail(
-          new RegistryError({
-            operation: "read source",
-            cause: new Error("Source artifact does not match the requested revision."),
-          }),
-        );
+        return yield* new RegistryError({
+          operation: "read source",
+          cause: new Error("Source artifact does not match the requested revision."),
+        });
       }
 
       return artifact;
@@ -164,17 +211,24 @@ export class Registry implements ArtifactRegistry {
     return Effect.gen({ self: this }, function* () {
       const file = yield* registrySync("graph path", () => this.graphPath(revision));
 
-      const contents = yield* registrySync("read graph", () => {
-        const bytes = readRegularFile(file, LOCAL_MAX_REQUEST_BYTES);
+      const read = registrySync("read graph", () => {
+        const text = readCatalogText(file);
 
-        if (bytes === null) {
+        if (text === null) {
           throw new Error(`Graph revision '${revision}' is missing.`);
         }
 
-        return bytes.toString("utf8");
-      });
+        return text;
+      }).pipe(
+        Effect.flatMap((contents) =>
+          Effect.tryPromise({
+            try: () => readHistoricalGraph(contents, revision),
+            catch: (cause) => new RegistryError({ operation: "decode graph", cause }),
+          }),
+        ),
+      );
 
-      return yield* registryPromise("decode graph", () => readHistoricalGraph(contents, revision));
+      return yield* this.graphs(file, read);
     });
   }
 }

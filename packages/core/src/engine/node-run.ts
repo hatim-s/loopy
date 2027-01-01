@@ -1,67 +1,13 @@
-import {
-  type ExecutionAddress,
-  type ExecutionKey,
-  executionKeyString,
-  sameExecution,
-} from "../graph/key";
-import type { NodeRun } from "../graph/node-run";
+import type { ExecutionKey } from "../graph/key";
+import { type NodeRun, nodeRunBase } from "../graph/node-run";
 import type { Node } from "../graph/nodes";
+import type { NodeId } from "../graph/values";
 import type { RunOutcome } from "../model";
 import type { EngineEffect } from "./effects";
 import type { ResolutionContext } from "./resolve";
 import type { EngineState } from "./state";
 
-type Positions = Map<string, Map<number | string | undefined, number>>;
-
-type TurnState = EngineState & { positions?: Positions };
-
-export type Transition = { state: TurnState; effects: EngineEffect[] };
-
-// Small turns cost less to scan. Build the index once as a large history is read,
-// then record only appends. Replacements keep their original position.
-const INDEX_THRESHOLD = 64;
-
-// A plain map normally has thousands of items for just a few nodes. Keep their
-// numeric indices instead of copying the run and scope names into every lookup key.
-function slot(key: ExecutionAddress) {
-  return key.scope.length > 1 ? executionKeyString(key) : key.scope[0]?.index;
-}
-
-function remember(positions: Positions, key: ExecutionKey, index: number) {
-  let items = positions.get(key.nodeId);
-
-  if (!items) {
-    items = new Map();
-    positions.set(key.nodeId, items);
-  }
-
-  const id = slot(key);
-
-  if (!items.has(id)) {
-    items.set(id, index);
-  }
-}
-
-function indexRuns(runs: NodeRun[]) {
-  const positions: Positions = new Map();
-
-  for (const [index, run] of runs.entries()) {
-    remember(positions, run.key, index);
-  }
-
-  return positions;
-}
-
-export function turnState(state: EngineState): TurnState {
-  // Writes replace records as units and never mutate an older snapshot.
-  const nodeRuns = state.nodeRuns.slice();
-
-  return {
-    ...state,
-    nodeRuns,
-    positions: nodeRuns.length >= INDEX_THRESHOLD ? indexRuns(nodeRuns) : undefined,
-  };
-}
+export type Transition = { state: EngineState; effects: EngineEffect[]; runs: RunScope };
 
 export type Execution<N extends Node = Node> = {
   node: N;
@@ -70,48 +16,69 @@ export type Execution<N extends Node = Node> = {
   context: ResolutionContext;
 };
 
-function position(state: TurnState, key: ExecutionAddress) {
-  if (state.positions) {
-    const index = state.positions.get(key.nodeId)?.get(slot(key));
+// Keep the public node run array in write order. Only this turn needs the scope index.
+export class RunScope {
+  readonly positions = new Map<string, number>();
+  readonly iterations = new Map<NodeId, Map<number, RunScope>>();
 
-    if (index === undefined) {
-      return -1;
+  constructor(
+    readonly state: EngineState,
+    readonly parent?: RunScope,
+  ) {}
+
+  child(nodeId: NodeId, index: number): RunScope {
+    const items = this.iterations.get(nodeId) ?? new Map<number, RunScope>();
+    const child = items.get(index) ?? new RunScope(this.state, this);
+    items.set(index, child);
+    this.iterations.set(nodeId, items);
+
+    return child;
+  }
+
+  at(scope: ExecutionKey["scope"]) {
+    return scope.reduce<RunScope>((runs, part) => runs.child(part.nodeId, part.index), this);
+  }
+
+  find(key: ExecutionKey) {
+    if (this.state.runId !== key.runId) {
+      return undefined;
     }
 
-    // A slot only identifies a candidate. Always check the run and ordered scope.
-    const candidate = state.nodeRuns[index];
+    const runs = key.scope.reduce<RunScope | undefined>(
+      (scope, part) => scope?.iterations.get(part.nodeId)?.get(part.index),
+      this,
+    );
 
-    if (candidate && sameExecution(candidate.key, key)) {
-      return index;
+    return runs?.get(key.nodeId);
+  }
+
+  get(id: string) {
+    const position = this.positions.get(id);
+
+    return position === undefined ? undefined : this.state.nodeRuns[position];
+  }
+}
+
+export function indexRuns(state: EngineState) {
+  const root = new RunScope(state);
+
+  for (const [index, { key }] of state.nodeRuns.entries()) {
+    if (key.runId === state.runId) {
+      const { positions } = root.at(key.scope);
+
+      if (!positions.has(key.nodeId)) {
+        positions.set(key.nodeId, index);
+      }
     }
   }
 
-  return state.nodeRuns.findIndex((run) => sameExecution(run.key, key));
-}
-
-export function findNodeRun(state: TurnState, key: ExecutionAddress): NodeRun | undefined {
-  return state.nodeRuns[position(state, key)];
+  return root;
 }
 
 export function runBase(execution: Execution, at: string, maxAttempts = 1) {
-  const { key, previous } = execution;
-
-  const base: Pick<
-    NodeRun,
-    "key" | "attempt" | "maxAttempts" | "startedAt" | "receipt" | "inputView"
-  > = {
-    key,
-    attempt: previous?.attempt ?? 1,
-    maxAttempts: previous?.maxAttempts ?? maxAttempts,
-    startedAt: previous?.startedAt ?? at,
-    receipt: previous?.receipt ?? "none",
-  };
-
-  if (previous?.inputView !== undefined) {
-    base.inputView = previous.inputView;
-  }
-
-  return base;
+  return execution.previous
+    ? nodeRunBase(execution.previous)
+    : { key: execution.key, attempt: 1, maxAttempts, startedAt: at, receipt: "none" as const };
 }
 
 export function addMs(at: string, ms: number): string {
@@ -119,21 +86,12 @@ export function addMs(at: string, ms: number): string {
 }
 
 export function write(transition: Transition, nodeRun: NodeRun) {
-  const { state } = transition;
-  const index = position(state, nodeRun.key);
-
-  if (index < 0) {
-    const size = state.nodeRuns.push(nodeRun);
-
-    if (size === INDEX_THRESHOLD) {
-      state.positions = indexRuns(state.nodeRuns);
-    } else if (state.positions) {
-      remember(state.positions, nodeRun.key, size - 1);
-    }
-  } else {
-    state.nodeRuns[index] = nodeRun;
-  }
-
+  const { nodeId, scope } = nodeRun.key;
+  const { positions } = transition.runs.at(scope);
+  const { nodeRuns } = transition.state;
+  const index = positions.get(nodeId) ?? nodeRuns.length;
+  positions.set(nodeId, index);
+  nodeRuns[index] = nodeRun;
   transition.effects.push({ kind: "write_node_run", nodeRun });
 }
 

@@ -1,38 +1,31 @@
 # Anti-slop source
 
-Source: https://github.com/dmmulroy/anti-slop
-Commit: c44ef22ca116d0ba62a3ff663a0bd13a3f3fa40b
+The 18 generic rules, shared helpers and ESLint Stylistic files come from
+[anti-slop at c44ef22](https://github.com/dmmulroy/anti-slop/tree/c44ef22ca116d0ba62a3ff663a0bd13a3f3fa40b/src).
+Both MIT licenses are preserved.
 
-The 18 generic rules, shared helpers, and ESLint Stylistic vendor files are
-ported from `src/` to `tools/anti-slop/`. Both MIT licenses are preserved.
+## Local changes
 
-Local changes:
-- TypeScript is emitted as readable ESM JavaScript for direct Node/ESLint loading.
-- Oxlint `defineRule` and `eslintCompatPlugin` wrappers are removed.
-- `createOnce` becomes ESLint `create`, allocating state per file.
-- Oxlint byte offsets become ESLint `range` offsets.
-- The flat config enables every generic rule at error severity and ignores
-  the vendored plugin.
+- Node loads the emitted ESM directly. The port uses ESLint's per-file
+  `create` hook and `range` offsets in place of Oxlint's wrappers and byte offsets.
+- The rules index TypeScript ESLint's resolved references once per parsed file.
+  Type arguments bind to their declarations so shadowed names stay separate.
+- The module-mocking rule also checks Bun's `mock.module`, `vi.mock` and
+  `jest.mock`. Function mocks and spies remain available.
 
-The upstream Effect rules are not ported. This repository uses Effect, and its
-Effect checks come from `@effect/language-service` diagnostics in `typecheck`.
-Oxlint's native `oxc/no-accumulating-spread` is not part of this ESLint plugin.
-Source findings are fixed, with individual documented exceptions for validators of untrusted input.
+## Running the checks
 
-Validation: all 18 upstream generic RuleTester suites pass under TypeScript
-ESLint 8.66.0 after adapting their runner and parser.
+`bun run lint` runs Biome, ESLint and the adapted RuleTester suites in
+`_tests_/`. ESLint enables all 18 rules at error severity and skips the
+vendored plugin itself. Run `node tools/anti-slop/_tests_/run.mjs` to test
+just the plugin.
 
-## Linter migration
-
-ESLint now owns JavaScript and TypeScript linting. Biome retains formatting
-and import organization. The lint script checks Biome before ESLint.
-Explicit Biome policies and source/test overrides are mapped to ESLint rules.
-Cognitive complexity uses SonarJS; filenames and Node imports use Unicorn.
-Type-only exports and thrown errors use TypeScript ESLint typed rules.
-The two engines do not have identical recommended presets.
-
-The adapted upstream suites are in `_tests_/`, and `bun run lint` runs them
-with `node tools/anti-slop/_tests_/run.mjs` under ESLint 10.8.1.
+Biome checks formatting, imports and Effect composition with lintEffect.
+Its `noAccumulatingSpread` rule catches spread copies in reducers. The local
+ESLint rule covers copies made by methods such as `concat` and `slice`.
+Typed ESLint checks cover type-only exports, thrown errors, unhandled promises,
+duplicate union and intersection members and redundant assertions.
+`bun run typecheck` checks Effect types with `effect-tsgo`.
 
 Boundary predicates and assertion functions may use runtime `typeof` via
 the upstream `allowInTypeGuards: true` option. Ad hoc narrowing remains an error.

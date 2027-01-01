@@ -5,33 +5,50 @@ import type { Context } from "./context";
 import { CliError } from "./errors";
 import { followEvents } from "./events";
 
-const waitFromSnapshot = Effect.fn(function* (context: Context, id: string) {
-  const read = request(context, routes.run, { params: { id } });
-  const snapshot = yield* read;
+export function readRun(
+  context: Context,
+  id: string,
+  view: "run" | "result" | "full",
+  wait: boolean | undefined,
+) {
+  const params = { id };
+  const payload = view === "full" ? "omit" : view === "result" ? "omit-input" : undefined;
+  const summary = request(context, routes.runSummary, { params, query: { payload } });
+  const read = view === "full" ? request(context, routes.run, { params }) : summary;
 
-  if (isTerminalRun(snapshot.run.status)) {
-    return snapshot;
+  if (!wait) {
+    return read;
   }
 
-  // Replay closes the gap between the snapshot and the stream. Only the store can
-  // confirm whether an earlier attempt was uncertain, even after a successful rescue.
-  yield* followEvents(context, snapshot, (events) =>
-    events.some(
-      (event) => event.entity === "run" && event.runId === id && isTerminalRun(event.record.status),
-    ),
-  );
+  return Effect.gen(function* () {
+    // Wait on the summary cursor. A full inspection only needs the final step history.
+    const snapshot = yield* summary;
 
-  const finished = yield* read;
+    if (isTerminalRun(snapshot.run.status)) {
+      return view === "full" ? yield* read : snapshot;
+    }
 
-  if (!isTerminalRun(finished.run.status)) {
-    return yield* new CliError({ message: "The terminal event disagrees with the run snapshot." });
-  }
+    yield* followEvents(
+      context,
+      { after: snapshot.cursor, epoch: snapshot.epoch, runId: id, watch: "status" },
+      (events) =>
+        events.some(
+          (event) =>
+            event.entity === "run" && event.runId === id && isTerminalRun(event.record.status),
+        ),
+    );
 
-  return finished;
-});
+    // The final read includes uncertain attempts even after a successful rescue.
+    const finished = yield* read;
 
-export const waitForRun = (context: Context, id: string) =>
-  waitFromSnapshot(context, id).pipe(
+    if (!isTerminalRun(finished.run.status)) {
+      return yield* new CliError({
+        message: "The terminal event disagrees with the run snapshot.",
+      });
+    }
+
+    return finished;
+  }).pipe(
     Effect.retry({
       times: 1,
       while: (error) => error._tag === "HttpError" && error.code === "stale_cursor",
@@ -44,6 +61,7 @@ export const waitForRun = (context: Context, id: string) =>
         }),
     ),
   );
+}
 
 export const runOutput = Effect.fn(function* (
   context: Context,
@@ -55,7 +73,7 @@ export const runOutput = Effect.fn(function* (
 
   const { id } = run;
 
-  const { output } = yield* request(context, routes.runPayload, { params: { id } }).pipe(
+  const { output } = yield* request(context, routes.runOutput, { params: { id } }).pipe(
     Effect.mapError(
       (cause) =>
         new CliError({ message: `Could not read output for run ${id}. ${cause.message}`, cause }),

@@ -1,58 +1,24 @@
-import type { GraphView, SourceArtifact } from "@loopy/contract";
+import type { GraphRevisionView, SourceArtifact } from "@loopy/contract";
 import { type ReactNode, useMemo, useState } from "react";
-import { OUTLINE_FILE, printOutline } from "../../lib/outline";
+import { sourceListing } from "../../lib/outline";
 import type { NodeMark } from "../../lib/run-marks";
-import type { Loaded, SourceFile, SourceRange } from "../../lib/view-models";
+import type { Loaded } from "../../lib/view-models";
 import { CodeView } from "./code-view";
-
-const UNAVAILABLE = {
-  not_captured: "Source was not captured when this revision was saved.",
-  too_large: "Source for this revision was over the capture limit.",
-  redacted: "Source for this revision held a stored secret value, so it was not kept.",
-} satisfies Record<Extract<SourceArtifact, { status: "unavailable" }>["reason"], string>;
-
-type Listing = {
-  files: SourceFile[];
-  ranges: SourceRange[];
-  /** Null for the author's source; otherwise why the listing is an outline. */
-  outline: string | null;
-};
-
-function listing(source: Loaded<SourceArtifact>, graph: GraphView): Listing | null {
-  if (source.state === "loading") {
-    return null;
-  }
-
-  if (source.state === "ready" && source.data.status === "available") {
-    return { files: source.data.files, ranges: source.data.ranges, outline: null };
-  }
-
-  const outline = printOutline(graph);
-
-  const reason =
-    source.state === "ready" && source.data.status === "unavailable"
-      ? UNAVAILABLE[source.data.reason]
-      : `The daemon did not return source: ${source.state === "error" ? source.error.message : ""}`;
-
-  return {
-    files: [{ id: OUTLINE_FILE, path: "Compiled graph", content: outline.content }],
-    ranges: outline.ranges,
-    outline: reason,
-  };
-}
 
 /** Without captured source, the pane prints an outline of the compiled graph and says so. */
 export function SourcePane(props: {
   source: Loaded<SourceArtifact>;
-  graph: GraphView;
+  graph: GraphRevisionView;
   marks: ReadonlyMap<string, NodeMark>;
   selected: string | null;
   onSelect: (id: string) => void;
   toolbar?: ReactNode;
 }) {
   const { source, graph, marks, selected, onSelect, toolbar } = props;
-  const list = useMemo(() => listing(source, graph), [source, graph]);
-  const entryFile = list?.ranges.find((range) => range.nodeId === graph.entry)?.fileId;
+  const artifact = source.state === "ready" ? source.data : undefined;
+  const error = source.state === "error" ? source.error : undefined;
+  const list = useMemo(() => sourceListing(graph, artifact, error), [graph, artifact, error]);
+  const entryFile = list?.ranges.find((range) => range.nodeId === graph.graph.entry)?.fileId;
   const selectedFile = list?.ranges.find((range) => range.nodeId === selected)?.fileId;
   const [fileId, setFileId] = useState(selectedFile ?? null);
   const [followed, setFollowed] = useState(selectedFile);

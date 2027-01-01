@@ -11,13 +11,39 @@
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowUnusedLabels": false,
+    "allowUnreachableCode": false,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "plugins": [
       {
         "name": "@effect/language-service",
+        "diagnostics": true,
         "includeSuggestionsInTsc": false,
-        "ignoreEffectWarningsInTscExitCode": false
+        "ignoreEffectWarningsInTscExitCode": false,
+        "ignoreEffectErrorsInTscExitCode": false,
+        "diagnosticSeverity": {
+          "anyUnknownInErrorContext": "error",
+          "classSelfMismatch": "error",
+          "duplicatePackage": "error",
+          "effectFnImplicitAny": "error",
+          "effectInFailure": "error",
+          "effectInVoidSuccess": "error",
+          "effectTryWithoutCatch": "error",
+          "floatingEffect": "error",
+          "missingEffectContext": "error",
+          "missingEffectError": "error",
+          "missingLayerContext": "error",
+          "missingStarInYieldEffectGen": "error",
+          "outdatedApi": "error",
+          "promiseInEffectSuccess": "error",
+          "runEffectInsideEffect": "error",
+          "tryCatchInEffectGen": "error",
+          "unsafeEffectTypeAssertion": "error"
+        }
       }
     ],
     "types": ["bun-types"],

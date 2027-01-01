@@ -10,7 +10,7 @@ import {
   sourceArtifactSchema,
 } from "@loopy/contract";
 import { Registry } from "@loopy/runtime/local";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { compiledBody } from "../../runtime/_tests_/fixtures/compiled";
 import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
 import { fixtureSecretStore } from "../../runtime/_tests_/fixtures/secret-store";
@@ -18,44 +18,39 @@ import { saveCompiled } from "../../runtime/src/local/save-compiled";
 import { compile } from "../src";
 import { compileOrThrow } from "./fixtures/compile";
 
-const sdk = "@hatimcodes/loopy";
-
-async function fixture() {
+function fixture() {
   const root = qualityTestRoot("source");
 
   return { root, file: join(root, "entry.ts"), home: join(root, "home") };
 }
 
-function artifact(revision: string, content: string): SourceArtifact {
+function artifact(revision: string, content: string) {
   return {
     version: 1,
     status: "available",
     revision,
     files: [{ id: "file-0", path: "entry.ts", content }],
     ranges: [],
-  };
+  } satisfies SourceArtifact;
 }
 
 async function compiled(file: string, root: string) {
-  const result = await compileOrThrow(file);
-
   return {
-    ...result,
-    bundles: result.bundles,
+    ...(await compileOrThrow(file)),
     source: { path: file, workspace: root },
     replace: false,
   };
 }
 
 test("source stays pinned after author edits, same-revision saves and later revisions", async () => {
-  const f = await fixture();
-  const source = `import {loopy,wait} from ${JSON.stringify(sdk)};\nexport default loopy("pinned", {input:{},run:()=>\nwait("hook", {payload:{kind:"value",type:"string"}})});\n`;
+  const f = fixture();
+  const source = `import {loopy,wait} from "@hatimcodes/loopy";\nexport default loopy("pinned", {input:{},run:()=>\nwait("hook", {\n  payload:{kind:"value",type:"string"}\n})});\n`;
   await writeFile(f.file, source);
   const first = await compiled(f.file, f.root);
   expect(first.sourceArtifact).toMatchObject({
     status: "available",
     files: [{ content: source }],
-    ranges: [{ nodeId: first.graph.nodes[0]?.id, startLine: 3, endLine: 3 }],
+    ranges: [{ nodeId: first.graph.nodes[0]?.id, startLine: 3, endLine: 5 }],
   });
   const registry = await Effect.runPromise(Registry.make(f.home));
   await Effect.runPromise(saveCompiled(registry, first));
@@ -83,7 +78,7 @@ test("source stays pinned after author edits, same-revision saves and later revi
 });
 
 test("old registry metadata never gains today's source for an existing revision", async () => {
-  const f = await fixture();
+  const f = fixture();
   const body = await compiledBody("legacy", f.file);
   const registry = await Effect.runPromise(Registry.make(f.home));
   await Effect.runPromise(registry.save(body));
@@ -108,7 +103,7 @@ test("old registry metadata never gains today's source for an existing revision"
 });
 
 test("source lookup rejects traversal and never opens source metadata paths", async () => {
-  const f = await fixture();
+  const f = fixture();
   const body = await compiledBody("safe", join(f.root, "never-read-this.ts"));
   const registry = await Effect.runPromise(Registry.make(f.home));
   await Effect.runPromise(saveCompiled(registry, body));
@@ -124,19 +119,16 @@ test("source lookup rejects traversal and never opens source metadata paths", as
     status: "unavailable",
     reason: "not_captured",
   });
-  expect(
-    Schema.decodeUnknownExit(sourceArtifactSchema)(
-      {
-        ...artifact(body.revision, "x"),
-        files: [{ id: "file-0", path: "../outside", content: "x" }],
-      },
-      { onExcessProperty: "error" },
-    )._tag === "Success",
-  ).toBe(false);
+  expect(() =>
+    decodeBoundary(sourceArtifactSchema)({
+      ...artifact(body.revision, "x"),
+      files: [{ id: "file-0", path: "../outside", content: "x" }],
+    }),
+  ).toThrow();
 });
 
 test("source boundaries validate ranges and byte caps while save checks graph identity", async () => {
-  const f = await fixture();
+  const f = fixture();
   const body = await compiledBody("validated", f.file);
   const registry = await Effect.runPromise(Registry.make(f.home));
   await expect(
@@ -145,10 +137,6 @@ test("source boundaries validate ranges and byte caps while save checks graph id
     ),
   ).rejects.toThrow("Source must name");
   const available = artifact(body.revision, "x");
-
-  if (available.status !== "available") {
-    throw new Error("Expected source");
-  }
 
   expect(() =>
     decodeBoundary(putLoopyBodySchema)({
@@ -170,15 +158,12 @@ test("source boundaries validate ranges and byte caps while save checks graph id
       }),
     ),
   ).rejects.toThrow("Source must name");
-  expect(
-    Schema.decodeUnknownExit(putLoopyBodySchema)(
-      {
-        ...body,
-        sourceArtifact: { ...available, resolvedSecrets: { TOKEN: "forbidden" } },
-      },
-      { onExcessProperty: "error" },
-    )._tag === "Success",
-  ).toBe(false);
+  expect(() =>
+    decodeBoundary(putLoopyBodySchema)({
+      ...body,
+      sourceArtifact: { ...available, resolvedSecrets: { TOKEN: "forbidden" } },
+    }),
+  ).toThrow();
   const file = { id: "file-0", path: "entry.ts", content: "é".repeat(MAX_SOURCE_BYTES) };
   expect(sourceArtifactOrUnavailable({ ...available, files: [file] })).toMatchObject({
     status: "unavailable",
@@ -198,7 +183,7 @@ test("source boundaries validate ranges and byte caps while save checks graph id
 });
 
 test("source containing a stored secret is withheld before persistence and on later retrieval", async () => {
-  const f = await fixture();
+  const f = fixture();
   const body = await compiledBody("private", f.file);
   const secrets = fixtureSecretStore(f.home);
   const registry = await Effect.runPromise(Registry.make(f.home, secrets));
@@ -231,10 +216,10 @@ test("source containing a stored secret is withheld before persistence and on la
 });
 
 test("repeated subgraph labels have authentic source without invented node ranges", async () => {
-  const f = await fixture();
+  const f = fixture();
   await writeFile(
     f.file,
-    `import {loopy,wait,subgraph} from ${JSON.stringify(sdk)};\nconst child=subgraph("child",()=>wait("hook",{payload:{kind:"value",type:"string"}}));\nexport default loopy("ambiguous",{input:{},run:()=>{child();return child();}});`,
+    `import {loopy,wait,subgraph} from "@hatimcodes/loopy";\nconst child=subgraph("child",()=>wait("hook",{payload:{kind:"value",type:"string"}}));\nexport default loopy("ambiguous",{input:{},run:()=>{child();return child();}});`,
   );
   const result = await compiled(f.file, f.root);
   expect(result.sourceArtifact).toMatchObject({ status: "available", ranges: [] });

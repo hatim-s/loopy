@@ -1,5 +1,7 @@
-import type { Store } from "@loopy/core";
-import { Clock, Effect } from "effect";
+import type { Executor, Graph, Store } from "@loopy/core";
+import { Clock, Effect, type Scope } from "effect";
+import { TestClock } from "effect/testing";
+import { FakeExecutor } from "../../../core/_tests_/fixtures/run";
 import { type DaemonOptions, makeDaemon } from "../../src/host";
 import { openRunStore } from "../../src/store";
 import { fixedClock } from "./clock";
@@ -8,19 +10,37 @@ import { eventually } from "./wait";
 
 export const fixtureStore = (home: string) => runScoped(openRunStore(home));
 
-/** Each daemon pass fires due schedules and then reads due runs, so dueRuns calls count passes. */
-export function countPasses(store: Pick<Store, "dueRuns">) {
-  let passes = 0;
-  const dueRuns = store.dueRuns.bind(store);
+export const runWithClock = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) =>
+  Effect.runPromise(program.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
 
-  store.dueRuns = (now, limit) =>
-    dueRuns(now, limit).pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          passes++;
-        }),
-      ),
-    );
+export function daemonFor(
+  store: Store,
+  graph: Graph,
+  {
+    executor = new FakeExecutor(),
+    ...options
+  }: Partial<Omit<DaemonOptions, "store">> & {
+    executor?: Executor;
+  } = {},
+) {
+  return makeDaemon({
+    store,
+    concurrency: 1,
+    prepare: () => Effect.succeed({ graph, executor }),
+    definitionFor: () => Effect.succeed({ revision: "bundle", graph }),
+    ...options,
+  });
+}
+
+/** A full daemon still recovers pauses and fires schedules, but skips the run backlog. */
+export function countPasses(store: Pick<Store, "recoverPauses">) {
+  let passes = 0;
+  const recover = store.recoverPauses.bind(store);
+
+  store.recoverPauses = () =>
+    Effect.map(recover(), () => {
+      passes++;
+    });
 
   return () => passes;
 }

@@ -7,10 +7,13 @@ import { printJson } from "../output";
 export const list = defineCommand({
   path: ["list"],
   summary: "List saved loopies",
-  options: {},
+  options: {
+    summary: { type: "boolean", description: "Skip input schemas, schedules and run history." },
+  },
   positionals: [],
-  run: (cli) =>
-    Effect.gen(function* () {
-      printJson(yield* request(cli, routes.loopies, { query: { workspace: cli.cwd } }));
-    }),
+  run: (cli) => {
+    const route = cli.values.summary ? routes.catalog : routes.loopies;
+
+    return Effect.map(request(cli, route, { query: { workspace: cli.cwd } }), printJson);
+  },
 });

@@ -10,7 +10,6 @@ import {
   readCatalogText,
   registrationNames,
   registrationPath,
-  serializeRegistration,
   storeGraphPin,
   withCatalogLock,
 } from "./catalog-files";
@@ -139,7 +138,8 @@ const migrateOne = Effect.fn(function* (
         slug,
         target,
         previous,
-        contents: serializeRegistration(entry),
+        // Interrupted migrations must reproduce the bytes recorded by an existing journal.
+        contents: `${JSON.stringify(entry, null, 2)}\n`,
       });
 
       return { ...result, status: "migrated" } as const;

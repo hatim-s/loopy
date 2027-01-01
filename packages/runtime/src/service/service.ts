@@ -3,24 +3,24 @@ import { makeDefinitionOperations } from "./definition";
 import { makeRunOperations } from "./mutations";
 import { makeRunQueries } from "./queries";
 import type { ServiceOptions } from "./registry";
-import { makeRunViews } from "./run-views";
+import { makeRunViews, type RunViews } from "./run-views";
 import { makeScheduleOperations } from "./schedules";
 
-export function makeService(options: ServiceOptions) {
+export type Service = RunViews["queries"] &
+  ReturnType<typeof makeDefinitionOperations> &
+  ReturnType<typeof makeRunOperations> &
+  ReturnType<typeof makeRunQueries> &
+  ReturnType<typeof makeScheduleOperations>;
+
+export function makeService(options: ServiceOptions): Service {
   const context = makeServiceContext(options);
   const views = makeRunViews(context);
 
   return {
-    listRuns: views.listRuns,
-    listLoopies: views.listLoopies,
-    runSnapshot: views.runSnapshot,
-    events: views.events,
-    cursor: views.cursor,
+    ...views.queries,
     ...makeDefinitionOperations(options),
     ...makeRunOperations(context, views),
     ...makeRunQueries(context, views),
     ...makeScheduleOperations(context),
   };
 }
-
-export type Service = ReturnType<typeof makeService>;

@@ -1,28 +1,34 @@
-import { decodeJson, jsonSchema } from "@loopy/contract/worker";
-import {
-  type AttemptLog,
-  type CommandSpec,
-  type ExecutionResult,
-  type ParserInput,
+import { boundaryOptions, jsonSchema } from "@loopy/contract/worker";
+import type {
+  AttemptLog,
+  CommandSpec,
+  ExecutionError,
+  ExecutionResult,
+  ParserInput,
 } from "@loopy/core";
-import { type CommandExecutionError, redactValue } from "../os";
-import { bundleLogs, DIAGNOSTIC_TAIL_CHARS, type Redact } from "./bundle-logs";
+import { Option, Schema } from "effect";
+import type { Redact } from "../os";
+import { bundleLogs, DIAGNOSTIC_TAIL_CHARS } from "./bundle-logs";
 
-export { bundleLogs };
-
-const decodeOutputJson = decodeJson(jsonSchema);
-
-type FailureCode = Extract<ExecutionResult, { kind: "failed" }>["error"]["code"];
+const decodeOutput = Schema.decodeOption(Schema.fromJsonString(jsonSchema), boundaryOptions);
 
 /**
  * Source of the entry the compiler bundles around each code or parser module. It writes the
  * protocol this file decodes: stderr lines are `{message, data}` logs, the final stdout line
- * is the JSON result, and a parser bundle reads the command result commandResult hands it.
+ * is the JSON result, and a parser bundle reads the command result.
  * Bun folds import.meta.main for virtual entrypoints, so the bundle compares its path.
  */
 export function runnerSource(module: string, exportName: string, kind: "code" | "parser") {
   const invocation =
     kind === "code" ? "run(input, { workspace: process.cwd(), log })" : "run(input)";
+
+  // Only built-in parsers use named exports. User modules must load after console capture.
+  const source = JSON.stringify(module);
+
+  const load =
+    exportName === "default"
+      ? `const {default: run} = await import(${source});`
+      : `import {${exportName} as run} from ${source};`;
 
   return `
     import {fileURLToPath} from "node:url";
@@ -33,7 +39,7 @@ export function runnerSource(module: string, exportName: string, kind: "code" | 
         console[method] = (...values) => log(values.map(String).join(" "));
       }
     }
-    const {${exportName}: run} = await import(${JSON.stringify(module)});
+    ${load}
     export default run;
     if (main) {
       try {
@@ -48,15 +54,6 @@ export function runnerSource(module: string, exportName: string, kind: "code" | 
   `;
 }
 
-export type CommandStep =
-  | { kind: "finished"; result: ExecutionResult }
-  | {
-      kind: "parse";
-      bundleHash: string;
-      timeoutMs: number;
-      result: ParserInput;
-    };
-
 function exitMessage(exitCode: number, stderr: string) {
   return stderr
     ? `Command exited with code ${exitCode}: ${stderr.slice(-DIAGNOSTIC_TAIL_CHARS)}. Inspect stderr and correct the command.`
@@ -68,76 +65,49 @@ export function commandResult(
   raw: ParserInput,
   redact: Redact,
   logs: AttemptLog[],
-): CommandStep {
+  failure?: ExecutionError,
+): ExecutionResult | { kind: "parse"; parser: NonNullable<CommandSpec["parse"]> } {
+  if (failure) {
+    return {
+      kind: "failed",
+      error: { code: failure.code, message: redact(failure.message) },
+      exitCode: null,
+      logs,
+    };
+  }
+
   if (!spec.okExitCodes.includes(raw.exitCode)) {
     return {
-      kind: "finished",
-      result: {
-        kind: "failed",
-        error: { code: "exit", message: exitMessage(raw.exitCode, redact(raw.stderr)) },
-        exitCode: raw.exitCode,
-        logs,
-      },
+      kind: "failed",
+      error: { code: "exit", message: exitMessage(raw.exitCode, redact(raw.stderr)) },
+      exitCode: raw.exitCode,
+      logs,
     };
   }
 
-  if (spec.parse === null) {
-    return {
-      kind: "finished",
-      result: {
-        kind: "succeeded",
-        output: { stdout: redact(raw.stdout), stderr: redact(raw.stderr), exitCode: raw.exitCode },
-        logs,
-      },
-    };
+  if (spec.parse) {
+    return { kind: "parse", parser: spec.parse };
   }
 
-  // Parsers read the unredacted streams inside the same sandbox; their output is redacted later.
   return {
-    kind: "parse",
-    bundleHash: spec.parse.bundleHash,
-    timeoutMs: spec.parse.timeoutMs,
-    result: raw,
-  };
-}
-
-export function stoppedCode(reason: CommandExecutionError["reason"]): FailureCode {
-  return reason === "output_limit" ? "output_limit" : "execution";
-}
-
-export function stoppedResult(
-  stopped: Pick<CommandExecutionError, "reason" | "message">,
-  redact: Redact,
-  logs: AttemptLog[],
-): ExecutionResult {
-  return {
-    kind: "failed",
-    error: { code: stoppedCode(stopped.reason), message: redact(stopped.message) },
-    exitCode: null,
+    kind: "succeeded",
+    output: { stdout: redact(raw.stdout), stderr: redact(raw.stderr), exitCode: raw.exitCode },
     logs,
   };
-}
-
-function parseOutput(line: string) {
-  try {
-    return decodeOutputJson(line);
-  } catch {
-    return undefined;
-  }
 }
 
 export function bundleResult(
   raw: ParserInput,
   redact: Redact,
-  failure?: { code: FailureCode; message: string },
+  failure?: ExecutionError,
   stderr = bundleLogs(redact),
 ): ExecutionResult {
   // A killed process can stop mid-write, so the end of each stream may hold part of a secret.
   const cut = failure !== undefined;
   const failed = cut || raw.exitCode !== 0;
-  const lastBreak = failed ? -1 : raw.stdout.trimEnd().lastIndexOf("\n");
-  const output = failed ? undefined : parseOutput(raw.stdout.slice(lastBreak + 1));
-  const stdout = output === undefined ? raw.stdout : raw.stdout.slice(0, lastBreak + 1);
+  const start = failed ? raw.stdout.length : raw.stdout.trimEnd().lastIndexOf("\n") + 1;
+  const output = failed ? undefined : Option.getOrUndefined(decodeOutput(raw.stdout.slice(start)));
+  const stdout = output === undefined ? raw.stdout : raw.stdout.slice(0, start);
 
   const { logs, diagnostic } = stderr.finish(raw.stderr, stdout, failed, cut);
 
@@ -160,5 +130,5 @@ export function bundleResult(
         exitCode: null,
         logs,
       }
-    : { kind: "succeeded", output: redactValue(output, redact), logs };
+    : { kind: "succeeded", output: redact.value(output), logs };
 }

@@ -2,15 +2,18 @@ import { expect, test } from "bun:test";
 import {
   canResumeRun,
   decodeBoundary,
+  decodeEventBatch,
   definitionSummary,
   graphView,
+  type Json,
   LOCAL_MAX_REQUEST_BYTES,
   nodeIdSchema,
   routes,
   type SavedLoopy,
   type SourceArtifact,
+  splitSseFrames,
 } from "@loopy/contract";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
 import {
   type ArtifactRegistry,
@@ -26,6 +29,7 @@ import { SqlRunStore } from "../src/store/portable";
 import { runAt } from "./fixtures/clock";
 import { compiledBody } from "./fixtures/compiled";
 import { onCleanup } from "./fixtures/test-scope";
+import { bounded } from "./fixtures/wait";
 
 const now = Date.parse("2026-10-22T00:00:00.000Z");
 
@@ -262,94 +266,159 @@ test("run views call an owner stale only when the store would let a resume claim
 });
 
 async function seededTransaction() {
-  const f = fixture();
-  const body = await compiledBody("portable", "/virtual/portable.ts");
-  await Effect.runPromise(f.service.putLoopy("portable", body));
-  const run = await Effect.runPromise(f.service.startRun("portable", {}, "portable-workspace"));
-  await Effect.runPromise(f.store.claim(run.id, "owner"));
-  const before = await Effect.runPromise(f.store.eventCursor());
+  const { store, service } = fixture();
+  const { id: runId, createdAt: at } = newRun();
+  const key = { runId, nodeId: decodeBoundary(nodeIdSchema)("first"), scope: [] };
+  await Effect.runPromise(store.createRun(newRun()));
+  await Effect.runPromise(store.claim(runId, "owner"));
+  const before = await Effect.runPromise(store.eventCursor());
+
+  const node = {
+    key,
+    attempt: 1,
+    maxAttempts: 1,
+    startedAt: at,
+    receipt: "none",
+    status: "running",
+  } as const;
+
   await Effect.runPromise(
-    f.store.apply({
-      runId: run.id,
+    store.apply({
+      runId,
       token: "owner",
-      effects: ["first", "second"].map((nodeId) => ({
-        kind: "write_node_run",
-        nodeRun: {
-          key: { runId: run.id, nodeId: decodeBoundary(nodeIdSchema)(nodeId), scope: [] },
-          status: "running",
+      effects: [
+        { kind: "write_node_run", nodeRun: node },
+        {
+          kind: "write_log",
+          executionKey: key,
           attempt: 1,
-          maxAttempts: 1,
-          startedAt: new Date(now).toISOString(),
-          receipt: "none",
+          log: { message: "first", data: "data" },
+          at,
         },
-      })),
+        {
+          kind: "write_node_run",
+          nodeRun: { ...node, status: "succeeded", output: "🔥".repeat(100), endedAt: at },
+        },
+      ],
     }),
   );
 
-  return { ...f, before };
+  const { cursor } = await Effect.runPromise(store.eventCursor());
+
+  return { store, service, runId, cursor, after: before.cursor, epoch: before.epoch };
 }
 
-test("portable SSE delivers whole SQL transactions and aborts without polling", async () => {
-  const { service, store, before } = await seededTransaction();
-  const aborter = new AbortController();
-  onCleanup(() => aborter.abort());
+test("filtered replay acknowledges the whole commit and live status skips other runs", async () => {
+  const { store, service, runId, after, epoch, cursor } = await seededTransaction();
+  const abort = new AbortController();
+  onCleanup(() => abort.abort());
 
-  const response = await Effect.runPromise(
-    eventStream(store, service, { after: before.cursor, epoch: before.epoch }, aborter.signal),
+  const open = async (watch?: "logs" | "status" | "dashboard") => {
+    const response = await Effect.runPromise(
+      eventStream(store, service, { after, epoch, runId, watch }, abort.signal),
+    );
+
+    const reader = response.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(": connected\n\n");
+
+    return reader;
+  };
+
+  const read = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+    const chunk = await bounded(reader.read(), "SSE transaction", 2000);
+    const [frame] = splitSseFrames(new TextDecoder().decode(chunk.value)).frames;
+    expect(frame).toBeDefined();
+
+    return { id: Number(frame!.id), events: decodeEventBatch(frame!.data) };
+  };
+
+  const full = await read(await open());
+  expect(full.events.map((item) => item.entity)).toEqual(["node", "log", "node"]);
+  expect(full.events[1]?.record).toMatchObject({ message: "first", data: "data" });
+
+  const logs = await read(await open("logs"));
+  expect(logs).toEqual({
+    id: cursor,
+    events: full.events.filter((event) => event.entity === "log"),
+  });
+  expect(logs.events[0]?.sequence).toBeLessThan(cursor);
+
+  const dashboard = await read(await open("dashboard"));
+  expect(dashboard.events[1]?.record).not.toHaveProperty("data");
+  expect(full.events[2]?.record).toMatchObject({ output: "🔥".repeat(100) });
+  expect(dashboard.events[2]).toMatchObject({
+    truncatedOutputBytes: 402,
+    record: { output: null },
+  });
+
+  const live = await open("status");
+  onCleanup(store.subscribe((events) => events.pop()));
+  await Effect.runPromise(store.createRun({ ...newRun(), id: "other" }));
+  await Effect.runPromise(
+    store.apply({
+      runId,
+      token: "owner",
+      effects: [
+        {
+          kind: "finish_run",
+          outcome: { status: "succeeded", output: "ok" },
+          at: newRun().createdAt,
+        },
+      ],
+    }),
   );
 
-  const reader = response.body!.getReader();
-  expect(new TextDecoder().decode((await reader.read()).value)).toBe(": connected\n\n");
-  const frame = new TextDecoder().decode((await reader.read()).value);
-  const events = await Effect.runPromise(store.events(before.cursor, 10));
-  expect(frame).toContain(`id: ${events.at(-1)!.sequence}\nevent: txn\n`);
-
-  const data = frame
-    .split("\n")
-    .find((line) => line.startsWith("data: "))!
-    .slice(6);
-
-  expect(
-    decodeBoundary(Schema.Array(routes.events.response))(JSON.parse(data)).map(
-      (event) => event.sequence,
-    ),
-  ).toEqual(events.map((event) => event.sequence));
-  const waiting = reader.read();
-  aborter.abort();
+  const terminal = await read(live);
+  expect(terminal.events).toMatchObject([
+    {
+      runId,
+      entity: "run",
+      record: { status: "succeeded", input: null, output: null, truncatedFields: { output: 4 } },
+    },
+  ]);
+  const waiting = live.read();
+  abort.abort();
   expect(await waiting).toEqual({ value: undefined, done: true });
 });
 
-test("portable SSE rejects partial transaction cursors, epoch changes and pruned history", async () => {
-  const { store, service, before } = await seededTransaction();
-  const [first] = await Effect.runPromise(store.events(before.cursor, 10));
-  const signal = new AbortController().signal;
-  await expect(
-    Effect.runPromise(
-      eventStream(store, service, { after: first!.sequence, epoch: before.epoch }, signal),
-    ),
-  ).rejects.toMatchObject({ code: "stale_cursor" });
-  await expect(
-    Effect.runPromise(
-      eventStream(store, service, { after: before.cursor, epoch: "other" }, signal),
-    ),
-  ).rejects.toMatchObject({ code: "stale_cursor" });
-  await Effect.runPromise(store.pruneEvents("2027-10-22T00:00:00.000Z"));
-  await expect(
-    Effect.runPromise(
-      eventStream(store, service, { after: before.cursor, epoch: before.epoch }, signal),
-    ),
-  ).rejects.toMatchObject({ code: "stale_cursor" });
+test("status replay still omits inputs deeper than SQLite's JSON limit", async () => {
+  const { store, service } = fixture();
+  const { cursor: after, epoch } = await Effect.runPromise(store.eventCursor());
+  let input: Json = 1;
+
+  for (let depth = 0; depth < 1002; depth++) {
+    input = [input];
+  }
+
+  await Effect.runPromise(store.createRun({ ...newRun(), input }));
+  const batch = await Effect.runPromise(store.eventBatch({ after, epoch, watch: "status" }));
+  const events = await Effect.runPromise(service.events(batch!.events, "status"));
+  expect(events).toMatchObject([
+    { entity: "run", record: { input: null, truncatedFields: { input: 2005 } } },
+  ]);
 });
 
-test("portable SSE rejects a cursor ahead of the current event log", async () => {
-  const { store, service } = await seededTransaction();
-  const { cursor, epoch } = await Effect.runPromise(store.eventCursor());
-  const aborter = new AbortController();
-  onCleanup(() => aborter.abort());
+test("SSE rejects stale cursors even when the subscription hides the split commit", async () => {
+  const { store, service, after, epoch, cursor } = await seededTransaction();
+  const signal = new AbortController().signal;
 
-  await expect(
-    Effect.runPromise(eventStream(store, service, { after: cursor + 1, epoch }, aborter.signal)),
-  ).rejects.toMatchObject({ code: "stale_cursor" });
+  const rejected = (position: number, generation = epoch) =>
+    expect(
+      Effect.runPromise(
+        eventStream(
+          store,
+          service,
+          { after: position, epoch: generation, watch: "status" },
+          signal,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "stale_cursor" });
+
+  await rejected(after + 1);
+  await rejected(after, "other");
+  await rejected(cursor + 1);
+  await Effect.runPromise(store.pruneEvents("2029-10-22T00:00:00.000Z"));
+  await rejected(after);
 });
 
 test("portable routes refuse a request body over their limit before parsing it", async () => {

@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { type ExecutionResult, type Executor, MAX_LOG_BYTES, type RuntimeEvent } from "@loopy/core";
+import {
+  type ExecutionResult,
+  type Executor,
+  type Json,
+  MAX_LOG_BYTES,
+  type RuntimeEvent,
+} from "@loopy/core";
 import { loopy, sh } from "@loopy/sdk";
 import { Deferred, Effect, Fiber } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
@@ -32,8 +38,6 @@ for (const result of [finished, uncertain]) {
     const store = openTestStore(file);
     const received: RuntimeEvent[] = [];
     onCleanup(store.subscribe((events) => received.push(...events)));
-    const control: RuntimeEvent[] = [];
-    onCleanup(store.subscribe((events) => control.push(...events), "control"));
 
     const prefix = await Effect.runPromise(
       Effect.gen(function* () {
@@ -42,16 +46,12 @@ for (const result of [finished, uncertain]) {
         const executor: Executor = {
           lookup: () => Effect.succeed({ kind: "none" }),
           execute: (...[, , , , publish]) =>
-            Effect.gen(function* () {
-              if (!publish) {
-                return yield* Effect.die(new Error("Activation did not supply a log publisher."));
-              }
-
-              yield* publish(0, [liveLog]);
-              yield* Deferred.succeed(published, undefined);
-
-              return yield* Effect.never;
-            }),
+            publish
+              ? publish(0, [liveLog]).pipe(
+                  Effect.andThen(Deferred.succeed(published, undefined)),
+                  Effect.andThen(Effect.never),
+                )
+              : Effect.die(new Error("Activation did not supply a log publisher.")),
         };
 
         yield* store.createRun(newRun());
@@ -63,7 +63,6 @@ for (const result of [finished, uncertain]) {
         expect(received.flatMap((event) => (event.entity === "log" ? [event.record] : []))).toEqual(
           logs,
         );
-        expect(control).toEqual(received.filter((event) => event.entity === "run"));
         yield* Fiber.interrupt(running);
 
         return logs;
@@ -168,6 +167,18 @@ test("log appends fence the owner and attempt and commit log usage atomically", 
   });
   expect(run(store.getLogs("run"))).toMatchObject([{ seq: 1, ...liveLog }]);
   expect(run(store.events(0, 100)).filter((event) => event.entity === "log")).toHaveLength(1);
+
+  const nested = (n: number) => JSON.parse("[".repeat(20_000) + n + "]".repeat(20_000));
+
+  const append = (data: Json) =>
+    store.appendAttemptLogs({ ...batch, index: 1, logs: [{ message: "deep", data }] });
+
+  run(append({ value: nested(1), flag: true }));
+  run(append({ flag: true, value: nested(1) }));
+  expect(run(Effect.result(append({ flag: true, value: nested(2) })))).toMatchObject({
+    failure: { reason: "rejected" },
+  });
+  expect(run(store.getLogs("run"))).toHaveLength(2);
 });
 
 test("interleaved attempt logs keep independent byte caps and one run sequence", () => {

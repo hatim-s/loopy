@@ -1,29 +1,20 @@
 import { expect, test } from "bun:test";
 import {
-  graphView,
   MAX_PREVIEW_BYTES,
-  type RunSnapshotView,
+  type RouteResult,
   type RunView,
+  type routes,
   runView,
 } from "@loopy/contract";
 import { eventFrame } from "@loopy/contract/server";
 import type { RunRecord } from "@loopy/core";
 import { newRun } from "../../core/_tests_/fixtures/run";
-import { compiledBody } from "../../runtime/_tests_/fixtures/compiled";
 import { publishDaemonFile } from "../../runtime/_tests_/fixtures/daemon-file";
 import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
 import { onCleanup } from "../../runtime/_tests_/fixtures/test-scope";
 import { cli } from "./fixtures/cli";
 
 const RUN = { ...newRun(), id: "run-123" };
-
-const GRAPH = graphView(
-  (
-    await compiledBody(RUN.slug, `${RUN.workspace}/${RUN.slug}.loopy.ts`, {
-      input: { "wait?": "boolean" },
-    })
-  ).graph,
-);
 
 const view = (run: RunRecord) => runView({ run, ownerStale: false, hook: undefined });
 
@@ -48,28 +39,23 @@ function runFixture({ snapshot, stream, output, uncertain }: FixtureOptions) {
       requests.push(key);
 
       switch (key) {
-        case `GET /api/loopies/${RUN.slug}/graph`:
-          return Response.json({ graph: GRAPH, revision: RUN.revision });
+        case `GET /api/loopies/${RUN.slug}/definition`:
+          return Response.json({ input: { "wait?": "boolean" }, revision: RUN.revision });
         case `POST /api/loopies/${RUN.slug}/runs`:
           starts.push(await req.json());
 
           return Response.json(view(RUN));
-        case `GET /api/runs/${RUN.id}`:
+        case `GET /api/runs/${RUN.id}/summary`:
           return Response.json({
             run: snapshot(),
-            nodeRuns: [],
-            nodeRunsNext: null,
             hasUncertainExecutions: uncertain?.() ?? false,
-            truncatedOutputs: {},
-            hooks: [],
-            hooksTruncated: false,
             epoch: "run-epoch",
             cursor: 4,
-          } satisfies RunSnapshotView);
+          } satisfies RouteResult<typeof routes.runSummary>);
         case "GET /api/events":
           return stream?.(url) ?? new Response(null, { status: 404 });
-        case `GET /api/runs/${RUN.id}/payload`:
-          return Response.json({ input: RUN.input, output });
+        case `GET /api/runs/${RUN.id}/output`:
+          return Response.json({ output });
         default:
           return new Response(null, { status: 404 });
       }
@@ -122,6 +108,8 @@ test("run --wait reconnects from the last event, ignores other runs and emits fu
       const cursor = url.searchParams.get("after");
       cursors.push(cursor);
       expect(url.searchParams.get("epoch")).toBe("run-epoch");
+      expect(url.searchParams.get("runId")).toBe(RUN.id);
+      expect(url.searchParams.get("watch")).toBe("status");
 
       return new Response(cursor === "4" ? other : result, {
         headers: { "Content-Type": "text/event-stream" },
@@ -135,13 +123,13 @@ test("run --wait reconnects from the last event, ignores other runs and emits fu
   expect(cursors).toEqual(["4", "5"]);
   expect(f.starts).toEqual([{ input: { wait: true }, workspace: f.cwd }]);
   expect(f.requests).toEqual([
-    `GET /api/loopies/${RUN.slug}/graph`,
+    `GET /api/loopies/${RUN.slug}/definition`,
     `POST /api/loopies/${RUN.slug}/runs`,
-    `GET /api/runs/${RUN.id}`,
+    `GET /api/runs/${RUN.id}/summary`,
     "GET /api/events",
     "GET /api/events",
-    `GET /api/runs/${RUN.id}`,
-    `GET /api/runs/${RUN.id}/payload`,
+    `GET /api/runs/${RUN.id}/summary`,
+    `GET /api/runs/${RUN.id}/output`,
   ]);
 });
 
@@ -161,10 +149,11 @@ test("run --wait recovers a stale cursor without starting another run", async ()
     },
   });
 
-  const result = await cli(f, "run", RUN.slug, "--wait");
+  const result = await cli(f, "run", RUN.slug, "--wait", "--input-json", '{"wait":false}');
   expect(result).toMatchObject({ code: 0, stderr: "" });
   expect(JSON.parse(result.stdout)).toEqual(view(finished));
-  expect(f.starts).toHaveLength(1);
+  expect(f.starts).toEqual([{ input: { wait: false }, workspace: f.cwd }]);
+  expect(f.requests[0]).toBe(`POST /api/loopies/${RUN.slug}/runs`);
 });
 
 test("run --wait exits nonzero with the run ID when the snapshot is failed or cancelled", async () => {
@@ -181,10 +170,12 @@ test("run --wait exits nonzero with the run ID when the snapshot is failed or ca
   }
 });
 
-test("run rejects --output-only before contacting the daemon if --wait is missing", async () => {
+test("run rejects conflicting input and output flags before contacting the daemon", async () => {
   const f = runFixture({ snapshot: () => view(RUN) });
   const result = await cli(f, "run", RUN.slug, "--output-only");
   expect(result).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("--wait") });
+  const conflict = await cli(f, "run", RUN.slug, "--input-json", "{}", "--input-file", "missing");
+  expect(conflict).toMatchObject({ code: 1, stderr: expect.stringContaining("Choose one input") });
   expect(f.requests).toEqual([]);
 });
 
@@ -237,10 +228,10 @@ test("inspect --wait --result attaches once and reads the final uncertainty and 
     hasUncertainExecutions: true,
   });
   expect(f.requests).toEqual([
-    `GET /api/runs/${id}`,
+    `GET /api/runs/${id}/summary`,
     "GET /api/events",
-    `GET /api/runs/${id}`,
-    `GET /api/runs/${id}/payload`,
+    `GET /api/runs/${id}/summary`,
+    `GET /api/runs/${id}/output`,
   ]);
 });
 
@@ -252,5 +243,5 @@ test("inspect keeps failed runs machine-readable and skips the stream for a term
     run: { id: RUN.id, status: "failed", error: "No report." },
     hasUncertainExecutions: false,
   });
-  expect(f.requests).toEqual([`GET /api/runs/${RUN.id}`]);
+  expect(f.requests).toEqual([`GET /api/runs/${RUN.id}/summary`]);
 });

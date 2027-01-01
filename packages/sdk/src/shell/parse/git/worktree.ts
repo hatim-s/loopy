@@ -13,52 +13,26 @@ type Worktree = {
   prunable?: string;
 };
 
-function worktreeState(entry: Worktree, line: string) {
-  if (line === "bare") {
+function worktreeField(entry: Worktree, line: string) {
+  if (line.startsWith("HEAD ") && SHA.test(line.slice(5))) {
+    entry.sha = line.slice(5);
+  } else if (line.startsWith("branch refs/")) {
+    entry.branch = line.slice(7).replace(/^refs\/heads\//, "");
+  } else if (line === "bare") {
     entry.bare = true;
-
-    return;
-  }
-
-  if (line === "detached") {
+  } else if (line === "detached") {
     entry.detached = true;
-
-    return;
-  }
-
-  if (line === "locked" || line.startsWith("locked ")) {
+  } else if (line === "locked" || line.startsWith("locked ")) {
     entry.locked = true;
 
     if (line.length > 7) {
       entry.lockReason = line.slice(7);
     }
-
-    return;
-  }
-
-  if (line === "prunable" || line.startsWith("prunable ")) {
+  } else if (line === "prunable" || line.startsWith("prunable ")) {
     entry.prunable = line.slice(9);
-
-    return;
+  } else {
+    unexpected("git worktree.list", line);
   }
-
-  unexpected("git worktree.list", line);
-}
-
-function worktreeField(entry: Worktree, line: string) {
-  if (line.startsWith("HEAD ") && SHA.test(line.slice(5))) {
-    entry.sha = line.slice(5);
-
-    return;
-  }
-
-  if (line.startsWith("branch refs/")) {
-    entry.branch = line.slice(7).replace(/^refs\/heads\//, "");
-
-    return;
-  }
-
-  worktreeState(entry, line);
 }
 
 export function parseWorktreeList({ stdout }: ParserInput): Worktree[] {

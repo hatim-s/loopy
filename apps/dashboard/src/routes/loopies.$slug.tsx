@@ -6,16 +6,12 @@ import { SourcePane } from "../components/code/source-pane";
 import { GraphPane } from "../components/graph/pane";
 import { LoopyHead } from "../components/loopies/loopy-head";
 import { NodeDetails } from "../components/run/node-panel";
-import { RunTable } from "../components/runs/run-table";
-import { Icon, type IconName } from "../components/ui/icon";
+import { RunHistory } from "../components/runs/run-table";
+import { Icon } from "../components/ui/icon";
 import { Load, Note } from "../components/ui/load";
-import { PagerFoot } from "../components/ui/pager";
-import { useClock } from "../lib/clock";
-import { graphModel } from "../lib/graph";
-import { layoutGraph } from "../lib/graph-layout";
+import { graphDefinition } from "../lib/graph";
 import { loopyInWorkspace, loopyTarget } from "../lib/loopy-table";
 import { useNodeSelection } from "../lib/node-selection";
-import { useRunPages } from "../lib/pages";
 import { definitionMarks } from "../lib/run-marks";
 import { searchField } from "../lib/search";
 import { useLoopyGraph, useLoopyRows, useLoopySource } from "../lib/ui-data";
@@ -33,28 +29,11 @@ export const Route = createFileRoute("/loopies/$slug")({
   component: LoopyPage,
 });
 
-function PaneToggle(props: {
-  icon: IconName;
-  label: string;
-  shown: boolean;
-  onToggle: () => void;
-}) {
-  const { icon, label, shown, onToggle } = props;
-
-  return (
-    <button type="button" className="text-btn text-xs" aria-pressed={shown} onClick={onToggle}>
-      <Icon name={icon} size={14} />
-      {shown ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
-    </button>
-  );
-}
-
 function Definition({ loopy, graph }: { loopy: LoopyView; graph: GraphRevisionView }) {
   const { node: selected = null, panes = "both" } = Route.useSearch();
   const navigate = Route.useNavigate();
   const source = useLoopySource(loopy.slug, loopy.workspace);
-  const model = useMemo(() => graphModel(graph.graph, null), [graph.graph]);
-  const layout = useMemo(() => layoutGraph(model), [model]);
+  const model = useMemo(() => graphDefinition(graph.graph), [graph.graph]);
   const marks = useMemo(() => definitionMarks(model), [model]);
   const inspected = model.nodes.find((node) => node.id === selected);
 
@@ -62,29 +41,32 @@ function Definition({ loopy, graph }: { loopy: LoopyView; graph: GraphRevisionVi
     navigate({ search: (prev) => ({ ...prev, node }), replace: true }),
   );
 
-  const setPanes = (next: (typeof PANES)[number]) =>
-    void navigate({
-      search: (prev) => ({ ...prev, panes: next === "both" ? undefined : next }),
-      replace: true,
-    });
-
   const showCode = panes !== "graph";
   const showGraph = panes !== "code";
 
+  function paneToggle(pane: "code" | "graph") {
+    const other = pane === "code" ? "graph" : "code";
+    const shown = panes !== other;
+
+    function toggle() {
+      void navigate({
+        search: (prev) => ({ ...prev, panes: shown ? other : undefined }),
+        replace: true,
+      });
+    }
+
+    return (
+      <button type="button" className="text-btn text-xs" aria-pressed={shown} onClick={toggle}>
+        <Icon name={pane} size={14} />
+        {shown ? `Hide ${pane}` : `Show ${pane}`}
+      </button>
+    );
+  }
+
   const toggles = (
     <span className="flex shrink-0 items-center">
-      <PaneToggle
-        icon="code"
-        label="Code"
-        shown={showCode}
-        onToggle={() => setPanes(showCode ? "graph" : "both")}
-      />
-      <PaneToggle
-        icon="graph"
-        label="Graph"
-        shown={showGraph}
-        onToggle={() => setPanes(showGraph ? "code" : "both")}
-      />
+      {paneToggle("code")}
+      {paneToggle("graph")}
     </span>
   );
 
@@ -100,7 +82,7 @@ function Definition({ loopy, graph }: { loopy: LoopyView; graph: GraphRevisionVi
         >
           <SourcePane
             source={source}
-            graph={graph.graph}
+            graph={graph}
             marks={marks}
             selected={selected}
             onSelect={select}
@@ -116,7 +98,6 @@ function Definition({ loopy, graph }: { loopy: LoopyView; graph: GraphRevisionVi
           <div className="min-h-0 flex-1">
             <GraphPane
               model={model}
-              layout={layout}
               entry={graph.graph.entry}
               revision={graph.revision}
               selected={selected}
@@ -138,8 +119,6 @@ const RUN_ROWS = 25;
 
 function LoopyRuns({ loopy }: { loopy: LoopyView }) {
   const target = loopyTarget(loopy);
-  const pager = useRunPages(target, RUN_ROWS);
-  const now = useClock();
 
   return (
     <section className="table-card" aria-label="Runs of this loopy">
@@ -149,20 +128,7 @@ function LoopyRuns({ loopy }: { loopy: LoopyView }) {
           Filter all runs
         </Link>
       </div>
-      <Load value={pager} pending={<Note>Loading runs.</Note>}>
-        {(page, fetching) => (
-          <>
-            {page.rows.length === 0 ? (
-              <Note>No run yet.</Note>
-            ) : (
-              <RunTable runs={page.rows} now={now} withLoopy={false} busy={fetching} />
-            )}
-            <PagerFoot pager={pager} noun="runs">
-              Newest first
-            </PagerFoot>
-          </>
-        )}
-      </Load>
+      <RunHistory filters={target} pageSize={RUN_ROWS} empty="No run yet." />
     </section>
   );
 }

@@ -1,10 +1,9 @@
 import { decodeJson } from "@loopy/contract/worker";
 import { type AttemptLog, attemptLogSchema, isString, LogBuffer } from "@loopy/core";
-import { type CaptureOutput, redactValue } from "../os";
+import type { CaptureOutput, Redact } from "../os";
 import type { ForwardLog } from "./worker-protocol";
 
-export type Redact = (text: string, truncated?: boolean) => string;
-
+/** Failure messages carry only the end of a stream, where the cause is usually printed. */
 export const DIAGNOSTIC_TAIL_CHARS = 500;
 
 const decodeAttemptLog = decodeJson(attemptLogSchema);
@@ -27,7 +26,6 @@ function parseRecord(line: string): AttemptLog | undefined {
  * failed step needs the remaining stderr, for the end of its diagnostic.
  */
 export function bundleLogs(redact: Redact, forward?: ForwardLog, logs = new LogBuffer()) {
-  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   let pending = "";
   let offset = 0;
   let lineStart = 0;
@@ -66,7 +64,7 @@ export function bundleLogs(redact: Redact, forward?: ForwardLog, logs = new LogB
           raw("stderr", text.slice(block, lineStart - 1), false);
         }
 
-        append({ message: redact(record.message), data: redactValue(record.data, redact) });
+        append({ message: redact(record.message), data: redact.value(record.data) });
         block = end === -1 ? text.length : end + 1;
       }
 
@@ -83,9 +81,9 @@ export function bundleLogs(redact: Redact, forward?: ForwardLog, logs = new LogB
     pending = final || logs.full ? "" : text.slice(block);
   }
 
-  const capture: CaptureOutput = (stream, bytes) => {
+  const capture: CaptureOutput = (stream, text) => {
     if (stream === "stderr" && !logs.full) {
-      consume(pending + decoder.decode(bytes, { stream: true }), false, false, false);
+      consume(pending + text, false, false, false);
     }
   };
 

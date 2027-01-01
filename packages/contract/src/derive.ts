@@ -7,12 +7,13 @@ import {
   type RuntimeEvent,
   type Schedule,
 } from "@loopy/core";
-import type { PendingHook, RunPreview, StatusCounts } from "./dashboard-reader";
+import type { PendingHook, RunPreview, ScheduleSummary, StatusCounts } from "./dashboard-reader";
 import type { GraphView } from "./graph";
 import type { LoopyView, RunView, ScheduleView, ServerEvent } from "./views";
 
 type RunViewOptions = {
   run: RunPreview;
+  payload?: "omit" | "omit-input";
   hook: PendingHook | undefined;
   // The store decides staleness because only it knows whether a local owner is still alive.
   ownerStale: boolean;
@@ -31,38 +32,34 @@ function outcome(run: RunRecord) {
   }
 }
 
-function previewPayload(value: Json): { value: Json; bytes: number | null } {
+function previewPayload(
+  value: Json,
+  limit = MAX_PREVIEW_BYTES,
+): { value: Json; bytes: number | null } {
   const bytes = outputBytes(value);
 
-  return bytes > MAX_PREVIEW_BYTES ? { value: null, bytes } : { value, bytes: null };
+  return bytes > limit ? { value: null, bytes } : { value, bytes: null };
 }
 
-export function runView(options: RunViewOptions): RunView {
-  const { run } = options;
-
-  const owner = run.owner
-    ? { pid: run.owner.pid, host: run.owner.host, heartbeatAt: run.owner.heartbeatAt }
-    : null;
-
-  const input = previewPayload(run.input);
+export function previewRun(run: RunPreview, payload?: RunViewOptions["payload"]): RunPreview {
   const result = outcome(run);
-  const output = result.status === "succeeded" ? previewPayload(result.output) : null;
-
-  const truncatedFields: NonNullable<RunView["truncatedFields"]> = { ...run.truncatedFields };
+  const input = previewPayload(run.input, payload ? 0 : MAX_PREVIEW_BYTES);
+  const truncatedFields = { ...run.truncatedFields };
 
   if (input.bytes !== null) {
-    truncatedFields.input = input.bytes;
+    truncatedFields.input ??= input.bytes;
   }
 
-  if (output !== null && output.bytes !== null) {
-    truncatedFields.output = output.bytes;
-  }
-
-  if (result.status === "succeeded" && output !== null) {
+  if (result.status === "succeeded") {
+    const output = previewPayload(result.output, payload === "omit" ? 0 : MAX_PREVIEW_BYTES);
     result.output = output.value;
+
+    if (output.bytes !== null) {
+      truncatedFields.output ??= output.bytes;
+    }
   }
 
-  const view: RunView = {
+  return {
     id: run.id,
     slug: run.slug,
     revision: run.revision,
@@ -70,25 +67,31 @@ export function runView(options: RunViewOptions): RunView {
     input: input.value,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
+    owner: run.owner,
+    ...result,
+    ...(Object.keys(truncatedFields).length && { truncatedFields }),
+  };
+}
+
+export function runView({ run, payload, ownerStale, hook }: RunViewOptions): RunView {
+  const owner = run.owner
+    ? { pid: run.owner.pid, host: run.owner.host, heartbeatAt: run.owner.heartbeatAt }
+    : null;
+
+  return {
+    ...previewRun(run, payload),
     owner,
-    ownerStale: owner !== null && options.ownerStale,
-    waitingOn: options.hook
+    ownerStale: owner !== null && ownerStale,
+    waitingOn: hook
       ? {
-          hook: options.hook.name,
-          token: options.hook.token,
-          seq: options.hook.seq,
-          expiresAt: options.hook.expiresAt,
-          since: options.hook.createdAt,
+          hook: hook.name,
+          token: hook.token,
+          seq: hook.seq,
+          expiresAt: hook.expiresAt,
+          since: hook.createdAt,
         }
       : null,
-    ...result,
   };
-
-  if (Object.keys(truncatedFields).length > 0) {
-    return { ...view, truncatedFields };
-  }
-
-  return view;
 }
 
 type SavedLoopyInput = Pick<LoopyView, "slug" | "workspace" | "scope" | "mode" | "input"> & {
@@ -97,7 +100,7 @@ type SavedLoopyInput = Pick<LoopyView, "slug" | "workspace" | "scope" | "mode" |
 };
 
 function loopySchedule(
-  schedule: Schedule | null,
+  schedule: ScheduleSummary | null,
   declared: SavedLoopyInput["schedule"],
 ): LoopyView["schedule"] {
   if (schedule === null) {
@@ -115,7 +118,7 @@ function loopySchedule(
 
 export function loopyView(
   saved: SavedLoopyInput,
-  schedule: Schedule | null,
+  schedule: ScheduleSummary | null,
   runs: { counts: StatusCounts; latest: RunView[] },
 ): LoopyView {
   return {
@@ -144,14 +147,29 @@ export function nodeDetailEvent(event: NodeEvent): NodeEventView {
   return { ...event, record };
 }
 
-function nodeEventPreview(event: NodeEvent): NodeEventView {
+// Each open dashboard receives node events across every run. Details load on selection.
+export const DASHBOARD_NODE_BYTES = 256;
+
+export function eventPreview(
+  event: Extract<RuntimeEvent, { entity: "node" | "log" }>,
+  dashboard: boolean,
+) {
+  if (event.entity === "log") {
+    return dashboard ? { ...event, record: { ...event.record, data: undefined } } : event;
+  }
+
+  return nodeEventPreview(event, dashboard);
+}
+
+function nodeEventPreview(event: NodeEvent, dashboard: boolean): NodeEventView {
   const view = nodeDetailEvent(event);
 
-  if (view.record.status !== "succeeded") {
+  if (view.record.status !== "succeeded" || view.truncatedOutputBytes !== undefined) {
     return view;
   }
 
-  const output = previewPayload(view.record.output);
+  const limit = view.record.key.scope.length ? 0 : DASHBOARD_NODE_BYTES;
+  const output = previewPayload(view.record.output, dashboard ? limit : MAX_PREVIEW_BYTES);
 
   return output.bytes === null
     ? view
@@ -162,16 +180,19 @@ export function scheduleView(schedule: Schedule, failure: ScheduleView["failure"
   return { ...schedule, lastFireKey: schedule.lastFireKey ?? null, failure };
 }
 
-export function serverEvent(event: RuntimeEvent, view: (run: RunRecord) => RunView): ServerEvent {
+export function serverEvent(
+  event: RuntimeEvent,
+  view: (run: RunRecord) => RunView,
+  dashboard = false,
+): ServerEvent {
   switch (event.entity) {
     case "run": {
       return { ...event, record: view(event.record) };
     }
 
-    case "node": {
-      return nodeEventPreview(event);
-    }
-
+    case "node":
+    case "log":
+      return eventPreview(event, dashboard);
     case "schedule": {
       return event.kind === "deleted"
         ? event

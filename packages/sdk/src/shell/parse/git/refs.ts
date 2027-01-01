@@ -24,7 +24,17 @@ type Tag = { name: string; sha: string; date: string | null };
 
 type Remote = { name: string; fetch: string | null; push: string | null };
 
-function tracking(value: string, cmd: string, line: string) {
+function columns(line: string, count: number, command: string) {
+  const fields = line.split("\0");
+
+  if (fields.length !== count) {
+    unexpected(command, line);
+  }
+
+  return fields;
+}
+
+function tracking(value: string, line: string) {
   if (!value || value === "[gone]") {
     return { ahead: 0, behind: 0 };
   }
@@ -32,7 +42,7 @@ function tracking(value: string, cmd: string, line: string) {
   const match = /^\[(?:ahead (\d+))?(?:, )?(?:behind (\d+))?\]$/.exec(value);
 
   if (!match || (!match[1] && !match[2])) {
-    unexpected(cmd, line);
+    unexpected("git branch", line);
   }
 
   return { ahead: Number(match[1] ?? 0), behind: Number(match[2] ?? 0) };
@@ -40,17 +50,9 @@ function tracking(value: string, cmd: string, line: string) {
 
 export function parseBranch({ stdout }: ParserInput): Branch[] {
   return lines(stdout).map((line) => {
-    const [name, head, upstream, sha, track, extra] = line.split("\0");
+    const [name, head, upstream, sha = "", track = ""] = columns(line, 5, "git branch");
 
-    if (
-      !name ||
-      (head !== "*" && head !== " ") ||
-      upstream === undefined ||
-      !sha ||
-      !SHA.test(sha) ||
-      track === undefined ||
-      extra !== undefined
-    ) {
+    if (!name || (head !== "*" && head !== " ") || !SHA.test(sha)) {
       unexpected("git branch", line);
     }
 
@@ -59,23 +61,16 @@ export function parseBranch({ stdout }: ParserInput): Branch[] {
       current: head === "*",
       upstream: upstream || null,
       sha,
-      ...tracking(track, "git branch", line),
+      ...tracking(track, line),
     };
   });
 }
 
 export function parseStashList({ stdout }: ParserInput): Stash[] {
   return lines(stdout).map((line) => {
-    const [ref, sha, message, extra] = line.split("\0");
+    const [ref = "", sha = "", message = ""] = columns(line, 3, "git stash.list");
 
-    if (
-      !ref ||
-      !/^stash@\{\d+\}$/.test(ref) ||
-      !sha ||
-      !SHA.test(sha) ||
-      message === undefined ||
-      extra !== undefined
-    ) {
+    if (!/^stash@\{\d+\}$/.test(ref) || !SHA.test(sha)) {
       unexpected("git stash.list", line);
     }
 
@@ -85,16 +80,9 @@ export function parseStashList({ stdout }: ParserInput): Stash[] {
 
 export function parseTag({ stdout }: ParserInput): Tag[] {
   return lines(stdout).map((line) => {
-    const [name, sha, date, extra] = line.split("\0");
+    const [name, sha = "", date] = columns(line, 3, "git tag");
 
-    if (
-      !name ||
-      !sha ||
-      !SHA.test(sha) ||
-      date === undefined ||
-      extra !== undefined ||
-      (date !== "" && !ISO_DATE.test(date))
-    ) {
+    if (!name || !SHA.test(sha) || (date && !ISO_DATE.test(date))) {
       unexpected("git tag", line);
     }
 
@@ -108,17 +96,17 @@ export function parseRemote({ stdout }: ParserInput): Remote[] {
   for (const line of lines(stdout)) {
     const match = /^(\S+)\t(.+) \((fetch|push)\)$/.exec(line);
 
-    if (!match) {
+    if (!match?.[1] || !match[2]) {
       unexpected("git remote", line);
     }
 
-    const name = required(match[1], "git remote", line);
+    const name = match[1];
     const entry = remotes.get(name) ?? { name, fetch: null, push: null };
 
     if (match[3] === "fetch") {
-      entry.fetch = required(match[2], "git remote", line);
+      entry.fetch = match[2];
     } else {
-      entry.push = required(match[2], "git remote", line);
+      entry.push = match[2];
     }
 
     remotes.set(name, entry);

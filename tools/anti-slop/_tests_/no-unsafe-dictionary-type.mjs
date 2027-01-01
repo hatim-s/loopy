@@ -4,7 +4,9 @@ const tester = new RuleTester();
 const error = { messageId: "unsafeDictionary" };
 tester.run("anti-slop/no-unsafe-dictionary-type", noUnsafeDictionaryTypeRule, {
   valid: [
+    "type Data = string; type Label = Data; type Index<Data> = Record<string, Label | { data: Data }>; type Rows = Index<unknown>;",
     "type Commands = Record<string, Command>;",
+    "interface Value {} function outer() { interface Value { id: number } type Data = Record<string, Value>; }",
     "type Metadata = Record<PropertyKey, JsonValue>;",
     "type PermissionLevels = Record<Permission, number>;",
     "type Indexed = { [key: string]: Command };",
@@ -33,6 +35,10 @@ tester.run("anti-slop/no-unsafe-dictionary-type", noUnsafeDictionaryTypeRule, {
     "type Deep<T extends Readonly<Record<string, unknown>>> = T;"
   ],
   invalid: [
+    {
+      code: "type Item = unknown; type Index<Item> = Record<string, Item>; type Rows = Index<Item>;",
+      errors: [error]
+    },
     { code: "type A = Record<string, unknown>;", errors: [error] },
     { code: "type A = { [key: string]: any };", errors: [error] },
     { code: "type A = { [index: number]: Command; [key: string]: unknown | Command };", errors: 1 },
@@ -41,6 +47,10 @@ tester.run("anti-slop/no-unsafe-dictionary-type", noUnsafeDictionaryTypeRule, {
     { code: "type A = { [key: string]: NonNullable<unknown> };", errors: [error] },
     { code: "type A = Record<string, {}>;", errors: [error] },
     { code: "interface Escape {} type A = Record<string, Escape>;", errors: [error] },
+    {
+      code: "interface Value { id: number } function outer() { interface Value {} type Data = Record<string, Value>; }",
+      errors: [error]
+    },
     {
       code: "interface Escape { readonly __brand?: never } type A = Record<string, Escape>;",
       errors: [error]

@@ -27,7 +27,9 @@ export const refIdSchema = Schema.declare<RefId>(
 const RESERVED_GRAPH_NAMES = ["__proto__", "constructor", "prototype"] as const;
 
 export function isReservedGraphName(name: string): boolean {
-  return RESERVED_GRAPH_NAMES.some((reserved) => reserved === fieldKey(name));
+  const key = fieldKey(name);
+
+  return RESERVED_GRAPH_NAMES.some((reserved) => reserved === key);
 }
 
 export const labelSchema = Schema.String.check(

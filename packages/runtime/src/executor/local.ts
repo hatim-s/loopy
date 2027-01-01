@@ -8,13 +8,13 @@ import {
   isCancelRequest,
   type PublishAttemptLogs,
   type SecretDeclaration,
-  specBundles,
+  specBundleHash,
 } from "@loopy/core";
 import { Duration, Effect } from "effect";
-import { aborted, SecretStore, workspaceRefusal } from "../os";
+import { aborted, checkedWorkspace, SecretStore } from "../os";
 import { CANCELLED_WHILE_RUNNING, FilesystemReceipts } from "./receipts";
 import { runWorker, type WorkerPool } from "./worker-launch";
-import type { WorkerOptions, WorkerRequest } from "./worker-protocol";
+import { executionError, type WorkerOptions, type WorkerRequest } from "./worker-protocol";
 
 type Options = Pick<WorkerOptions, "home" | "workspace" | "mode"> & {
   bundlePath: (hash: string) => string;
@@ -24,28 +24,15 @@ type Options = Pick<WorkerOptions, "home" | "workspace" | "mode"> & {
   worker?: WorkerPool;
 };
 
-// Retrying cannot fix these, and a retried infrastructure error would hold the run silently.
-const refused = (message: string): ExecutionResult => ({
-  kind: "failed",
-  error: { code: "validation", message },
-  exitCode: null,
-  logs: [],
-});
-
-// A new object per call, so a caller that changes its result cannot change the next one.
-function notStarted(): ExecutionResult {
-  return {
-    kind: "failed",
-    error: { code: "cancelled", message: "Cancelled before the step started." },
-    exitCode: null,
-    logs: [],
-  };
+function failed(code: "validation" | "cancelled", message: string): ExecutionResult {
+  return { kind: "failed", error: { code, message }, exitCode: null, logs: [] };
 }
+
+const notStarted = () => failed("cancelled", "Cancelled before the step started.");
 
 function waitForAbort(signal: AbortSignal) {
   return Effect.callback<never, ExecutorError>((resume) => {
-    const stop = () =>
-      resume(Effect.fail(new ExecutorError({ operation: "execute", cause: aborted(signal) })));
+    const stop = () => resume(Effect.fail(executionError(aborted(signal))));
 
     if (signal.aborted) {
       stop();
@@ -102,29 +89,26 @@ export class LocalExecutor implements Executor {
     }
 
     if (signal.aborted) {
-      return yield* Effect.fail(
-        new ExecutorError({ operation: "execute", cause: aborted(signal) }),
-      );
+      return yield* Effect.fail(executionError(aborted(signal)));
     }
 
+    const hash = specBundleHash(spec);
+
     const bundles = yield* Effect.try({
-      try: () =>
-        Object.fromEntries(specBundles(spec).map((hash) => [hash, this.options.bundlePath(hash)])),
-      catch: (cause) => new ExecutorError({ operation: "execute", cause }),
+      try: () => (hash === undefined ? {} : { [hash]: this.options.bundlePath(hash) }),
+      catch: executionError,
     });
 
     const { home, workspace, mode, secrets } = this.options;
 
-    const refusal = yield* Effect.try({
-      try: () => workspaceRefusal(workspace, { mode, loopyHome: home }),
-      catch: (cause) => new ExecutorError({ operation: "execute", cause }),
+    const { refusal } = yield* Effect.try({
+      try: () => checkedWorkspace(workspace, { mode, loopyHome: home }),
+      catch: executionError,
     });
 
     if (refusal !== undefined) {
-      return refused(refusal);
+      return failed("validation", refusal);
     }
-
-    const secretStore = this.options.secretStore ?? new SecretStore(home);
 
     const budget = attemptBudgetMs(spec);
 
@@ -137,7 +121,7 @@ export class LocalExecutor implements Executor {
       );
 
     const [elapsed, resolved] = yield* secrets.length
-      ? secretStore.values(secrets).pipe(
+      ? (this.options.secretStore ?? new SecretStore(home)).values(secrets).pipe(
           Effect.map((env) => ({ kind: "resolved" as const, env })),
           // A secret removed after admission fails the step. The keyring errors stay retryable.
           Effect.catchIf(
@@ -156,7 +140,7 @@ export class LocalExecutor implements Executor {
       : Effect.succeed([Duration.zero, { kind: "resolved" as const, env: {} }] as const);
 
     if (resolved.kind === "missing") {
-      return refused(resolved.message);
+      return failed("validation", resolved.message);
     }
 
     if (resolved.kind === "cancelled") {
@@ -181,37 +165,31 @@ export class LocalExecutor implements Executor {
     const failure = yield* runWorker(this.options.worker, request, { signal, timeoutMs }, onLogs);
 
     // A cancelled attempt has joined its author process or lost its worker.
-    if (isCancelRequest(signal)) {
-      const receipt = yield* this.receipts.reconcile(identity, CANCELLED_WHILE_RUNNING);
+    const cancelled = isCancelRequest(signal);
 
-      if (receipt.kind === "finished") {
-        return receipt.receipt.result;
-      }
+    const receipt = yield* this.receipts.reconcile(
+      identity,
+      cancelled ? CANCELLED_WHILE_RUNNING : undefined,
+    );
 
+    if (receipt.kind === "finished" && (cancelled || receipt.source === "stored")) {
+      return receipt.receipt.result;
+    }
+
+    if (cancelled) {
       return receipt.kind === "none"
         ? notStarted()
         : (yield* this.receipts.settle(identity)).result;
     }
 
-    const receipt = yield* this.receipts.reconcile(identity);
-
-    if (receipt.kind === "finished" && receipt.source === "stored") {
-      return receipt.receipt.result;
-    }
-
     if (failure) {
-      return yield* Effect.fail(failure);
+      return yield* failure;
     }
 
     if (receipt.kind === "finished") {
       return receipt.receipt.result;
     }
 
-    return yield* Effect.fail(
-      new ExecutorError({
-        operation: "execute",
-        cause: new Error("Executor exited without a completion receipt."),
-      }),
-    );
+    return yield* executionError(new Error("Executor exited without a completion receipt."));
   });
 }

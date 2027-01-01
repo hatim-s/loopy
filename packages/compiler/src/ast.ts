@@ -1,15 +1,10 @@
 import { isString } from "@loopy/core";
 import { COMMAND_CALL, sdkCalls } from "@loopy/sdk/graph-host";
 import type { Expression, Node } from "oxc-parser";
-import { diagnostic } from "./diagnostic";
-import type { CompilerDiagnostic, CompilerDiagnosticCode, SourceCall } from "./types";
+import type { moduleDiagnostics } from "./diagnostic";
+import type { CompilerDiagnosticCode, SourceCall } from "./types";
 
-export type Binding = "sdk" | "subgraph" | "command" | "value" | "ref" | "function" | "graph";
-
-export type Property = Extract<
-  Extract<Expression, { type: "ObjectExpression" }>["properties"][number],
-  { type: "Property" }
->;
+type Binding = "sdk" | "subgraph" | "command" | "value" | "ref" | "function" | "graph";
 
 export type Scope = Map<string, Binding>;
 
@@ -17,19 +12,10 @@ export type Context = {
   file: string;
   source: string;
   scope: Scope;
-  diagnostics: CompilerDiagnostic[];
+  refuse: ReturnType<typeof moduleDiagnostics>;
   modules: { start: number; end: number; path: string }[];
   sourceCalls: SourceCall[];
 };
-
-export function refuse(
-  context: Context,
-  at: Pick<Node, "start">,
-  code: CompilerDiagnosticCode,
-  message: string,
-) {
-  context.diagnostics.push(diagnostic(context.file, context.source, at.start, code, message));
-}
 
 export function name(node: Node): string | null {
   if (node.type === "Identifier") {
@@ -43,34 +29,47 @@ export function name(node: Node): string | null {
   return null;
 }
 
-export function callable(expression: Expression, scope: Scope): string | null {
-  if (expression.type === "Identifier") {
-    const binding = scope.get(expression.name);
+const FORBIDDEN_MEMBERS = new Set([
+  "constructor",
+  "prototype",
+  "__proto__",
+  "call",
+  "apply",
+  "bind",
+]);
 
-    return binding === "sdk" || binding === "subgraph" || binding === "command"
-      ? expression.name
-      : null;
-  }
+/** Resolve the root binding and the SDK member in the same walk. */
+export function callSyntax(callee: Expression, scope: Scope) {
+  let root = callee;
+  let suffix = "";
 
-  if (
-    expression.type === "MemberExpression" &&
-    !expression.computed &&
-    expression.property.type === "Identifier"
-  ) {
-    if (
-      ["constructor", "prototype", "__proto__", "call", "apply", "bind"].includes(
-        expression.property.name,
-      )
-    ) {
+  while (root.type === "MemberExpression") {
+    const { property } = root;
+
+    if (root.computed || property.type !== "Identifier" || FORBIDDEN_MEMBERS.has(property.name)) {
       return null;
     }
 
-    const root = callable(expression.object, scope);
-
-    return root === null ? null : `${root}.${expression.property.name}`;
+    suffix = `.${property.name}${suffix}`;
+    root = root.object;
   }
 
-  return null;
+  if (root.type !== "Identifier") {
+    return null;
+  }
+
+  const binding = scope.get(root.name);
+
+  if (binding !== "sdk" && binding !== "command" && binding !== "subgraph") {
+    return null;
+  }
+
+  const call = root.name + suffix;
+
+  const syntax =
+    binding === "sdk" ? sdkCalls.get(call) : binding === "command" ? COMMAND_CALL : undefined;
+
+  return { call, syntax, known: binding !== "sdk" || syntax !== undefined };
 }
 
 export function literal(
@@ -79,8 +78,7 @@ export function literal(
   code: CompilerDiagnosticCode = "literal_required",
 ) {
   if (!node || node.type !== "Literal" || !isString(node.value)) {
-    refuse(
-      context,
+    context.refuse(
       node ?? { start: 0 },
       code,
       "Use a string literal here, not a variable, template or expression.",
@@ -92,16 +90,6 @@ export function literal(
   return node.value;
 }
 
-export function callSyntax(call: string, scope: Scope) {
-  const binding = scope.get(call.split(".")[0] ?? call);
-
-  if (binding === "sdk") {
-    return { known: sdkCalls.has(call), syntax: sdkCalls.get(call) };
-  }
-
-  return { known: true, syntax: binding === "command" ? COMMAND_CALL : undefined };
-}
-
 export function declarationKind(expression: Expression | null, scope: Scope): Binding {
   const node = expression && unwrap(expression);
 
@@ -109,13 +97,9 @@ export function declarationKind(expression: Expression | null, scope: Scope): Bi
     return scope.get(node.name) ?? "value";
   }
 
-  const call = node?.type === "CallExpression" ? callable(node.callee, scope) : null;
-
-  if (call === null) {
-    return node?.type === "CallExpression" ? "ref" : "value";
-  }
-
-  return callSyntax(call, scope).syntax?.binding ?? "ref";
+  return node?.type === "CallExpression"
+    ? (callSyntax(node.callee, scope)?.syntax?.binding ?? "ref")
+    : "value";
 }
 
 export function unwrap(node: Expression): Expression;

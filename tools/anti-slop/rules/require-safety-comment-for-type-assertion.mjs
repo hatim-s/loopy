@@ -10,14 +10,9 @@ function isConstAssertion(node) {
   return node.typeAnnotation.type === "TSTypeReference" && node.typeAnnotation.typeName.type === "Identifier" && node.typeAnnotation.typeName.name === "const";
 }
 function configuredSafetyMarkers(option) {
-  if (typeof option !== "object" || option === null || !("markers" in option)) {
-    return DEFAULT_SAFETY_MARKERS;
-  }
-  const configured = option.markers;
-  if (!Array.isArray(configured))
-    return DEFAULT_SAFETY_MARKERS;
-  const markers = configured.flatMap((marker) => typeof marker === "string" && marker.trim().length > 0 ? [marker.trim()] : []);
-  return markers.length > 0 ? markers : DEFAULT_SAFETY_MARKERS;
+  const configured = option?.markers?.map((marker) => marker.trim()).filter(Boolean);
+  const markers = configured?.length ? configured : DEFAULT_SAFETY_MARKERS;
+  return { first: markers[0], pattern: markerPattern(markers) };
 }
 function markerPattern(markers) {
   const alternation = markers.map((marker) => marker.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)).join("|");
@@ -63,23 +58,22 @@ export const requireSafetyCommentForTypeAssertionRule = {
         additionalProperties: false
       }
     ],
-    defaultOptions: [{ markers: ["SAFETY"] }]
+    defaultOptions: [{ markers: DEFAULT_SAFETY_MARKERS }]
   },
   create(context) {
-    const patterns = new Map;
+    let markers;
     const checkAssertion = (node) => {
-      if (isConstAssertion(node))
+      if (isConstAssertion(node)) {
         return;
-      const markers = configuredSafetyMarkers(context.options?.[0]);
-      const patternKey = markers.join("\x00");
-      const pattern = patterns.get(patternKey) ?? markerPattern(markers);
-      patterns.set(patternKey, pattern);
-      if (hasSafetyComment(context.sourceCode, node, pattern))
+      }
+      markers ??= configuredSafetyMarkers(context.options[0]);
+      if (hasSafetyComment(context.sourceCode, node, markers.pattern)) {
         return;
+      }
       context.report({
         node,
         messageId: "missingSafetyComment",
-        data: { marker: markers[0] ?? DEFAULT_SAFETY_MARKERS[0] }
+        data: { marker: markers.first }
       });
     };
     return {

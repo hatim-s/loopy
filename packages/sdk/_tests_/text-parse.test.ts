@@ -76,6 +76,7 @@ test("checksum escaping and jq JSON streams retain their values", async () => {
   expect(parseJq(result("null\n"))).toBeNull();
   expect(parseJq(result("[1,2]\n"))).toEqual([1, 2]);
   expect(parseJq(result(""))).toEqual([]);
+  expect(() => parseJq(result('{"values":[1e400]}'))).toThrow("Unexpected jq output");
 });
 
 test.each([

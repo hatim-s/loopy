@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { decodeBoundary, encodeRunCursor, graphView, routes } from "@loopy/contract";
+import {
+  type DashboardReader,
+  decodeBoundary,
+  encodeRunCursor,
+  graphView,
+  routes,
+} from "@loopy/contract";
 import type { Graph } from "@loopy/core";
 import { loopy } from "@loopy/sdk";
 import { Effect } from "effect";
@@ -56,19 +62,30 @@ async function fixture(meta: Partial<Pick<Graph["meta"], "scope" | "schedule">> 
 }
 
 test("service validates input before queuing and hides registry private fields", async () => {
-  const { service, runs, root, onClock } = await fixture();
+  const { service, store, runs, root, onClock } = await fixture();
   await expect(onClock(service.startRun("service", {}, root))).rejects.toMatchObject({
     code: "bad_request",
   });
   expect(await runs()).toEqual([]);
   const run = await onClock(service.startRun("service", { name: "Hatim" }, root));
   expect(run).toMatchObject({ status: "queued", input: { name: "Hatim" }, owner: null });
-  const [loopy] = await onClock(service.listLoopies(root));
+  const loopies = await onClock(service.listLoopies(root));
+  const [loopy] = loopies;
   expect(loopy).toMatchObject({ slug: "service", lastRun: run, counts: { queued: 1 } });
 
   for (const privateField of ["source", "revision", "bundles", "secrets", "savedAt"]) {
     expect(Object.hasOwn(loopy ?? {}, privateField)).toBe(false);
   }
+
+  const summary = await onClock(service.runSummary(run.id));
+  const reader: DashboardReader = store;
+  reader.definitionRuns = undefined;
+  reader.scheduleSummaries = undefined;
+  reader.runSummary = undefined;
+  reader.runOutput = undefined;
+  expect(await onClock(service.listLoopies(root))).toEqual(loopies);
+  expect(await onClock(service.runSummary(run.id))).toEqual(summary);
+  expect(await onClock(service.runOutput(run.id))).toEqual({});
 });
 
 test("service resumes queued, suspended and abandoned runs and rejects terminal or owned runs", async () => {
@@ -367,6 +384,9 @@ test("definition defaults apply and workspace schedule mutations stay isolated",
     { workspace: other, enabled: true, failure: null },
   ]);
   const disabled = await onClock(service.listSchedules(root));
+  const reader: DashboardReader = store;
+  reader.scheduleViews = undefined;
+  reader.hasSchedule = undefined;
   await expect(onClock(service.putSchedule("service", {}, other))).rejects.toMatchObject({
     code: "invalid_schedule_input",
   });

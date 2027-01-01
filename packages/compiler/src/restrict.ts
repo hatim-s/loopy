@@ -1,21 +1,22 @@
 import { MAX_SOURCE_BYTES, MAX_SOURCE_FILES } from "@loopy/contract";
+import { graphEntry } from "@loopy/sdk/graph-host";
 import { Effect } from "effect";
 import { parseSync, type Statement } from "oxc-parser";
-import { type Context, name, refuse, type Scope } from "./ast";
-import { diagnostic, syntaxErrors } from "./diagnostic";
+import { type Context, name, type Scope } from "./ast";
+import { moduleDiagnostics } from "./diagnostic";
 import { AuthorDiagnostics, authorFailure, authorSource, type CompilationError } from "./errors";
 import { checkCodeModule } from "./module";
-import { modulePath } from "./module-imports";
+import { type CheckedModules, modulePath } from "./module-imports";
 import { applyTextEdits, graphModulePath, importsMacro } from "./source-paths";
-import { DEFAULT_LOOPY, declarations, inspectStatements } from "./statements";
+import { inspectStatements } from "./statements";
 import { type AuthorModule, type CompilerDiagnostic, SDK_SPECIFIER } from "./types";
 
 type Inspection = {
-  modules: Map<string, AuthorModule>;
-  visiting: Set<string>;
-  seenCodeModules: Set<string>;
+  modules: AuthorModule[];
+  seenCodeModules: CheckedModules;
   diagnostics: CompilerDiagnostic[];
-  scopes: Map<string, Scope>;
+  // A null scope is still on the import stack.
+  scopes: Map<string, Scope | null>;
   entry: string;
   sourceBytes: number;
 };
@@ -23,8 +24,7 @@ type Inspection = {
 function importBindings(
   context: Context,
   statement: Extract<Statement, { type: "ImportDeclaration" }>,
-  sdk: boolean,
-  imported: Scope,
+  imported: Scope | "sdk",
 ) {
   for (const item of statement.specifiers) {
     if (item.type === "ImportSpecifier" && item.importKind === "type") {
@@ -32,8 +32,7 @@ function importBindings(
     }
 
     if (item.type !== "ImportSpecifier") {
-      refuse(
-        context,
+      context.refuse(
         item,
         "module_import",
         `Use named SDK and author imports, such as import { loopy, code } from "${SDK_SPECIFIER}".`,
@@ -42,12 +41,11 @@ function importBindings(
     }
 
     const original = name(item.imported) ?? "";
-    const binding = sdk ? "sdk" : (imported.get(original) ?? "function");
+    const binding = imported === "sdk" ? "sdk" : (imported.get(original) ?? "function");
 
     // Aliases would hide literal positions and callback roles from this pass.
     if (binding === "sdk" && item.local.name !== original) {
-      refuse(
-        context,
+      context.refuse(
         item,
         "sdk_alias",
         `Import '${original}' under its original name instead of '${item.local.name}'.`,
@@ -64,7 +62,7 @@ const inspectImports = Effect.fn(function* (
   state: Inspection,
 ) {
   const { file } = context;
-  const { scopes, visiting } = state;
+  const edits = [];
 
   for (const statement of statements) {
     if (statement.type !== "ImportDeclaration") {
@@ -74,8 +72,7 @@ const inspectImports = Effect.fn(function* (
     // Bun expands a macro while it bundles the evaluator, before the sandbox starts, so an
     // import is refused here even when no evaluated code calls it.
     if (importsMacro(statement)) {
-      refuse(
-        context,
+      context.refuse(
         statement,
         "module_import",
         'Builder modules cannot import with { type: "macro" }, which would run code during loopy save. Import the module normally.',
@@ -87,40 +84,42 @@ const inspectImports = Effect.fn(function* (
       continue;
     }
 
-    const specifier = statement.source.value;
-    const sdk = specifier === SDK_SPECIFIER;
-    let imported: Scope = new Map();
+    // Pin imports to the inspected files. A new sibling or retargeted symlink must
+    // not change which module Bun evaluates after inspection.
+    const { start, end, value: specifier } = statement.source;
 
-    if (!sdk) {
-      if (!specifier.startsWith(".")) {
-        refuse(
-          context,
-          statement,
-          "module_import",
-          `Builder modules cannot import '${specifier}'. Import from "${SDK_SPECIFIER}" or a relative author module, use the fs built-ins for files, or import the package inside a code() module.`,
-        );
-        continue;
-      }
-
-      const dependency = yield* modulePath(specifier, file);
-
-      if (scopes.has(dependency)) {
-        imported = scopes.get(dependency) ?? new Map();
-      } else if (visiting.has(dependency)) {
-        refuse(
-          context,
-          statement,
-          "cyclic_import",
-          `Builder import '${specifier}' forms a cycle. Move the shared values into a module that neither file imports.`,
-        );
-        continue;
-      } else {
-        imported = yield* inspectModule(dependency, state);
-      }
+    if (specifier === SDK_SPECIFIER) {
+      edits.push({ start, end, text: JSON.stringify(graphEntry()) });
+      importBindings(context, statement, "sdk");
+      continue;
     }
 
-    importBindings(context, statement, sdk, imported);
+    if (!specifier.startsWith(".")) {
+      context.refuse(
+        statement,
+        "module_import",
+        `Builder modules cannot import '${specifier}'. Import from "${SDK_SPECIFIER}" or a relative author module, use the fs built-ins for files, or import the package inside a code() module.`,
+      );
+      continue;
+    }
+
+    const dependency = yield* modulePath(specifier, file);
+    const scope = state.scopes.get(dependency);
+
+    if (scope === null) {
+      context.refuse(
+        statement,
+        "cyclic_import",
+        `Builder import '${specifier}' forms a cycle. Move the shared values into a module that neither file imports.`,
+      );
+      continue;
+    }
+
+    edits.push({ start, end, text: JSON.stringify(dependency) });
+    importBindings(context, statement, scope ?? (yield* inspectModule(dependency, state)));
   }
+
+  return edits;
 });
 
 function inspectModule(
@@ -128,10 +127,10 @@ function inspectModule(
   state: Inspection,
 ): Effect.Effect<Scope, CompilationError | AuthorDiagnostics> {
   return Effect.gen(function* () {
-    const { modules, visiting, diagnostics, scopes } = state;
+    const { modules, diagnostics, scopes } = state;
     const input = Bun.file(file);
 
-    if (modules.size + visiting.size >= MAX_SOURCE_FILES) {
+    if (scopes.size >= MAX_SOURCE_FILES) {
       return yield* authorFailure(
         "source_error",
         file,
@@ -154,44 +153,21 @@ function inspectModule(
     }
 
     const parsed = parseSync(file, source, { sourceType: "module", preserveParens: false });
-    syntaxErrors(file, source, parsed, diagnostics);
+    const refuse = moduleDiagnostics(file, source, parsed, diagnostics);
     const scope: Scope = new Map();
-    const context: Context = { file, source, scope, diagnostics, modules: [], sourceCalls: [] };
-    visiting.add(file);
-    yield* inspectImports(context, parsed.program.body, state);
-    visiting.delete(file);
-
-    for (const statement of parsed.program.body) {
-      const node = declarations(statement);
-
-      if (node?.type === "FunctionDeclaration" && node.id) {
-        scope.set(node.id.name, "function");
-      }
-    }
+    const context: Context = { file, source, scope, refuse, modules: [], sourceCalls: [] };
+    scopes.set(file, null);
+    const edits = yield* inspectImports(context, parsed.program.body, state);
 
     inspectStatements(context, parsed.program.body, file === state.entry);
 
-    if (
-      file === state.entry &&
-      !parsed.program.body.some((statement) => statement.type === "ExportDefaultDeclaration")
-    ) {
-      diagnostics.push(diagnostic(file, source, 0, "default_loopy", DEFAULT_LOOPY));
+    for (const { start, end, path } of context.modules) {
+      yield* checkCodeModule(path, diagnostics, state.seenCodeModules);
+      edits.push({ start, end, text: JSON.stringify(graphModulePath(state.entry, path)) });
     }
 
-    for (const module of context.modules) {
-      yield* checkCodeModule(module.path, diagnostics, state.seenCodeModules);
-    }
-
-    const evaluated = applyTextEdits(
-      source,
-      context.modules.map((module) => ({
-        start: module.start,
-        end: module.end,
-        text: JSON.stringify(graphModulePath(state.entry, module.path)),
-      })),
-    );
-
-    modules.set(file, { file, source, evaluated, sourceCalls: context.sourceCalls });
+    const evaluated = applyTextEdits(source, edits);
+    modules.push({ file, source, evaluated, sourceCalls: context.sourceCalls });
     scopes.set(file, scope);
 
     return scope;
@@ -199,12 +175,11 @@ function inspectModule(
 }
 
 export const restrict = Effect.fn(function* (file: string) {
-  const modules = new Map<string, AuthorModule>();
+  const modules: AuthorModule[] = [];
   const diagnostics: CompilerDiagnostic[] = [];
   yield* inspectModule(file, {
     modules,
-    visiting: new Set(),
-    seenCodeModules: new Set(),
+    seenCodeModules: new Map(),
     diagnostics,
     scopes: new Map(),
     entry: file,
@@ -215,5 +190,5 @@ export const restrict = Effect.fn(function* (file: string) {
     return yield* new AuthorDiagnostics({ diagnostics });
   }
 
-  return [...modules.values()];
+  return modules;
 });

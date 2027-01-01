@@ -1,11 +1,11 @@
 import { type EventSummaryView, nodeIdParts } from "@loopy/contract";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { preciseTime, shortId, timestamp } from "../../lib/format";
 import { isStatus, statusTone, TONE_BG, type Tone } from "../../lib/status";
 import { useEvent } from "../../lib/ui-data";
 import { JsonBlock } from "../json-preview";
-import { Icon } from "../ui/icon";
+import { IconButton } from "../ui/icon";
 import { Load } from "../ui/load";
 
 // Event kinds that are not statuses, and `suspended`, which an event marks as needing attention.
@@ -31,6 +31,33 @@ function EventType({ entity, kind }: { entity: string; kind: string }) {
     </span>
   );
 }
+
+const EventCells = memo(function EventCells({ event }: { event: EventSummaryView }) {
+  return (
+    <>
+      <td className="font-mono text-xs text-muted tabular-nums">{preciseTime(event.at)}</td>
+      <td>
+        <EventType entity={event.entity} kind={event.kind} />
+      </td>
+      <td className="max-w-48 truncate text-xs">
+        {event.runId === null ? (
+          <span className="text-faint">None</span>
+        ) : (
+          <>
+            {event.slug} <span className="font-mono text-muted">{shortId(event.runId)}</span>
+          </>
+        )}
+      </td>
+      <td className="max-w-40 truncate font-mono text-xs">
+        {event.nodeId === null ? (
+          <span className="text-faint">None</span>
+        ) : (
+          nodeIdParts(event.nodeId).local
+        )}
+      </td>
+    </>
+  );
+});
 
 export function EventTable(props: {
   rows: EventSummaryView[];
@@ -71,27 +98,7 @@ export function EventTable(props: {
                   {event.sequence.toLocaleString()}
                 </button>
               </td>
-              <td className="font-mono text-xs text-muted tabular-nums">{preciseTime(event.at)}</td>
-              <td>
-                <EventType entity={event.entity} kind={event.kind} />
-              </td>
-              <td className="max-w-48 truncate text-xs">
-                {event.runId === null ? (
-                  <span className="text-faint">None</span>
-                ) : (
-                  <>
-                    {event.slug}{" "}
-                    <span className="font-mono text-muted">{shortId(event.runId)}</span>
-                  </>
-                )}
-              </td>
-              <td className="max-w-40 truncate font-mono text-xs">
-                {event.nodeId === null ? (
-                  <span className="text-faint">None</span>
-                ) : (
-                  nodeIdParts(event.nodeId).local
-                )}
-              </td>
+              <EventCells event={event} />
             </tr>
           ))}
         </tbody>
@@ -124,15 +131,7 @@ export function EventDrawer(props: {
             Sequence {row.sequence.toLocaleString()}, {timestamp(row.at)}
           </p>
         </div>
-        <button
-          ref={close}
-          type="button"
-          className="icon-btn"
-          aria-label="Close event"
-          onClick={onClose}
-        >
-          <Icon name="close" />
-        </button>
+        <IconButton ref={close} icon="close" aria-label="Close event" onClick={onClose} />
       </header>
       <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-b border-line px-4 py-3 text-xs">
         <dt className="text-muted">Loopy</dt>

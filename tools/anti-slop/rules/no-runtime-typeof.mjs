@@ -43,14 +43,16 @@ export const noRuntimeTypeofRule = {
     defaultOptions: [{ allowInTypeGuards: false }]
   },
   create(context) {
+    const allowInTypeGuards = context.options[0]?.allowInTypeGuards === true;
     return {
       UnaryExpression(node) {
-        if (hasDocumentedBoundary(context, node)) return;
-        const option = context.options?.[0];
-        const allowInTypeGuards = typeof option === "object" && option !== null && !Array.isArray(option) && option.allowInTypeGuards === true;
-        if (node.operator === "typeof" && !isExistenceProbe(node) && (!allowInTypeGuards || !isInsideTypeGuard(node))) {
-          context.report({ node, messageId: "runtimeTypeof" });
+        if (node.operator !== "typeof" || isExistenceProbe(node)) {
+          return;
         }
+        if ((allowInTypeGuards && isInsideTypeGuard(node)) || hasDocumentedBoundary(context, node)) {
+          return;
+        }
+        context.report({ node, messageId: "runtimeTypeof" });
       }
     };
   }

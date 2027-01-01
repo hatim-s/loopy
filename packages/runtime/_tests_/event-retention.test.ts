@@ -9,44 +9,63 @@ import { memoryStore } from "./fixtures/stores";
 
 const start = Date.parse(newRun().createdAt);
 
-test("a throwing listener is dropped while other subscribers keep committed batches", async () => {
+test("a throwing listener is dropped without disrupting committed batches or targeted wakes", async () => {
   const store = memoryStore();
 
-  const batches: RuntimeEvent[][] = [];
+  const batches: number[] = [];
+  const wakes: (string | null)[] = [];
   const reads: Promise<Effect.Success<ReturnType<Store["getRun"]>>>[] = [];
   let failures = 0;
 
-  store.subscribe(() => {
+  const fail = () => {
     failures++;
     throw new Error("Listener failed.");
+  };
+
+  store.subscribe(fail);
+  store.subscribeWake(null, fail);
+
+  for (const id of ["run", "other", null]) {
+    store.subscribeWake(id, () => wakes.push(id));
+  }
+
+  store.subscribe((events) => {
+    events.length = 0;
   });
 
   const unsubscribe = store.subscribe((events) => {
-    batches.push(events);
+    batches.push(events.length);
     reads.push(Effect.runPromise(store.getRun("run")));
   });
 
   await Effect.runPromise(store.createRun(newRun()));
   expect(await reads[0]).toEqual(newRun());
   await Effect.runPromise(store.claim("run", "owner"));
-  expect(batches.map((batch) => batch.length)).toEqual([1, 1]);
-  expect(failures).toBe(1);
   unsubscribe();
-  await Effect.runPromise(
-    store.apply({
-      runId: "run",
-      token: "owner",
-      effects: [
-        {
-          kind: "finish_run",
-          outcome: { status: "succeeded", output: null },
-          at: newRun().createdAt,
-        },
-      ],
-    }),
-  );
-  expect(batches).toHaveLength(2);
+  await Effect.runPromise(store.requestCancel("run"));
+  expect(batches).toEqual([1, 1]);
+  expect(wakes).toEqual([null, null, "run"]);
+  expect(failures).toBe(2);
   expect(await Effect.runPromise(store.events(0, 10))).toHaveLength(3);
+});
+
+test("a listener that switches runs mid-commit only gets its new run on the next commit", () => {
+  const store = memoryStore();
+  const { epoch } = Effect.runSync(store.eventCursor());
+  const received: RuntimeEvent[] = [];
+  const listen = (batch: RuntimeEvent[]) => received.push(...batch);
+
+  const change = store.subscribe(() => {
+    change();
+    stop();
+    store.subscribe(listen, { epoch, after: 0, runId: "other", watch: "status" });
+  });
+
+  const stop = store.subscribe(listen);
+
+  Effect.runSync(store.createRun(newRun()));
+  Effect.runSync(store.createRun({ ...newRun(), id: "other" }));
+  expect(received.map((event) => event.runId)).toEqual(["other"]);
 });
 
 test("retention keeps the exact 24-hour boundary and monotonic sequences", async () => {
@@ -80,10 +99,11 @@ test("retention bounds recent rows to the newest maxRows", async () => {
   `);
 
   expect(await Effect.runPromise(store.pruneEvents(newRun().createdAt))).toBe(3);
-  const events = await Effect.runPromise(store.events(0, EVENT_RETENTION.maxRows + 10));
-  expect(events).toHaveLength(EVENT_RETENTION.maxRows);
-  expect(events[0]?.sequence).toBe(4);
-  expect(events.at(-1)?.sequence).toBe(EVENT_RETENTION.maxRows + 3);
+  expect(store.driver.query("SELECT count(*) AS count FROM events").get()).toEqual({
+    count: EVENT_RETENTION.maxRows,
+  });
+  expect(await Effect.runPromise(store.oldestEventSequence())).toBe(4);
+  expect((await Effect.runPromise(store.eventCursor())).cursor).toBe(EVENT_RETENTION.maxRows + 3);
 });
 
 test("graph node, log and run events commit in reducer order within one transaction", async () => {

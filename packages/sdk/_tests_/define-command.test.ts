@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderCommand } from "@loopy/core";
 import { defineCommand, fs, loopy, sh, text } from "../src/graph";
-import { capture } from "./fixtures/command-capture";
+import { argv, commandSpec } from "./fixtures/command-capture";
 
 const probe = defineCommand({
   key: "test.probe",
@@ -17,19 +17,15 @@ const probe = defineCommand({
 });
 
 test("graph command descriptors retain enum, numeric, repeated and positional arguments", () => {
-  const f = capture(() =>
+  const commands = argv(() =>
     probe({
       args: ["source", "one", "two"],
       flags: { mode: "safe", count: 3, quiet: false, include: ["lib", "src"] },
     }),
   );
 
-  expect(f.result).toMatchObject({ status: "succeeded" });
-  expect(f.executor.calls).toEqual([
-    {
-      program: "probe",
-      args: ["--mode=safe", "-n", "3", "-Ilib", "-Isrc", "--", "source", "one", "two"],
-    },
+  expect(commands).toEqual([
+    ["probe", "--mode=safe", "-n", "3", "-Ilib", "-Isrc", "--", "source", "one", "two"],
   ]);
 });
 
@@ -65,22 +61,17 @@ test("platform variants merge and preserve unchanged flags in the recorded descr
     },
   });
 
-  const f = capture(() => stat({ flags: { format: "%s", follow: true } }));
-  expect(f.executor.calls[0]?.args).toEqual(
-    process.platform === "linux" ? ["--format=%s", "-L"] : ["-f", "%s", "-L"],
-  );
-  expect(
-    capture(() => text.base64({ flags: { input: "input", decode: true } })).executor.calls[0]?.args,
-  ).toEqual(process.platform === "darwin" ? ["-D", "-i", "input"] : ["-d", "input"]);
+  const spec = commandSpec(() => stat({ flags: { format: "%s", follow: true } }));
+  expect(renderCommand(spec, "linux")).toEqual(["stat", "--format=%s", "-L"]);
+  expect(renderCommand(spec, "darwin")).toEqual(["stat", "-f", "%s", "-L"]);
+  const base64 = commandSpec(() => text.base64({ flags: { input: "input", decode: true } }));
+  expect(renderCommand(base64, "linux")).toEqual(["base64", "-d", "input"]);
+  expect(renderCommand(base64, "darwin")).toEqual(["base64", "-D", "-i", "input"]);
 });
 
 test("a saved graph keeps every platform variant and the executing platform picks one", () => {
-  const [sha] = capture(() => text.sha256sum({ args: ["file"] })).specs;
-  const [stat] = capture(() => fs.stat({ args: ["file"] })).specs;
-
-  if (!sha || !stat) {
-    throw new Error("Expected command specs.");
-  }
+  const sha = commandSpec(() => text.sha256sum({ args: ["file"] }));
+  const stat = commandSpec(() => fs.stat({ args: ["file"] }));
 
   expect(renderCommand(sha, "darwin")).toEqual(["shasum", "-a", "256", "file"]);
   expect(renderCommand(sha, "linux")).toEqual(["sha256sum", "file"]);
@@ -88,12 +79,8 @@ test("a saved graph keeps every platform variant and the executing platform pick
   expect(renderCommand(stat, "linux").slice(0, 2)).toEqual(["stat", "-c"]);
 });
 
-test("flag support is decided by the executing platform, not at build time", () => {
-  const [find] = capture(() => fs.find.raw({ flags: { printf: "%p\\n" } })).specs;
-
-  if (!find) {
-    throw new Error("Expected a command spec.");
-  }
+test("the executing platform checks flag support", () => {
+  const find = commandSpec(() => fs.find.raw({ flags: { printf: "%p\n" } }));
 
   expect(renderCommand(find, "linux")).toContain("-printf");
   expect(() => renderCommand(find, "darwin")).toThrow("unavailable on this platform");
@@ -154,12 +141,8 @@ test("prefixed options keep distinct identities while identical prefixes fail", 
     preset: { flags: { name: "machine" } },
   });
 
-  expect(capture(() => parsed({ flags: { notName: "custom" } })).executor.calls[0]?.args).toEqual([
-    "-name",
-    "machine",
-    "!",
-    "-name",
-    "custom",
+  expect(argv(() => parsed({ flags: { notName: "custom" } }))).toEqual([
+    ["probe", "-name", "machine", "!", "-name", "custom"],
   ]);
   expect(() =>
     defineCommand({

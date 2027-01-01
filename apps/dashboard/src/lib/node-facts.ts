@@ -1,4 +1,4 @@
-import type { OutSchema, Value } from "@loopy/contract";
+import { controlArms, type OutSchema, type Value } from "@loopy/contract";
 import { formatRecordSpec } from "./format";
 import type { GraphNode } from "./graph";
 import { predicateText, refText, valueText } from "./graph-text";
@@ -55,11 +55,7 @@ export function nodeFacts(node: GraphNode): Fact[] {
     }
 
     case "branch": {
-      return [
-        ["predicate", predicateText(node.predicate)],
-        ["yes", node.arms.yes],
-        ["no", node.arms.no],
-      ];
+      return [["predicate", predicateText(node.predicate)], ...controlArms(node)];
     }
 
     case "switch": {
@@ -94,19 +90,9 @@ export function nodeFacts(node: GraphNode): Fact[] {
       return [["duration", String(node.duration)]];
     }
 
-    case "finally": {
-      return [
-        ["body", node.body],
-        ["cleanup", node.cleanup],
-      ];
-    }
-
-    case "rescue": {
-      return [
-        ["body", node.body],
-        ["handler", node.handler],
-      ];
-    }
+    case "finally":
+    case "rescue":
+      return controlArms(node);
 
     case "fail": {
       return [["message", valueText(node.message)]];

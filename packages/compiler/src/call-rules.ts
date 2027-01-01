@@ -1,25 +1,15 @@
 import { dirname, resolve } from "node:path";
 import { isReservedGraphName, isString } from "@loopy/core";
 import type { CallSyntax } from "@loopy/sdk/graph-host";
-import type { Expression } from "oxc-parser";
-import {
-  type Context,
-  callable,
-  callSyntax,
-  literal,
-  name,
-  type Property,
-  refuse,
-  type Scope,
-  unwrap,
-} from "./ast";
+import type { CallExpression, Expression, ObjectExpression, ObjectProperty } from "oxc-parser";
+import { type Context, callSyntax, literal, name, type Scope, unwrap } from "./ast";
 
 export type RuleVisitors = {
   expression: (context: Context, node: Expression, scope: Scope) => void;
   callback: (context: Context, node: Expression, scope: Scope) => void;
 };
 
-function moduleProperty(context: Context, property: Property) {
+function moduleProperty(context: Context, property: ObjectProperty) {
   const path = literal(context, property.value, "module_path");
 
   if (path === null) {
@@ -27,8 +17,7 @@ function moduleProperty(context: Context, property: Property) {
   }
 
   if (!path.startsWith("./") && !path.startsWith("../")) {
-    refuse(
-      context,
+    context.refuse(
       property,
       "module_path",
       `Module '${path}' must be a relative path starting with ./ or ../. Import packages inside that module instead.`,
@@ -44,85 +33,16 @@ function moduleProperty(context: Context, property: Property) {
   });
 }
 
-function optionRole(syntax: CallSyntax | undefined, key: string) {
-  return syntax?.keys && Object.hasOwn(syntax.keys, key) ? syntax.keys[key] : undefined;
-}
-
-function propertyValue(
-  context: Context,
-  property: Property,
-  scope: Scope,
-  syntax: CallSyntax | undefined,
-  visitors: RuleVisitors,
-) {
-  const key = name(property.key);
-
-  if (key !== null && isReservedGraphName(key)) {
-    refuse(
-      context,
-      property,
-      "reserved_name",
-      `Property '${key}' is reserved by the graph. Rename it.`,
-    );
-
-    return;
-  }
-
-  if (key === null) {
-    refuse(context, property, "literal_key", "Object keys must be strings.");
-
-    return;
-  }
-
-  const role = optionRole(syntax, key);
-
-  if (role === "literal") {
-    literal(context, property.value);
-
-    return;
-  }
-
-  if (role === "module") {
-    moduleProperty(context, property);
-
-    return;
-  }
-
-  if (role === "callback" || syntax?.callbacks === "options") {
-    visitors.callback(context, property.value, scope);
-
-    return;
-  }
-
-  if (property.value.type === "ArrowFunctionExpression") {
-    refuse(
-      context,
-      property,
-      "invalid_callback",
-      `Property '${key}' holds a function, but only run and control nodes such as branch, map and parallel take callbacks. Declare reusable steps with subgraph().`,
-    );
-
-    return;
-  }
-
-  if (property.value.type === "ObjectExpression") {
-    propertyRule(context, property.value, scope, undefined, visitors);
-  } else {
-    visitors.expression(context, property.value, scope);
-  }
-}
-
 export function propertyRule(
   context: Context,
-  expression: Extract<Expression, { type: "ObjectExpression" }>,
+  expression: ObjectExpression,
   scope: Scope,
   syntax: CallSyntax | undefined,
   visitors: RuleVisitors,
 ) {
   for (const property of expression.properties) {
     if (property.type !== "Property" || property.computed || property.method) {
-      refuse(
-        context,
+      context.refuse(
         property,
         "literal_key",
         "Object keys must be literal property names. Spread and computed keys are unavailable, so write each key out.",
@@ -130,13 +50,45 @@ export function propertyRule(
       continue;
     }
 
-    propertyValue(context, property, scope, syntax, visitors);
+    const key = name(property.key);
+
+    if (key === null) {
+      context.refuse(property, "literal_key", "Object keys must be strings.");
+      continue;
+    }
+
+    if (isReservedGraphName(key)) {
+      context.refuse(
+        property,
+        "reserved_name",
+        `Property '${key}' is reserved by the graph. Rename it.`,
+      );
+      continue;
+    }
+
+    const role = syntax?.keys && Object.hasOwn(syntax.keys, key) ? syntax.keys[key] : undefined;
+
+    if (role === "literal") {
+      literal(context, property.value);
+    } else if (role === "module") {
+      moduleProperty(context, property);
+    } else if (role === "callback" || syntax?.callbacks === "options") {
+      visitors.callback(context, property.value, scope);
+    } else if (property.value.type === "ArrowFunctionExpression") {
+      context.refuse(
+        property,
+        "invalid_callback",
+        `Property '${key}' holds a function, but only run and control nodes such as branch, map and parallel take callbacks. Declare reusable steps with subgraph().`,
+      );
+    } else {
+      visitors.expression(context, property.value, scope);
+    }
   }
 }
 
 function callArguments(
   context: Context,
-  node: Extract<Expression, { type: "CallExpression" }>,
+  node: CallExpression,
   scope: Scope,
   syntax: CallSyntax | undefined,
   visitors: RuleVisitors,
@@ -146,8 +98,7 @@ function callArguments(
     const options = syntax?.options === "all" || syntax?.options === index;
 
     if (options && argument.type !== "ObjectExpression") {
-      refuse(
-        context,
+      context.refuse(
         argument,
         "options_not_literal",
         "Use an inline object literal for SDK options, not a variable or a function call.",
@@ -156,8 +107,7 @@ function callArguments(
     }
 
     if (argument.type === "SpreadElement") {
-      refuse(
-        context,
+      context.refuse(
         argument,
         "forbidden_expression",
         "Spread arguments are unavailable in graph builders. Pass each argument explicitly.",
@@ -175,11 +125,7 @@ function callArguments(
 const MAX_CALLEE_TEXT = 40;
 
 /** Builder code runs once at save, when references hold no data, so each refusal names the graph form to use. */
-function forbiddenCall(
-  context: Context,
-  node: Extract<Expression, { type: "CallExpression" }>,
-  scope: Scope,
-) {
+function forbiddenCall(context: Context, node: CallExpression, scope: Scope) {
   const { callee } = node;
 
   if (node.optional) {
@@ -208,24 +154,20 @@ function forbiddenCall(
 
 export function callRule(
   context: Context,
-  node: Extract<Expression, { type: "CallExpression" }>,
+  node: CallExpression,
   scope: Scope,
   visitors: RuleVisitors,
 ) {
-  const call = callable(node.callee, scope);
-
-  const get =
+  if (
     node.callee.type === "MemberExpression" &&
     !node.callee.computed &&
-    name(node.callee.property) === "get";
-
-  if (get && node.callee.type === "MemberExpression") {
+    name(node.callee.property) === "get"
+  ) {
     visitors.expression(context, node.callee.object, scope);
     literal(context, node.arguments[0]);
 
     if (node.arguments.length !== 1) {
-      refuse(
-        context,
+      context.refuse(
         node,
         "literal_required",
         'ref.get takes one literal key, such as .get("name").',
@@ -235,17 +177,18 @@ export function callRule(
     return;
   }
 
-  if (call === null || node.optional) {
-    refuse(context, node, "forbidden_call", forbiddenCall(context, node, scope));
+  const target = callSyntax(node.callee, scope);
+
+  if (target === null || node.optional) {
+    context.refuse(node, "forbidden_call", forbiddenCall(context, node, scope));
 
     return;
   }
 
-  const { known, syntax } = callSyntax(call, scope);
+  const { call, known, syntax } = target;
 
   if (!known) {
-    refuse(
-      context,
+    context.refuse(
       node,
       "unknown_sdk_call",
       `'${call}' is not exported by loopy. Check the name against the loopy exports.`,

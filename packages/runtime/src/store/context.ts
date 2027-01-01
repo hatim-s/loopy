@@ -15,5 +15,5 @@ export type SqlWrite = SqlContext & {
   readonly now: number;
   readonly at: string;
   readonly events: RuntimeEvent[];
-  readonly listeners: EventListeners;
+  readonly listeners: Pick<EventListeners, "fullRunEvents" | "subscribed">;
 };

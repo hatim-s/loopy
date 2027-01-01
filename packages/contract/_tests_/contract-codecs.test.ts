@@ -1,7 +1,14 @@
-import { expect, test } from "bun:test";
+import { expect, expectTypeOf, test } from "bun:test";
 import { canonicalJson, revision } from "@loopy/core";
 import { Effect, Result } from "effect";
-import { decodeBoundary, encodeBoundary, graphSchema, routes, valueSchema } from "../src";
+import {
+  decodeBoundary,
+  encodeBoundary,
+  graphSchema,
+  type RunsQuery,
+  routes,
+  valueSchema,
+} from "../src";
 import { validateCompiled } from "../src/server";
 
 const graph = {
@@ -19,6 +26,9 @@ test("strict codecs reject nested private fields on decode and encode", () => {
   const input = { ...graph, nodes: [{ ...graph.nodes[0], private: true }] };
   expect(() => decodeBoundary(graphSchema)(input)).toThrow();
   expect(() => encodeBoundary(graphSchema)(input)).toThrow();
+  expect(() =>
+    decodeBoundary(routes.startRun.body)({ input: null, workspcae: "/workspace" }),
+  ).toThrow();
 });
 
 test("routes without query fields reject unexpected keys on decode and encode", () => {
@@ -31,7 +41,12 @@ test("routes without query fields reject unexpected keys on decode and encode", 
 
 test("query defaults, Number coercion, last duplicate and scope normalization survive", () => {
   const decode = decodeBoundary(routes.runs.query);
-  expect(decode({})).toEqual({ limit: 50 });
+  const defaults: RunsQuery = {};
+  const query = decode(defaults);
+  expectTypeOf(query.limit).toEqualTypeOf<number>();
+  expect(query).toEqual({ limit: 50 });
+  expect(decode({ limit: "200" }).limit).toBe(200);
+  expect(() => decode({ limit: 201 })).toThrow();
   expect(decode({ limit: " 0x10 ", waiting: "false" })).toEqual({ limit: 16, waiting: false });
   expect(decode(Object.fromEntries(new URLSearchParams("limit=1&limit=2")))).toEqual({ limit: 2 });
   expect(() => decode({ limit: "" })).toThrow();
@@ -109,5 +124,8 @@ test("the definition upload codec rejects noncanonical bundle bytes", () => {
 
   const decode = decodeBoundary(routes.putLoopy.body);
   expect(decode(body).bundles[0]?.bytes).toEqual(new Uint8Array([97]));
-  expect(() => decode({ ...body, bundles: [{ ...body.bundles[0], bytes: "YR==" }] })).toThrow();
+
+  for (const bytes of ["YR==", "YQ==\r\n", "YQ", "===="]) {
+    expect(() => decode({ ...body, bundles: [{ ...body.bundles[0], bytes }] })).toThrow();
+  }
 });

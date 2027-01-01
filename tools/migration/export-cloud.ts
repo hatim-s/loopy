@@ -2,11 +2,10 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   realpathSync,
   renameSync,
   rmdirSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -21,9 +20,11 @@ import { validateCompiled } from "@loopy/contract/server";
 import { canonicalJson, graphBundles } from "@loopy/core";
 import { migrateCatalog } from "@loopy/runtime/local";
 import { Effect } from "effect";
-import { readArtifactBucket, readWorkspaces, requireDirectory } from "./persistence";
+import { openArtifactBucket, readWorkspaces, requireDirectory } from "./persistence";
 
-type Workspace = Awaited<ReturnType<typeof readWorkspaces>>[number];
+type ReadObject = ReturnType<typeof openArtifactBucket>;
+
+type Workspace = ReturnType<typeof readWorkspaces>[number];
 
 const decodeGraph = decodeJson(graphSchema);
 
@@ -34,7 +35,9 @@ function writePrivate(file: string, contents: string | Uint8Array) {
   writeFileSync(file, contents, { flag: "wx", mode: 0o600 });
 }
 
-function required(bytes: Buffer | null, key: string): Buffer {
+function required(read: ReadObject, key: string, limit: number) {
+  const bytes = read(key, limit);
+
   if (bytes === null) {
     throw new Error(`Published R2 object '${key}' is missing.`);
   }
@@ -48,64 +51,63 @@ function inDirectory(parent: string, path: string): boolean {
   return remainder !== ".." && !remainder.startsWith(`..${sep}`) && !isAbsolute(remainder);
 }
 
-async function exportDefinitions(home: string, state: string, workspace: Workspace) {
+async function exportDefinitions(home: string, workspace: Workspace, read: ReadObject) {
   const prefix = `workspaces/${encodeURIComponent(workspace.name)}/`;
 
-  await readArtifactBucket(state, async (read) => {
-    for (const { slug, source, revision, savedAt } of workspace.definitions) {
-      const graphKey = `graphs/${revision}.json`;
+  for (const { slug, source, revision, savedAt } of workspace.definitions) {
+    const graphKey = `graphs/${revision}.json`;
 
-      const graph = decodeGraph(
-        required(read(prefix + graphKey, 1024 * 1024), prefix + graphKey).toString("utf8"),
-      );
+    const graph = decodeGraph(required(read, prefix + graphKey, 1024 * 1024).toString("utf8"));
 
-      const bundles = graphBundles(graph);
-      const sourceKey = `sources/${slug}/${revision}.json`;
-      const capture = read(prefix + sourceKey, MAX_SOURCE_JSON_BYTES);
-      const sourceArtifact = capture === null ? undefined : decodeSource(capture.toString("utf8"));
+    const bundles = graphBundles(graph);
+    const sourceKey = `sources/${slug}/${revision}.json`;
+    const capture = read(prefix + sourceKey, MAX_SOURCE_JSON_BYTES);
+    const sourceArtifact = capture === null ? undefined : decodeSource(capture.toString("utf8"));
 
-      const bytes = bundles.map((bundle) => {
-        const key = `${prefix}bundles/${bundle.bundleHash}.js`;
+    const bytesByHash = new Map<string, Uint8Array<ArrayBuffer>>();
 
-        return { ...bundle, bytes: new Uint8Array(required(read(key, 8 * 1024 * 1024), key)) };
-      });
+    const compiled = bundles.map((bundle) => {
+      const key = `${prefix}bundles/${bundle.bundleHash}.js`;
 
-      await Effect.runPromise(
-        validateCompiled({
-          graph,
-          revision,
-          bundles: bytes,
-          source: { path: source, workspace: dirname(source) },
-          sourceArtifact,
-          replace: false,
-        }),
-      );
+      const bytes =
+        bytesByHash.get(bundle.bundleHash) ?? new Uint8Array(required(read, key, 8 * 1024 * 1024));
 
-      for (const bundle of bytes) {
-        const path = join(home, "bundles", `${bundle.bundleHash}.js`);
+      bytesByHash.set(bundle.bundleHash, bytes);
 
-        if (!existsSync(path)) {
-          writePrivate(path, bundle.bytes);
-        }
+      return { ...bundle, bytes };
+    });
+
+    await Effect.runPromise(
+      validateCompiled({
+        graph,
+        revision,
+        bundles: compiled,
+        source: { path: source, workspace: dirname(source) },
+        sourceArtifact,
+        replace: false,
+      }),
+    );
+
+    for (const [hash, bytes] of bytesByHash) {
+      const path = join(home, "bundles", `${hash}.js`);
+
+      if (!existsSync(path)) {
+        writePrivate(path, bytes);
       }
-
-      writePrivate(join(home, graphKey), canonicalJson(graph));
-
-      if (sourceArtifact !== undefined) {
-        writePrivate(join(home, sourceKey), canonicalJson(sourceArtifact));
-      }
-
-      const entry: SavedLoopy = { version: 3, slug, source, graph, revision, savedAt, bundles };
-      writePrivate(join(home, "loopies", `${slug}.json`), `${JSON.stringify(entry, null, 2)}\n`);
     }
-  });
+
+    writePrivate(join(home, graphKey), canonicalJson(graph));
+
+    if (sourceArtifact !== undefined) {
+      writePrivate(join(home, sourceKey), canonicalJson(sourceArtifact));
+    }
+
+    const entry: SavedLoopy = { version: 3, slug, source, graph, revision, savedAt, bundles };
+    writePrivate(join(home, "loopies", `${slug}.json`), `${JSON.stringify(entry, null, 2)}\n`);
+  }
 }
 
-async function exportWorkspace(home: string, state: string, workspace: Workspace) {
-  if (workspace.definitions.length > 0) {
-    await exportDefinitions(home, state, workspace);
-  }
-
+async function finishWorkspace(home: string, workspace: Workspace) {
   writePrivate(
     join(home, "schedules-export.json"),
     `${JSON.stringify(workspace.schedules, null, 2)}\n`,
@@ -151,35 +153,39 @@ async function exportCloud(persistence: string, destination: string) {
     throw new Error("Choose a new output directory outside the old persistence directory.");
   }
 
-  const workspaces = await readWorkspaces(state);
+  const workspaces = readWorkspaces(state);
 
   if (workspaces.length === 0) {
     throw new Error("No workspaces with saved definitions or schedules were found.");
   }
 
-  const stage = mkdtempSync(join(parent, ".loopy-cloud-export-"));
+  using stage = mkdtempDisposableSync(join(parent, ".loopy-cloud-export-"));
+  using scope = new DisposableStack();
+  const summaries = [];
+  let read: ReadObject | undefined;
+
+  for (const workspace of workspaces) {
+    const home = join(stage.path, workspace.name);
+
+    if (workspace.definitions.length > 0) {
+      // All definitions share one R2 snapshot. Schedule-only exports need no bucket.
+      read ??= openArtifactBucket(state, scope);
+      await exportDefinitions(home, workspace, read);
+    }
+
+    summaries.push(await finishWorkspace(home, workspace));
+  }
+
+  mkdirSync(output, { mode: 0o700 });
 
   try {
-    const summaries = [];
-
-    for (const workspace of workspaces) {
-      const home = join(stage, workspace.name);
-      summaries.push(await exportWorkspace(home, state, workspace));
-    }
-
-    mkdirSync(output, { mode: 0o700 });
-
-    try {
-      renameSync(stage, join(output, "workspaces"));
-    } catch (error) {
-      rmdirSync(output);
-      throw error;
-    }
-
-    process.stdout.write(`${JSON.stringify({ output, workspaces: summaries }, null, 2)}\n`);
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
+    renameSync(stage.path, join(output, "workspaces"));
+  } catch (error) {
+    rmdirSync(output);
+    throw error;
   }
+
+  process.stdout.write(`${JSON.stringify({ output, workspaces: summaries }, null, 2)}\n`);
 }
 
 const [persistence, destination, ...extra] = Bun.argv.slice(2);

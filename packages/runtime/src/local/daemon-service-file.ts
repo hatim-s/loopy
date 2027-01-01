@@ -1,19 +1,24 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/**
- * The file `loopy daemon install` writes, or null where no user service manager is supported.
- * It mirrors the paths in daemon/managers.ts; a runtime test installs through each manager to keep them equal.
- */
+export const LAUNCHD_LABEL = "com.loopy.daemon";
+
+export const SYSTEMD_UNIT = "loopy-daemon.service";
+
+export const launchdFile = (home: string) =>
+  join(home, "Library/LaunchAgents", `${LAUNCHD_LABEL}.plist`);
+
+export const systemdFile = (home: string) => join(home, ".config/systemd/user", SYSTEMD_UNIT);
+
 export function daemonServiceFile(
   userHome = homedir(),
   platform: NodeJS.Platform = process.platform,
 ): string | null {
   switch (platform) {
     case "darwin":
-      return join(userHome, "Library/LaunchAgents/com.loopy.daemon.plist");
+      return launchdFile(userHome);
     case "linux":
-      return join(userHome, ".config/systemd/user/loopy-daemon.service");
+      return systemdFile(userHome);
     default:
       return null;
   }

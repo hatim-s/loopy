@@ -1,6 +1,6 @@
 import dagre from "@dagrejs/dagre";
 import { nodeIdParts } from "@loopy/contract";
-import type { GraphModel, GraphNodeModel, NodeRole } from "./graph";
+import type { GraphEdgeModel, GraphModel, GraphNodeModel, NodeRole } from "./graph";
 
 type Size = { width: number; height: number };
 
@@ -133,15 +133,6 @@ export function graphGroups(model: GraphModel) {
 
 const LABEL_H = 18;
 
-const ARM_EDGES = new Set<GraphModel["edges"][number]["kind"]>([
-  "yes",
-  "no",
-  "case",
-  "each",
-  "cleanup",
-  "rescue",
-]);
-
 /** Mono glyphs at 10px run about 6px wide, plus the chip's padding. */
 function labelSize(label: string): Size {
   return { width: label.length * 6.2 + 14, height: LABEL_H };
@@ -176,7 +167,13 @@ export function layoutGraph(model: GraphModel): GraphLayout {
     }
   }
 
+  const continuations = new Map<string, GraphEdgeModel | null>();
+
   for (const node of model.nodes) {
+    if (node.node.kind === "map") {
+      continuations.set(node.id, null);
+    }
+
     graph.setNode(node.id, { ...nodeSize(node) });
     const parent = parentOf.get(node.id) ?? null;
 
@@ -186,13 +183,17 @@ export function layoutGraph(model: GraphModel): GraphLayout {
   }
 
   for (const edge of model.edges) {
+    if (edge.kind === "next" && continuations.has(edge.from)) {
+      continuations.set(edge.from, edge);
+    }
+
     graph.setEdge(
       edge.from,
       edge.to,
       {
         // Heavy arm entries keep a short arm beside its control node instead of letting dagre
         // slide it toward the merge, where it would hang off one long track.
-        weight: ARM_EDGES.has(edge.kind) ? 4 : 1,
+        weight: edge.label === null ? 1 : 4,
         ...(edge.label !== null && { ...labelSize(edge.label), labelpos: "c" }),
       },
       edge.id,
@@ -201,14 +202,10 @@ export function layoutGraph(model: GraphModel): GraphLayout {
 
   // A map's body joins back to the map, so dagre reverses that edge and would rank whatever
   // follows the map beside its body. These unrouted edges hold the continuation after the body.
-  const maps = new Set(
-    model.nodes.filter((node) => node.node.kind === "map").map((node) => node.id),
-  );
+  for (const back of model.edges) {
+    const next = back.kind === "join" && continuations.get(back.to);
 
-  for (const back of model.edges.filter((edge) => edge.kind === "join" && maps.has(edge.to))) {
-    for (const next of model.edges.filter(
-      (edge) => edge.from === back.to && edge.kind === "next",
-    )) {
+    if (next) {
       graph.setEdge(back.from, next.to, { weight: 2 }, `after:${back.id}:${next.id}`);
     }
   }

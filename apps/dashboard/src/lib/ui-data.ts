@@ -1,95 +1,128 @@
 import type {
-  DaemonView,
   ExecutionDetail,
-  GraphRevisionView,
-  LogRecord,
-  LoopyView,
-  OverviewView,
+  RouteName,
   RunSnapshotView,
-  routes,
-  ScheduleOverviewView,
-  ScheduleView,
+  RunView,
   ScopeCountsView,
-  ServerEvent,
-  SourceArtifact,
 } from "@loopy/contract";
 import { useQuery } from "@tanstack/react-query";
-import type { Schema } from "effect";
+import { Struct } from "effect";
+import type { ApiInput, ApiResult } from "../backend/backend";
 import { useBackend } from "../router-context";
 import { useClock } from "./clock";
 import { scopeKey } from "./format";
+import { keys } from "./keys";
 import { loaded, mapLoaded } from "./loaded";
 import { PERIOD, type Period, periodStart } from "./period";
 import {
-  daemonQuery,
-  eventQuery,
   executionQuery,
-  logQuery,
   loopiesQuery,
-  loopyGraphQuery,
-  loopySourceQuery,
-  overviewQuery,
-  runGraphQuery,
-  runPayloadQuery,
+  pinned,
+  QUERY_GC_TIME,
+  type ReadOptions,
+  read,
   runQuery,
-  runSourceQuery,
-  scheduleOverviewQuery,
-  schedulesQuery,
   scopesQuery,
 } from "./queries";
-import type { ExecutionView, Lazy, Loaded, ScopeTuple } from "./view-models";
+import type { ExecutionView, Lazy, RunDetails, ScopeTuple } from "./view-models";
+
+function useRead<R extends RouteName>(
+  name: R,
+  input: ApiInput<R> | null,
+  options?: ReadOptions<R>,
+) {
+  return loaded(useQuery(read(useBackend(), name, input, options)));
+}
 
 // The overview window moves a minute at a time so its query key stays put between ticks.
 const OVERVIEW_TICK_MS = 60_000;
 
-export function useOverview(period: Period): Loaded<OverviewView> {
+export function useOverview(period: Period) {
   const now = useClock(OVERVIEW_TICK_MS);
+  const from = periodStart(period, now);
+  const to = new Date(now).toISOString();
+  const query = { from, to, bucketSeconds: PERIOD[period].bucketSeconds };
 
-  return loaded(
-    useQuery(
-      overviewQuery(useBackend(), {
-        from: periodStart(period, now),
-        to: new Date(now).toISOString(),
-        bucketSeconds: PERIOD[period].bucketSeconds,
-      }),
-    ),
+  return useRead(
+    "overview",
+    { query },
+    {
+      gcTime: QUERY_GC_TIME,
+      meta: {
+        refresh: (event) =>
+          event.entity === "run" &&
+          event.kind !== "heartbeat" &&
+          event.record.createdAt >= from &&
+          event.record.createdAt < to,
+      },
+    },
   );
 }
 
-export function useLoopyRows(workspace?: string | null): Loaded<LoopyView[]> {
+export function useCatalog<T = ApiResult<"catalog">>(select?: (rows: ApiResult<"catalog">) => T) {
+  const catalog = read(useBackend(), "catalog", {}, { queryKey: keys.catalog });
+
+  return loaded(useQuery({ ...catalog, select }));
+}
+
+export function useLoopyRows(workspace?: string | null) {
   return loaded(useQuery(loopiesQuery(useBackend(), workspace)));
 }
 
-export function useRunSnapshot(id: string): Loaded<RunSnapshotView> {
-  return loaded(useQuery(runQuery(useBackend(), id)));
+// The cursor advances on every log line, even when nothing on the run page changed.
+function runDetails(snapshot: RunSnapshotView): RunDetails {
+  return Struct.omit(snapshot, ["epoch", "cursor"]);
 }
 
-export function useRunGraph(id: string): Loaded<GraphRevisionView> {
-  return loaded(useQuery(runGraphQuery(useBackend(), id)));
+export function useRunSnapshot(id: string) {
+  return loaded(useQuery({ ...runQuery(useBackend(), id), select: runDetails }));
 }
 
-export function useLoopyGraph(slug: string, workspace: string): Loaded<GraphRevisionView> {
-  return loaded(useQuery(loopyGraphQuery(useBackend(), slug, workspace)));
+export function useRunGraph(id: string) {
+  return useRead("runGraph", { params: { id } }, pinned);
 }
 
-export function useRunPayload(
-  runId: string | null,
-): Lazy<Schema.Schema.Type<typeof routes.runPayload.response>> {
-  const query = useQuery(runPayloadQuery(useBackend(), runId));
-
-  return runId === null ? { state: "idle" } : loaded(query);
+export function useLoopyGraph(slug: string, workspace: string) {
+  return useRead("graph", { params: { slug }, query: { workspace } });
 }
 
-export function useRunSource(runId: string): Loaded<SourceArtifact> {
-  return loaded(useQuery(runSourceQuery(useBackend(), runId)));
+export function useDefinition(slug: string, workspace: string) {
+  return useRead("definition", { params: { slug }, query: { workspace } });
 }
 
-export function useLoopySource(slug: string, workspace: string): Loaded<SourceArtifact> {
-  return loaded(useQuery(loopySourceQuery(useBackend(), slug, workspace)));
+export function useRunPayload(run: RunView | null): Lazy<ApiResult<"runPayload">> {
+  const id = run?.id;
+
+  const query = useRead("runPayload", run?.truncatedFields ? { params: { id: run.id } } : null, {
+    gcTime: 0,
+    meta: {
+      refresh: (event) =>
+        event.entity === "run" && event.runId === id && event.record.status === "succeeded",
+    },
+  });
+
+  if (run === null) {
+    return { state: "idle" };
+  }
+
+  return run.truncatedFields ? query : { state: "ready", data: run, fetching: false };
 }
 
-export function useScopes(runId: string, parentScope: ScopeTuple): Loaded<ScopeCountsView[]> {
-  return loaded(useQuery(scopesQuery(useBackend(), runId, scopeKey(parentScope))));
+export function useRunSource(id: string, enabled: boolean) {
+  return useRead("runSource", { params: { id } }, { ...pinned, enabled });
+}
+
+// Latest definition reads can change after a save. Load source with the graph, even when hidden.
+export function useLoopySource(slug: string, workspace: string) {
+  return useRead("source", { params: { slug }, query: { workspace } }, { gcTime: QUERY_GC_TIME });
+}
+
+const NO_SCOPES: ScopeCountsView[] = [];
+
+export function useScopes(runId: string, parentScope: ScopeTuple | null) {
+  const query = useQuery(scopesQuery(useBackend(), runId, parentScope && scopeKey(parentScope)));
+
+  return query.data ?? NO_SCOPES;
 }
 
 function attemptsIncomplete(detail: ExecutionDetail): boolean {
@@ -109,26 +142,25 @@ export function useExecution(runId: string, key: string | null): Lazy<ExecutionV
   }));
 }
 
-export function useLog(id: number | null): Lazy<LogRecord> {
-  const query = useQuery(logQuery(useBackend(), id ?? undefined));
-
-  return id === null ? { state: "idle" } : mapLoaded(loaded(query), (data) => data.log);
+export function useLog(id: number) {
+  return mapLoaded(useRead("log", { params: { id } }, pinned), (data) => data.log);
 }
 
-export function useEvent(sequence: number | null): Lazy<ServerEvent> {
-  const query = useQuery(eventQuery(useBackend(), sequence ?? undefined));
-
-  return sequence === null ? { state: "idle" } : loaded(query);
+export function useEvent(sequence: number) {
+  return useRead("event", { params: { sequence } }, pinned);
 }
 
-export function useDaemon(): Loaded<DaemonView> {
-  return loaded(useQuery(daemonQuery(useBackend())));
+// The daemon's counters do not travel on the event stream.
+export function useDaemon() {
+  return useRead("daemon", {}, { refetchInterval: 5000, retry: false });
 }
 
-export function useScheduleOverview(): Loaded<ScheduleOverviewView> {
-  return loaded(useQuery(scheduleOverviewQuery(useBackend())));
+export function useScheduleOverview() {
+  return useRead("scheduleOverview", {}, { queryKey: keys.scheduleOverview });
 }
 
-export function useSchedules(workspace: string | null): Loaded<ScheduleView[]> {
-  return loaded(useQuery(schedulesQuery(useBackend(), workspace)));
+export function useSchedules(workspace: string | null) {
+  return useRead("schedules", workspace === null ? null : { query: { workspace } }, {
+    queryKey: keys.schedules(workspace),
+  });
 }

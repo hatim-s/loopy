@@ -92,10 +92,7 @@ export const secretList = defineCommand({
   summary: "List secret names",
   options: {},
   positionals: [],
-  run: (cli) =>
-    Effect.gen(function* () {
-      printJson(yield* request(cli, routes.secrets, {}));
-    }),
+  run: (cli) => Effect.map(request(cli, routes.secrets, {}), printJson),
 });
 
 export const secretStatus = defineCommand({
@@ -103,10 +100,7 @@ export const secretStatus = defineCommand({
   summary: "Show secret storage status",
   options: {},
   positionals: [],
-  run: (cli) =>
-    Effect.gen(function* () {
-      printJson(yield* request(cli, routes.secretStatus, {}));
-    }),
+  run: (cli) => Effect.map(request(cli, routes.secretStatus, {}), printJson),
 });
 
 export const secretDelete = defineCommand({
@@ -115,8 +109,5 @@ export const secretDelete = defineCommand({
   options: {},
   positionals: [SECRET_NAME],
   run: (cli) =>
-    Effect.gen(function* () {
-      const [name] = cli.args;
-      printJson(yield* request(cli, routes.deleteSecret, { params: { name } }));
-    }),
+    Effect.map(request(cli, routes.deleteSecret, { params: { name: cli.args[0] } }), printJson),
 });

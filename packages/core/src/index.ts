@@ -33,8 +33,8 @@ export { graphTypeResolver } from "./graph/type";
 export { inputValidationIssue, validateGraphInput } from "./input";
 
 export {
-  decodeJsonText,
   type Json,
+  type JsonInput,
   jsonSchema,
   MAX_LOG_BYTES,
   MAX_OUTPUT_BYTES,
@@ -66,6 +66,7 @@ export {
   outSchemaMessage,
   parseFieldText,
   type RecordField,
+  recordField,
   recordFields,
 } from "./record-spec";
 
@@ -73,14 +74,16 @@ export {
   type BundledNode,
   carriesBundle,
   graphBundles,
+  graphRevision,
   revision,
   sha256Hex,
-  specBundles,
+  specBundleHash,
 } from "./revision";
 
 export * from "./store";
 
 export {
+  decodeJsonText,
   isBoolean,
   isNumber,
   isRecord,

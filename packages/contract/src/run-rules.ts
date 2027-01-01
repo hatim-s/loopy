@@ -1,5 +1,5 @@
 import { isTerminalRun } from "@loopy/core";
-import type { RunsQuery } from "./api";
+import { encodeRunCursor, type RunsQuery } from "./api";
 import type { RunView } from "./views";
 
 export function canResumeRun(run: Pick<RunView, "status" | "owner" | "ownerStale">): boolean {
@@ -31,7 +31,10 @@ export function canCancelRun(run: Pick<RunView, "status">): boolean {
 const ACTIVE_RUN_STATUSES = ["running", "pausing", "cancelling"] as const;
 
 /** The client-side form of the store's run list filter, for patching cached lists from events. */
-export function runMatchesQuery(query: RunsQuery, run: RunView): boolean {
+export function runMatchesQuery(
+  query: RunsQuery,
+  run: Pick<RunView, "id" | "slug" | "status" | "workspace" | "createdAt" | "waitingOn">,
+): boolean {
   const waiting = query.waiting === undefined ? undefined : String(query.waiting) === "true";
 
   return (
@@ -40,6 +43,7 @@ export function runMatchesQuery(query: RunsQuery, run: RunView): boolean {
       query.status === run.status ||
       (query.status === "active" && ACTIVE_RUN_STATUSES.some((status) => status === run.status))) &&
     (query.workspace === undefined || query.workspace === run.workspace) &&
+    (query.before === undefined || encodeRunCursor(run) < query.before) &&
     (query.from === undefined || run.createdAt >= query.from) &&
     (query.to === undefined || run.createdAt < query.to) &&
     (waiting === undefined || waiting === (run.waitingOn !== null))

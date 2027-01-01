@@ -2,7 +2,8 @@ import { hasDocumentedBoundary, documentedBoundarySchema } from "../shared/docum
 import {
   containsUnknownType,
   functionParameterBindingName,
-  functionParameterTypeAnnotation
+  functionParameterTypeAnnotation,
+  functionVisitors
 } from "../shared/function-parameters.mjs";
 function isTypePredicateSubject(owner, parameterName) {
   const predicate = owner.returnType?.typeAnnotation;
@@ -21,16 +22,18 @@ export const noUnknownParametersRule = {
   },
   create(context) {
     const checkParameters = (node) => {
-      if (hasDocumentedBoundary(context, node)) return;
       for (const parameter of node.params) {
         const annotation = functionParameterTypeAnnotation(parameter);
-        if (annotation === null || annotation === undefined)
+        if (!annotation || !containsUnknownType(annotation.typeAnnotation)) {
           continue;
-        if (!containsUnknownType(annotation.typeAnnotation))
-          continue;
+        }
+        if (hasDocumentedBoundary(context, node)) {
+          return;
+        }
         const name = functionParameterBindingName(parameter, context.sourceCode);
-        if (name === "cause" || isTypePredicateSubject(node, name))
+        if (name === "cause" || isTypePredicateSubject(node, name)) {
           continue;
+        }
         context.report({
           node: annotation.typeAnnotation,
           messageId: "unknownParameter",
@@ -38,17 +41,6 @@ export const noUnknownParametersRule = {
         });
       }
     };
-    return {
-      ArrowFunctionExpression: checkParameters,
-      FunctionDeclaration: checkParameters,
-      FunctionExpression: checkParameters,
-      TSCallSignatureDeclaration: checkParameters,
-      TSConstructSignatureDeclaration: checkParameters,
-      TSConstructorType: checkParameters,
-      TSDeclareFunction: checkParameters,
-      TSEmptyBodyFunctionExpression: checkParameters,
-      TSFunctionType: checkParameters,
-      TSMethodSignature: checkParameters
-    };
+    return functionVisitors(checkParameters);
   }
 };

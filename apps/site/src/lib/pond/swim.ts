@@ -2,11 +2,11 @@ import type { Loop } from "./loop";
 
 // One fish is a sheet of COLS by ROWS cells bent along the loop. Every corner comes
 // straight from the time, so it has the same smooth path at any frame rate.
-export const COLS = 72;
+const COLS = 72;
 
-export const ROWS = 16;
+const ROWS = 16;
 
-export const LOOP_SECONDS = 24;
+const LOOP_SECONDS = 24;
 
 const BODY = 0.235; // share of the loop one fish covers
 
@@ -25,6 +25,14 @@ export type Swimmer = {
 
 const corners = new Float32Array((COLS + 1) * (ROWS + 1) * 2);
 
+// The fins start a quarter of the way out. Their tips trail and stir.
+const rows = Array.from(Array(ROWS + 1).keys(), (j) => {
+  const side = 1 - (j / ROWS) * 2;
+  const tip = Math.max(0, (Math.abs(side) - 0.24) / 0.76) ** 1.5;
+
+  return { side, tip };
+});
+
 export function swim(loop: Loop, fish: Swimmer, now: number) {
   // A koi pushes, glides and pushes again, so its pace swells a little around the mean.
   const glide = now * 0.55 + fish.sway;
@@ -40,9 +48,10 @@ export function swim(loop: Loop, fish: Swimmer, now: number) {
   for (let i = 0; i <= COLS; i += 1) {
     const share = i / COLS;
     const place = ((((gone - share * BODY) % 1) + 1) % 1) * loop.size;
-    const low = Math.floor(place) % loop.size;
+    const base = Math.floor(place);
+    const low = base % loop.size;
     const high = (low + 1) % loop.size;
-    const mix = place - Math.floor(place);
+    const mix = place - base;
 
     const pick = (values: Float64Array) => {
       const from = values[low] ?? 0;
@@ -53,8 +62,9 @@ export function swim(loop: Loop, fish: Swimmer, now: number) {
     const reach = body * power * (0.012 - 0.04 * share + 0.098 * share * share);
     const grow = body * power * (0.196 * share - 0.04);
     const phase = share * WAVE - beat;
-    const aside = reach * Math.sin(phase);
-    const lean = -(grow * Math.sin(phase) + reach * WAVE * Math.cos(phase)) / body;
+    const sine = Math.sin(phase);
+    const aside = reach * sine;
+    const lean = -(grow * sine + reach * WAVE * Math.cos(phase)) / body;
     const ax = pick(loop.tx);
     const ay = pick(loop.ty);
     let tx = ax + ay * lean;
@@ -66,11 +76,10 @@ export function swim(loop: Loop, fish: Swimmer, now: number) {
     const y = pick(loop.y) - ax * aside;
     const bend = pick(loop.bend) + (aside * WAVE * WAVE) / (body * body);
 
-    for (let j = 0; j <= ROWS; j += 1) {
-      const side = 1 - (j / ROWS) * 2;
-      // The fins start a quarter of the way out. Their tips trail and stir.
-      const tip = Math.max(0, (Math.abs(side) - 0.24) / 0.76) ** 1.5;
-      const stir = Math.sin(now * 1.5 + fish.sway + share * 5 - tip * 1.7 + (side > 0 ? 0 : 0.7));
+    const ripple = now * 1.5 + fish.sway + share * 5;
+
+    for (const { side, tip } of rows) {
+      const stir = Math.sin(ripple - tip * 1.7 + (side > 0 ? 0 : 0.7));
       const out = side * girth * (1 - tip * (0.07 + 0.06 * stir));
       // The inside of a turn has less room. The fin folds in by degrees and never reaches
       // the centre of the turn, where the sheet would cross itself.

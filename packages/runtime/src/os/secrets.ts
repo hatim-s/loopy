@@ -44,13 +44,6 @@ function protect<A>(operation: SecretError["operation"], run: () => Promise<A>) 
   });
 }
 
-function validate(check: () => void) {
-  return Effect.try({
-    try: check,
-    catch: (cause) => new SecretError({ operation: "validate", reason: "invalid", cause }),
-  });
-}
-
 /** The OS keyring holds the encryption key. The vault file holds the authenticated ciphertext. */
 export class SecretStore {
   readonly directory: string;
@@ -154,7 +147,8 @@ export class SecretStore {
           try: () => {
             const selected: Record<string, string> = {};
 
-            for (const { env, secret } of declared.map(secretBinding)) {
+            for (const declaration of declared) {
+              const { env, secret } = secretBinding(declaration);
               const value = Object.hasOwn(snapshot, secret) ? snapshot[secret] : undefined;
 
               if (value === undefined) {
@@ -172,68 +166,66 @@ export class SecretStore {
     );
   }
 
-  set(name: string, value: string) {
-    return validate(() => checkSecretEntry(name, value)).pipe(
-      Effect.andThen(
-        protect("set", () =>
-          this.update((values) => {
-            setOwnProperty(values, name, value);
+  private write(operation: "set" | "remove" | "import", validate: () => void, change: Change) {
+    return Effect.try({
+      try: validate,
+      catch: (cause) => new SecretError({ operation: "validate", reason: "invalid", cause }),
+    }).pipe(Effect.andThen(protect(operation, () => this.update(change))), Effect.asVoid);
+  }
 
-            return true;
-          }),
-        ),
-      ),
-      Effect.asVoid,
+  set(name: string, value: string) {
+    return this.write(
+      "set",
+      () => checkSecretEntry(name, value),
+      (values) => {
+        setOwnProperty(values, name, value);
+
+        return true;
+      },
     );
   }
 
   remove(name: string) {
-    return validate(() => validateSecretName(name)).pipe(
-      Effect.andThen(
-        protect("remove", () =>
-          this.update((values) => Object.hasOwn(values, name) && delete values[name]),
-        ),
-      ),
-      Effect.asVoid,
+    return this.write(
+      "remove",
+      () => validateSecretName(name),
+      (values) => Object.hasOwn(values, name) && delete values[name],
     );
   }
 
   import(entries: readonly { name: string; value: string }[], { replace }: { replace: boolean }) {
-    return validate(() => {
-      const names = new Set<string>();
+    return this.write(
+      "import",
+      () => {
+        const names = new Set<string>();
 
-      for (const { name, value } of entries) {
-        checkSecretEntry(name, value);
+        for (const { name, value } of entries) {
+          checkSecretEntry(name, value);
 
-        if (names.has(name)) {
-          throw new Error(`Secret '${name}' appears more than once in the import.`);
+          if (names.has(name)) {
+            throw new Error(`Secret '${name}' appears more than once in the import.`);
+          }
+
+          names.add(name);
+        }
+      },
+      (values) => {
+        for (const { name, value } of entries) {
+          if (!replace && Object.hasOwn(values, name)) {
+            throw new SecretError({
+              operation: "import",
+              reason: "conflict",
+              cause: new Error(
+                `Secret '${name}' is already stored. Replace it with loopy secret set ${name}, or pass --replace to an import.`,
+              ),
+            });
+          }
+
+          setOwnProperty(values, name, value);
         }
 
-        names.add(name);
-      }
-    }).pipe(
-      Effect.andThen(
-        protect("import", () =>
-          this.update((values) => {
-            for (const { name, value } of entries) {
-              if (!replace && Object.hasOwn(values, name)) {
-                throw new SecretError({
-                  operation: "import",
-                  reason: "conflict",
-                  cause: new Error(
-                    `Secret '${name}' is already stored. Replace it with loopy secret set ${name}, or pass --replace to an import.`,
-                  ),
-                });
-              }
-
-              setOwnProperty(values, name, value);
-            }
-
-            return entries.length > 0;
-          }),
-        ),
-      ),
-      Effect.asVoid,
+        return entries.length > 0;
+      },
     );
   }
 }

@@ -55,20 +55,7 @@ export function nextDeadline(nodeRuns: readonly NodeRun[]): string | null {
   let earliest: string | null = null;
 
   for (const run of nodeRuns) {
-    let deadline: string | null;
-
-    switch (run.status) {
-      case "retrying":
-      case "rate_limited":
-        deadline = run.nextRetryAt;
-        break;
-      case "waiting":
-      case "sleeping":
-        deadline = run.wakeAt;
-        break;
-      default:
-        continue;
-    }
+    const deadline = "nextRetryAt" in run ? run.nextRetryAt : "wakeAt" in run ? run.wakeAt : null;
 
     if (deadline !== null && (earliest === null || deadline < earliest)) {
       earliest = deadline;

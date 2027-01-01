@@ -1,9 +1,10 @@
-import { type Expression, type Node, type ParseResult, type Statement, Visitor } from "oxc-parser";
+import { type Expression, type Program, type Span, type Statement, Visitor } from "oxc-parser";
 import { name, unwrap } from "./ast";
+import { positions } from "./diagnostic";
 
-export type EffectKind = "network" | "write" | "process" | "wait";
+type EffectKind = "network" | "write" | "process" | "wait";
 
-type Span = Pick<Node, "start" | "end">;
+export type ModuleEffect = { kind: EffectKind; file: string; line: number; loop: boolean };
 
 const calls = (kind: EffectKind, owner: string, names: readonly string[]) =>
   names.map((value): [string, EffectKind] => [`${owner}.${value}`, kind]);
@@ -35,7 +36,22 @@ const EFFECTS = new Map<string, EffectKind>([
 
 const ITERATORS = new Set(["map", "forEach", "flatMap"]);
 
-export const within = (span: Span, offset: number) => span.start <= offset && offset < span.end;
+// A single range needs no index. For many ranges, avoid scanning each one for every reference.
+export function inRanges(statement: Statement, ranges: Span[]) {
+  const [first] = ranges;
+
+  if (ranges.length < 2) {
+    return (offset: number) => first !== undefined && first.start <= offset && offset < first.end;
+  }
+
+  const flags = new Uint8Array(statement.end - statement.start);
+
+  for (const { start, end } of ranges) {
+    flags.fill(1, start - statement.start, end - statement.start);
+  }
+
+  return (offset: number) => flags[offset - statement.start] === 1;
+}
 
 /** The module and export an expression names, such as `fs.writeFile`. */
 function origin(node: Expression, bindings: Map<string, string>): string | undefined {
@@ -55,7 +71,7 @@ function origin(node: Expression, bindings: Map<string, string>): string | undef
 }
 
 /** Local names by import rather than by spelling, so `regex.exec` is not a command. */
-export function importOrigins(program: ParseResult["program"]) {
+function importOrigins(program: Program) {
   const bindings = new Map([
     ["fetch", "fetch"],
     ["Bun", "bun"],
@@ -79,18 +95,15 @@ export function importOrigins(program: ParseResult["program"]) {
   return bindings;
 }
 
-/** Effects and identifier references in one top-level statement, marked when a loop repeats them. */
-export function scanEffects(
-  program: ParseResult["program"],
-  statement: Statement,
-  bindings: Map<string, string>,
-) {
+/** Compile one visitor for all top-level statements, retaining the imports of this module. */
+export function effectScanner(program: Program, file: string, source: string) {
+  const bindings = importOrigins(program);
+  const locate = positions(source);
   const effects: { kind: EffectKind; start: number }[] = [];
   const references: { name: string; start: number }[] = [];
   const keys = new Set<number>();
-  const timers: number[] = [];
-  const promises: Span[] = [];
   const loops: Span[] = [];
+  const promises: Span[] = [];
 
   const record = (callee: Expression, start: number) => {
     const kind = EFFECTS.get(origin(callee, bindings) ?? "");
@@ -100,9 +113,14 @@ export function scanEffects(
     }
   };
 
-  new Visitor({
+  const loop = (span: Span) => loops.push(span);
+  const loopBody = ({ body }: { body: Statement }) => loop(body);
+
+  const visitor = new Visitor({
     Identifier(node) {
-      references.push({ name: node.name, start: node.start });
+      if (!keys.has(node.start)) {
+        references.push({ name: node.name, start: node.start });
+      }
     },
     MemberExpression(node) {
       if (!node.computed) {
@@ -121,8 +139,14 @@ export function scanEffects(
       const callee = unwrap(node.callee);
       record(callee, node.start);
 
-      if (callee.type === "Identifier" && callee.name === "setTimeout") {
-        timers.push(node.start);
+      // A bare timeout is usually an abort timer. Only a promise-wrapped one sleeps.
+      if (
+        callee.type === "Identifier" &&
+        callee.name === "setTimeout" &&
+        !bindings.has("setTimeout") &&
+        promises.length > 0
+      ) {
+        effects.push({ kind: "wait", start: node.start });
       }
 
       if (callee.type === "MemberExpression" && ITERATORS.has(name(callee.property) ?? "")) {
@@ -137,45 +161,39 @@ export function scanEffects(
         promises.push(node);
       }
     },
-    ForStatement(node) {
-      loops.push(node.body);
+    "NewExpression:exit"(node) {
+      if (promises.at(-1) === node) {
+        promises.pop();
+      }
     },
-    ForInStatement(node) {
-      loops.push(node.body);
-    },
-    ForOfStatement(node) {
-      loops.push(node.body);
-    },
-    WhileStatement(node) {
-      loops.push(node);
-    },
-    DoWhileStatement(node) {
-      loops.push(node);
-    },
-  }).visit({ ...program, body: [statement] });
+    ForStatement: loopBody,
+    ForInStatement: loopBody,
+    ForOfStatement: loopBody,
+    WhileStatement: loop,
+    DoWhileStatement: loop,
+  });
 
-  // Only a timer wrapped in a promise is a sleep. A bare one is usually an abort timeout.
-  for (const start of bindings.has("setTimeout") ? [] : timers) {
-    if (promises.some((span) => within(span, start))) {
-      effects.push({ kind: "wait", start });
-    }
-  }
+  return (statement: Statement) => {
+    effects.length = 0;
+    references.length = 0;
+    loops.length = 0;
+    keys.clear();
+    visitor.visit({ ...program, body: [statement] });
+    const repeated = inRanges(statement, loops);
 
-  // One flag per character keeps a large generated module from comparing every name to every loop.
-  const looped = new Uint8Array(statement.end - statement.start);
-
-  for (const { start, end } of loops) {
-    looped.fill(1, start - statement.start, end - statement.start);
-  }
-
-  const repeated = (start: number) => looped[start - statement.start] === 1;
-
-  return {
-    effects: effects
-      .sort((a, b) => a.start - b.start)
-      .map((effect) => ({ ...effect, loop: repeated(effect.start) })),
-    references: references.flatMap((reference) =>
-      keys.has(reference.start) ? [] : [{ ...reference, loop: repeated(reference.start) }],
-    ),
+    return {
+      effects: effects
+        .sort((a, b) => a.start - b.start)
+        .map(({ kind, start }) => ({
+          kind,
+          file,
+          line: locate(start).line,
+          loop: repeated(start),
+        })),
+      references: references.map((reference) => ({
+        ...reference,
+        loop: repeated(reference.start),
+      })),
+    };
   };
 }

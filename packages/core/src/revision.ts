@@ -30,12 +30,8 @@ export function graphBundles(graph: Pick<Graph, "nodes">) {
     .map((node) => ({ nodeId: node.id, bundleHash: bundleHash(node) }));
 }
 
-export function specBundles(spec: ExecutionSpec): string[] {
-  if (spec.kind === "code") {
-    return [spec.bundleHash];
-  }
-
-  return spec.parse === null ? [] : [spec.parse.bundleHash];
+export function specBundleHash(spec: ExecutionSpec) {
+  return spec.kind === "code" ? spec.bundleHash : spec.parse?.bundleHash;
 }
 
 export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -44,8 +40,13 @@ export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string>
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function revision(graph: Graph): Promise<string> {
-  const hashes = graphBundles(graph).map(({ bundleHash }) => bundleHash);
+export function graphRevision(graph: Graph, bundles = graphBundles(graph)) {
+  const graphJson = canonicalJson(graph);
+  const hashes = bundles.map(({ bundleHash }) => bundleHash).join("");
 
-  return sha256Hex(utf8Bytes(canonicalJson(graph) + hashes.join("")));
+  return sha256Hex(utf8Bytes(graphJson + hashes)).then((revision) => ({ revision, graphJson }));
+}
+
+export function revision(graph: Graph): Promise<string> {
+  return graphRevision(graph).then((result) => result.revision);
 }

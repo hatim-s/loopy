@@ -25,19 +25,15 @@ function pause(runtime: Runtime, id: string) {
 
 function parked(runtime: Runtime, id: string, stage: string) {
   return Effect.gen(function* () {
-    yield* runtime.until(
-      runtime.snapshot(id).pipe(Effect.map(({ run }) => run.status === "paused")),
-    );
-    const snapshot = yield* runtime.snapshot(id);
+    const snapshot = yield* runtime.snapshot(id, (run) => run.status === "paused");
     const state = yield* effects(runtime);
     yield* verify(() => {
       assert.equal(snapshot.run.id, id);
+      assert.equal(snapshot.run.status, "paused");
       assert.equal(snapshot.run.owner, null);
       assert.equal(state, stage === "first" ? "first\n" : "first\nsecond\n");
     });
-    yield* io(`write ${stage} pause`, () =>
-      Bun.write(join(runtime.root, `pause-${stage}.json`), JSON.stringify(snapshot, null, 2)),
-    );
+    yield* runtime.writeSnapshot(`pause-${stage}`, snapshot);
 
     return snapshot;
   });
@@ -77,7 +73,7 @@ export const preparePause = (id: string, runtime: Runtime) =>
 
     yield* runtime.stop();
     yield* runtime.start();
-    const persisted = yield* runtime.snapshot(id);
+    const persisted = yield* runtime.summary(id);
     yield* verify(() => assert.deepEqual(persisted.run, drained.run));
 
     yield* resume(runtime, id);
@@ -105,11 +101,8 @@ export const verifyPause = (snapshot: RunSnapshotView, runtime: Runtime) =>
   Effect.gen(function* () {
     const state = yield* effects(runtime);
     yield* verify(() => {
-      assert.equal(snapshot.run.status, "succeeded");
-
-      if (snapshot.run.status === "succeeded") {
-        assert.equal(snapshot.run.output, "resumed");
-      }
+      assert.ok(snapshot.run.status === "succeeded");
+      assert.equal(snapshot.run.output, "resumed");
 
       assert.deepEqual(
         snapshot.nodeRuns.map((node) => [node.attempt, node.status]),

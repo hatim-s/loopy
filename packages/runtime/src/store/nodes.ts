@@ -10,21 +10,6 @@ import { StoreRejectedError } from "./operation";
 import { decodeNodeRun } from "./rows";
 import { normalizeNode } from "./timestamps";
 
-// The store is a public port, so it holds the inline cap even for writers other than the reducer.
-function nodeOutput(node: NodeRun) {
-  if (node.status !== "succeeded") {
-    return null;
-  }
-
-  const output = encodeInlineOutput(node.output);
-
-  if (output === undefined) {
-    throw new StoreRejectedError(outSchemaMessage("Node output", "output_limit"));
-  }
-
-  return output;
-}
-
 export function readNodes(ctx: SqlContext, runId: string): NodeRun[] {
   return ctx.db
     .query<{ record: string }, [string]>(
@@ -44,11 +29,15 @@ export function readNode(ctx: SqlContext, runId: string, key: string): NodeRun |
   return row ? decodeNodeRun(row.record) : undefined;
 }
 
-export function writeNodeRun(write: SqlWrite, runId: string, nodeRun: NodeRun): void {
+export function writeNodeRun(write: SqlWrite, runId: string, nodeRun: NodeRun) {
   const node = normalizeNode(nodeRun);
   const key = executionKeyString(node.key);
-  const output = nodeOutput(node);
-  const record = JSON.stringify(node);
+  const output = node.status === "succeeded" ? encodeInlineOutput(node.output) : null;
+
+  // The store enforces the same cap for callers outside the reducer.
+  if (output === undefined) {
+    throw new StoreRejectedError(outSchemaMessage("Node output", "output_limit"));
+  }
 
   if (node.status === "running") {
     write.db.query("UPDATE runs SET wake_at=NULL WHERE id=?").run(runId);
@@ -68,15 +57,17 @@ export function writeNodeRun(write: SqlWrite, runId: string, nodeRun: NodeRun): 
       output,
       "error" in node ? JSON.stringify(node.error) : null,
       node.receipt,
-      record,
+      JSON.stringify(node),
       node.key.nodeId,
       JSON.stringify(node.key.scope),
     );
   write.db
     .query(
-      "INSERT INTO node_attempts VALUES (?,?,?,?) ON CONFLICT(run_id,execution_key,attempt) DO UPDATE SET record=excluded.record",
+      `INSERT INTO node_attempts SELECT run_id,execution_key,attempt,record FROM node_runs
+       WHERE run_id=? AND execution_key=?
+       ON CONFLICT(run_id,execution_key,attempt) DO UPDATE SET record=excluded.record`,
     )
-    .run(runId, key, node.attempt, record);
+    .run(runId, key);
 
   for (const [depth, scope] of node.key.scope.entries()) {
     write.db
@@ -93,5 +84,7 @@ export function writeNodeRun(write: SqlWrite, runId: string, nodeRun: NodeRun): 
       );
   }
 
-  emit(write, { entity: "node", kind: node.status, runId, record: node }, record);
+  emit(write, { entity: "node", kind: node.status, runId, record: node });
+
+  return key;
 }

@@ -1,4 +1,4 @@
-import { currentBuilder } from "../builder";
+import { currentBuilder } from "../loopy";
 import type { Condition, Ref } from "../ref";
 import { refuse } from "../validate";
 import { branch, fail } from "./control";

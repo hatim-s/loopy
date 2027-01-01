@@ -1,4 +1,4 @@
-import { routes } from "@loopy/contract";
+import { graphView, routes } from "@loopy/contract";
 import { type Graph, recordFields } from "@loopy/core";
 import { Effect } from "effect";
 import { request } from "../client";
@@ -10,7 +10,7 @@ import { stepNoticeLines } from "../step-notices";
 const REVISION_PREFIX = 8;
 
 /** The next steps after a save, for people; stdout keeps the saved view for scripts. */
-export function saveHints(graph: Graph, revision: string): string[] {
+function saveHints(graph: Graph, revision: string): string[] {
   const { name, input, meta } = graph;
 
   const flags =
@@ -43,6 +43,7 @@ export const save = defineCommand({
   path: ["save"],
   summary: "Compile and save a graph",
   options: {
+    summary: { type: "boolean", description: "Print only the saved slug and revision." },
     replace: {
       type: "boolean",
       description: "Replace a saved loopy of the same name that came from another source.",
@@ -53,7 +54,7 @@ export const save = defineCommand({
     Effect.gen(function* () {
       const compiled = yield* compileFile(cli.cwd, cli.args[0]);
 
-      const saved = yield* request(cli, routes.putLoopy, {
+      const saved = yield* request(cli, routes.saveRevision, {
         params: { slug: compiled.graph.name },
         body: {
           graph: compiled.graph,
@@ -65,8 +66,10 @@ export const save = defineCommand({
         },
       });
 
-      printJson(saved);
-      saveHints(compiled.graph, compiled.revision).forEach(report);
+      printJson(
+        cli.values.summary ? { slug: compiled.graph.name, ...saved } : graphView(compiled.graph),
+      );
+      saveHints(compiled.graph, saved.revision).forEach(report);
       stepNoticeLines(compiled.notices).forEach(report);
     }),
 });

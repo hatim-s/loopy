@@ -1,15 +1,10 @@
-import { ERROR_FIELDS } from "@loopy/core";
-import { currentBuilder } from "../builder";
+import { ERROR_FIELDS, formatBindingId } from "@loopy/core";
+import { currentBuilder } from "../loopy";
 import type { Condition, Ref } from "../ref";
 import { type AuthorValue, serialize, serializeRef } from "../ref";
 import type { InferRecord, Result } from "../types";
-import { validatePredicate } from "../validate";
 
 type Arm = () => AuthorValue;
-
-function labelled(arms: Record<string, Arm>) {
-  return Object.entries(arms).map(([name, run]) => ({ name, run }));
-}
 
 export function branch<Y extends AuthorValue, N extends AuthorValue>(
   condition: Condition,
@@ -17,19 +12,12 @@ export function branch<Y extends AuthorValue, N extends AuthorValue>(
 ): Ref<Result<Y> | Result<N>> {
   const builder = currentBuilder();
   const predicate = condition.lower(builder);
-  validatePredicate(predicate, builder);
+  builder.validatePredicate(predicate);
 
-  const { id, tails } = builder.control("branch", () => ({
-    arms: [
-      { name: "yes", run: arms.yes },
-      { name: "no", run: arms.no },
-    ],
+  return builder.control("branch", () => ({
+    arms: { yes: arms.yes, no: arms.no },
     node: (entry) => ({ kind: "branch", predicate, arms: { yes: entry("yes"), no: entry("no") } }),
   }));
-
-  builder.continueFrom(id, tails);
-
-  return builder.ref(id);
 }
 
 export function switch_<A extends Record<string, Arm>>(
@@ -40,8 +28,8 @@ export function switch_<A extends Record<string, Arm>>(
   const value = serializeRef(on, builder);
   const labels = Object.keys(arms).filter((label) => label !== "default");
 
-  const { id, tails } = builder.control("switch", () => ({
-    arms: labelled(arms),
+  return builder.control("switch", () => ({
+    arms,
     node: (entry) => ({
       kind: "switch",
       on: value,
@@ -49,10 +37,6 @@ export function switch_<A extends Record<string, Arm>>(
       default: entry("default"),
     }),
   }));
-
-  builder.continueFrom(id, tails);
-
-  return builder.ref(id);
 }
 
 type Collected<T> =
@@ -67,12 +51,12 @@ export function map<T, R extends AuthorValue, M extends "fail" | "collect">(
   const builder = currentBuilder();
   const items = serializeRef(over, builder);
 
-  const { id, tails } = builder.control("map", (owner) => {
-    const item = builder.binding(owner, "item");
-    const index = builder.binding(owner, "index");
+  return builder.control("map", (owner) => {
+    const item = formatBindingId(owner, "item");
+    const index = formatBindingId(owner, "index");
 
     return {
-      arms: [{ name: "body", run: () => body(builder.ref(item), builder.ref(index)) }],
+      arms: { body: () => body(builder.ref(item), builder.ref(index)) },
       node: (entry) => ({
         kind: "map",
         over: items,
@@ -84,48 +68,25 @@ export function map<T, R extends AuthorValue, M extends "fail" | "collect">(
       }),
     };
   });
-
-  for (const tail of tails) {
-    builder.edge(tail, id, "join");
-  }
-
-  builder.continueFrom(id, []);
-
-  return builder.ref(id);
 }
 
 export function parallel<A extends Record<string, Arm>>(
   arms: A,
 ): Ref<{ [K in keyof A]: Result<ReturnType<A[K]>> }, { [K in keyof A]: Result<ReturnType<A[K]>> }> {
-  const builder = currentBuilder();
-
-  const { id, tails } = builder.control("parallel", () => ({
-    arms: labelled(arms),
+  return currentBuilder().control("parallel", () => ({
+    arms,
     node: (entry) => ({
       kind: "parallel",
       branches: Object.fromEntries(Object.keys(arms).map((label) => [label, entry(label)])),
     }),
   }));
-
-  builder.continueFrom(id, tails);
-
-  return builder.ref(id);
 }
 
 export function finally_<R extends AuthorValue>(body: () => R, cleanup: Arm): Ref<Result<R>> {
-  const builder = currentBuilder();
-
-  const { id, tails } = builder.control("finally", () => ({
-    arms: [
-      { name: "body", run: body },
-      { name: "cleanup", run: cleanup },
-    ],
+  return currentBuilder().control("finally", () => ({
+    arms: { body, cleanup },
     node: (entry) => ({ kind: "finally", body: entry("body"), cleanup: entry("cleanup") }),
   }));
-
-  builder.continueFrom(id, tails);
-
-  return builder.ref(id);
 }
 
 export function rescue<R extends AuthorValue, H extends AuthorValue>(
@@ -134,28 +95,21 @@ export function rescue<R extends AuthorValue, H extends AuthorValue>(
 ): Ref<Result<R> | Result<H>> {
   const builder = currentBuilder();
 
-  const { id, tails } = builder.control("rescue", (owner) => {
-    const error = builder.binding(owner, "error");
+  return builder.control("rescue", (owner) => {
+    const error = formatBindingId(owner, "error");
 
     return {
-      arms: [
-        { name: "body", run: body },
-        {
-          name: "handler",
-          run: () => handler(builder.ref(error, { kind: "record", fields: ERROR_FIELDS })),
-        },
-      ],
+      arms: {
+        body,
+        handler: () => handler(builder.ref(error, { kind: "record", fields: ERROR_FIELDS })),
+      },
       node: (entry) => ({ kind: "rescue", body: entry("body"), handler: entry("handler"), error }),
     };
   });
-
-  builder.continueFrom(id, tails);
-
-  return builder.ref(id);
 }
 
 export function fail(message: string | Ref<string>): Ref<never> {
   const builder = currentBuilder();
 
-  return builder.ref(builder.add({ kind: "fail", message: serialize(message, builder) }).id);
+  return builder.add({ kind: "fail", message: serialize(message, builder) });
 }

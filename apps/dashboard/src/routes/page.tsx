@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Schema } from "effect";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { AwaitingYou, NextScheduled, RunningNow } from "../components/overview/live-lists";
 import { ChartLegend, type ChartMetric, OutcomeChart } from "../components/overview/outcome-chart";
 import { RunTable } from "../components/runs/run-table";
@@ -65,7 +65,7 @@ function Tile(props: {
   );
 }
 
-function Metrics({ period, metric }: { period: Period; metric: ChartMetric }) {
+const Metrics = memo(function Metrics({ period, metric }: { period: Period; metric: ChartMetric }) {
   const overview = useOverview(period);
   const awaiting = useAwaitingRuns();
   const daemon = useDaemon();
@@ -158,13 +158,12 @@ function Metrics({ period, metric }: { period: Period; metric: ChartMetric }) {
       </Load>
     </section>
   );
-}
+});
 
 const FAILURE_ROWS = 8;
 
-function RecentFailures({ period }: { period: Period }) {
+function RecentFailures({ period, now }: { period: Period; now: number }) {
   const pager = useRunPages({ status: "failed", period }, FAILURE_ROWS);
-  const now = useClock();
 
   return (
     <section className="table-card" aria-label="Recent failures">
@@ -217,7 +216,7 @@ function Overview() {
         <RunningNow now={now} />
       </div>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <RecentFailures period={period} />
+        <RecentFailures period={period} now={now} />
         <NextScheduled now={now} />
       </div>
     </div>

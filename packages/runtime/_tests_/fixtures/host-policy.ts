@@ -1,8 +1,9 @@
-import type { ExecutionResult } from "@loopy/core";
-import { code, loopy, parallel, wait } from "@loopy/sdk";
+import type { ExecutionResult, NodeRun, StorageError, Store } from "@loopy/core";
+import { code, loopy, parallel, sh, wait } from "@loopy/sdk";
 import { Deferred, Effect } from "effect";
 import { withBundles } from "./compiled";
-import { MemorySqlStore } from "./stores";
+import type { MemorySqlStore } from "./stores";
+import { onCleanup } from "./test-scope";
 
 export const policySuccess: ExecutionResult = {
   kind: "succeeded",
@@ -26,43 +27,65 @@ export function policyWork() {
   });
 }
 
-export function policyGraph() {
+export function policyGraph(mode: "retry" | "rate-limit") {
   const graph = loopy("policy", {
     input: {},
     run: () =>
       parallel({
-        work: policyWork,
+        work: () =>
+          mode === "retry"
+            ? policyWork()
+            : sh(["true"], { rateLimit: { key: "shared", limit: 1, window: "1m" } }),
         approval: () => wait("approve", { payload: { kind: "value", type: "boolean" } }),
       }),
   });
 
-  withBundles(graph);
-
-  return graph;
+  return withBundles(graph);
 }
 
-/** Completes `retried` once a committed batch writes a retrying or rate-limited node. */
-export class RetryGateStore extends MemorySqlStore {
-  constructor(
-    private readonly retried: Deferred.Deferred<void>,
-    options: { leaseMs?: number } = {},
-  ) {
-    super(options);
-  }
+export function twoSteps() {
+  return withBundles(
+    loopy("two-steps", {
+      input: {},
+      run: () => {
+        code("first", { in: {}, out: { kind: "value", type: "number" }, module: "./work.ts" });
 
-  override apply(batch: Parameters<MemorySqlStore["apply"]>[0]) {
-    return super
-      .apply(batch)
-      .pipe(
-        Effect.tap(() =>
-          batch.effects.some(
-            (effect) =>
-              effect.kind === "write_node_run" &&
-              (effect.nodeRun.status === "retrying" || effect.nodeRun.status === "rate_limited"),
-          )
-            ? Deferred.succeed(this.retried, undefined)
-            : Effect.void,
-        ),
-      );
-  }
+        return policyWork();
+      },
+    }),
+  );
+}
+
+/** Land the request after the host read the run and before it commits the chosen turn. */
+export function fenceTurn(
+  store: MemorySqlStore,
+  request: Effect.Effect<unknown, StorageError>,
+  turn: "next" | "completion",
+) {
+  const apply = store.apply.bind(store);
+  store.apply = (batch) => {
+    const commit = apply(batch);
+
+    if (turn === "completion" && !batch.effects.some((effect) => effect.kind === "write_log")) {
+      return commit;
+    }
+
+    store.apply = apply;
+
+    return Effect.andThen(request, commit);
+  };
+}
+
+/** Subscribe before starting work so even a synchronous completion is observed. */
+export function whenNode(store: Store, status: NodeRun["status"]) {
+  const committed = Deferred.makeUnsafe<void>();
+  onCleanup(
+    store.subscribe((events) => {
+      if (events.some((event) => event.entity === "node" && event.kind === status)) {
+        Deferred.doneUnsafe(committed, Effect.void);
+      }
+    }),
+  );
+
+  return Deferred.await(committed);
 }

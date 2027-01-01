@@ -1,3 +1,4 @@
+import { MAX_PREVIEW_BYTES } from "@loopy/contract";
 import { useId, useState } from "react";
 import { bytes, clockTime, elapsed, nodeElapsed, timestamp } from "../../lib/format";
 import type { ExecutionRow } from "../../lib/view-models";
@@ -28,7 +29,9 @@ export function ExecutionCard(props: {
 
   // A large output, such as a map's item array, waits for a click.
   const [tab, setTab] = useState<Tab | null>(
-    openOutput && execution.status === "succeeded" && row.truncatedOutputBytes === null
+    openOutput &&
+      execution.status === "succeeded" &&
+      (row.truncatedOutputBytes ?? 0) <= MAX_PREVIEW_BYTES
       ? "output"
       : null,
   );

@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { decodeJson, encodeBoundary } from "./codec";
 import { type ServerEvent, serverEventSchema } from "./views";
 
-/** One frame carries every event of one store transaction. */
+/** One frame carries the selected events of one store transaction. */
 const eventBatchSchema = Schema.Array(serverEventSchema).pipe(Schema.mutable);
 
 const encodeBatch = encodeBoundary(eventBatchSchema);

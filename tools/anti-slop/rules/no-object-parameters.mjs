@@ -1,11 +1,10 @@
+import { sourceBindings } from "../shared/scope.mjs";
 import {
   functionParameterBindingName,
-  functionParameterTypeAnnotation
+  functionParameterTypeAnnotation,
+  functionVisitors
 } from "../shared/function-parameters.mjs";
-import {
-  createTypeAliasEnvironment,
-  resolvedTypeMatches
-} from "../shared/type-alias-resolution.mjs";
+import { resolvedTypeMatches } from "../shared/type-alias-resolution.mjs";
 export const noObjectParametersRule = {
   meta: {
     type: "problem",
@@ -17,22 +16,13 @@ export const noObjectParametersRule = {
     }
   },
   create(context) {
-    let environment = null;
-    const resolvesToObject = (type) => environment !== null && resolvedTypeMatches(type, environment, (resolved, matches) => {
-      if (resolved.type === "TSObjectKeyword")
-        return true;
-      if (resolved.type === "TSParenthesizedType") {
-        return matches(resolved.typeAnnotation);
-      }
-      return resolved.type === "TSUnionType" && resolved.types.some(matches);
-    });
+    const environment = sourceBindings(context.sourceCode);
     const checkParameters = (node) => {
       for (const parameter of node.params) {
         const annotation = functionParameterTypeAnnotation(parameter);
-        if (annotation === null || annotation === undefined)
+        if (!annotation || !resolvedTypeMatches(annotation.typeAnnotation, environment, "TSObjectKeyword")) {
           continue;
-        if (!resolvesToObject(annotation.typeAnnotation))
-          continue;
+        }
         context.report({
           node: annotation.typeAnnotation,
           messageId: "objectParameter",
@@ -40,20 +30,6 @@ export const noObjectParametersRule = {
         });
       }
     };
-    return {
-      Program(node) {
-        environment = createTypeAliasEnvironment(node, context.sourceCode.visitorKeys);
-      },
-      ArrowFunctionExpression: checkParameters,
-      FunctionDeclaration: checkParameters,
-      FunctionExpression: checkParameters,
-      TSCallSignatureDeclaration: checkParameters,
-      TSConstructSignatureDeclaration: checkParameters,
-      TSConstructorType: checkParameters,
-      TSDeclareFunction: checkParameters,
-      TSEmptyBodyFunctionExpression: checkParameters,
-      TSFunctionType: checkParameters,
-      TSMethodSignature: checkParameters
-    };
+    return functionVisitors(checkParameters);
   }
 };

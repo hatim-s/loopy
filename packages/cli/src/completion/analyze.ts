@@ -1,16 +1,18 @@
+import { Result } from "effect";
 import type { Command } from "../command";
 import { GLOBAL_OPTIONS } from "../context";
+import { locateCommand, lookupOption, scanArguments } from "../tokens";
 import {
   choiceCandidates,
   hasJsonInput,
   optionCandidates,
+  type RunFlags,
   runFlagCandidates,
   shellChoiceCandidates,
   subcommandCandidates,
   topLevelCandidates,
 } from "./candidates";
-import { type InlineStyle, normalizeLine } from "./normalize";
-import { scanCompletion } from "./scan";
+import { normalizeLine, type ValueWord } from "./normalize";
 import type { CompletionCandidate, CompletionShell } from "./scripts";
 
 type ContextOverrides = {
@@ -18,28 +20,13 @@ type ContextOverrides = {
   readonly cwd: string | undefined;
 };
 
-type RunFlags = {
-  readonly command: Command;
-  readonly prefix: string;
-  readonly afterSeparator: boolean;
-  readonly usedOptions: ReadonlySet<string>;
-  readonly usedInputs: ReadonlySet<string>;
-};
-
 export type CompletionQuery =
   | { readonly kind: "static"; readonly candidates: readonly CompletionCandidate[] }
   | (ContextOverrides & { readonly kind: "slugs"; readonly prefix: string })
   | (ContextOverrides & RunFlags & { readonly kind: "run-flags"; readonly slug: string })
-  | (ContextOverrides & {
-      readonly kind: "input-value";
-      readonly slug: string;
-      readonly inputName: string;
-      readonly prefix: string;
-      readonly style: InlineStyle;
-      readonly optionPrefix?: string;
-    });
+  | (ContextOverrides & ValueWord & { readonly kind: "input-value"; readonly slug: string });
 
-type Scan = NonNullable<ReturnType<typeof scanCompletion>>;
+type Scan = Result.Result.Success<ReturnType<typeof scanArguments>>;
 
 const staticQuery = (candidates: readonly CompletionCandidate[] = []): CompletionQuery => ({
   kind: "static",
@@ -50,38 +37,22 @@ function overrides(scan: Scan): ContextOverrides {
   return { home: scan.values.get("home"), cwd: scan.values.get("cwd") };
 }
 
-function queryForValue(
-  scan: Scan,
-  value: {
-    readonly name: string;
-    readonly prefix: string;
-    readonly style: InlineStyle;
-    readonly optionPrefix?: string;
-  },
-): CompletionQuery {
-  const { name, prefix, style, optionPrefix } = value;
+function queryForValue(scan: Scan, value: ValueWord): CompletionQuery {
+  const spec = scan.afterSeparator ? undefined : lookupOption(scan.options, value.name);
 
-  if (!scan.afterSeparator && Object.hasOwn(scan.options, name)) {
-    const spec = scan.options[name];
-
-    return staticQuery(
-      spec?.type === "choice" ? choiceCandidates(spec.choices, prefix, style, optionPrefix) : [],
-    );
+  if (spec) {
+    return staticQuery(spec.type === "choice" ? choiceCandidates(spec.choices, value) : []);
   }
 
   const [slug] = scan.positionals;
 
-  if (scan.command?.namedInput && slug && !scan.inputs.has(name) && !hasJsonInput(scan.values)) {
-    const query = {
-      ...overrides(scan),
-      kind: "input-value",
-      slug,
-      inputName: name,
-      prefix,
-      style,
-    } satisfies CompletionQuery;
-
-    return optionPrefix === undefined ? query : { ...query, optionPrefix };
+  if (
+    scan.command?.namedInput &&
+    slug &&
+    !scan.inputs.has(value.name) &&
+    !hasJsonInput(scan.values)
+  ) {
+    return { ...overrides(scan), ...value, kind: "input-value", slug };
   }
 
   return staticQuery();
@@ -97,7 +68,7 @@ function queryForCommand(command: Command, scan: Scan, prefix: string): Completi
     (scan.afterSeparator || prefix === "" || prefix.startsWith("-"))
   ) {
     const flags = {
-      command,
+      options: command.options,
       prefix,
       afterSeparator: scan.afterSeparator,
       usedOptions,
@@ -105,7 +76,7 @@ function queryForCommand(command: Command, scan: Scan, prefix: string): Completi
     };
 
     return hasJsonInput(usedOptions)
-      ? staticQuery(runFlagCandidates({ ...flags, inputSpec: undefined }))
+      ? staticQuery(runFlagCandidates(flags))
       : { ...overrides(scan), ...flags, kind: "run-flags", slug };
   }
 
@@ -142,25 +113,22 @@ export function analyzeCompletion(
   }
 
   const visible = commands.filter((command) => !command.hidden);
-  const scan = scanCompletion(visible, line.before, line.after);
+  const located = locateCommand(visible, line.before);
+
+  // Keep a placeholder so a space-separated option can consume the cursor as its value.
+  const scan = Result.getOrUndefined(
+    scanArguments(located, [...line.before, "", ...line.after], line.before.length),
+  );
 
   if (!scan) {
     return staticQuery();
   }
 
-  const { current, inlineEquals } = line;
+  const { current, inline } = line;
+  const value = scan.pending ? { name: scan.pending, prefix: current, wordPrefix: "" } : inline;
 
-  if (scan.pending) {
-    return queryForValue(scan, { name: scan.pending, prefix: current, style: "plain" });
-  }
-
-  if (inlineEquals) {
-    return queryForValue(scan, {
-      name: inlineEquals.option.slice(2),
-      prefix: inlineEquals.valuePrefix,
-      style: inlineEquals.style,
-      optionPrefix: inlineEquals.option,
-    });
+  if (value) {
+    return queryForValue(scan, value);
   }
 
   if (scan.command) {

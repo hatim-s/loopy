@@ -6,6 +6,7 @@ import {
   complete,
   dispatches,
   failed,
+  onlyDispatch,
   start,
 } from "../../core/_tests_/fixtures/engine-control";
 import { finally_, loopy, rescue, sh, wait } from "../src/graph";
@@ -27,14 +28,6 @@ function stopped(graph: Graph, state: EngineState, key: ExecutionKey, error = UN
   });
 }
 
-function only<T>(items: readonly T[]): T {
-  if (items.length !== 1) {
-    throw new Error(`Expected one item, got ${items.length}.`);
-  }
-
-  return items[0]!;
-}
-
 const withCleanup = loopy("cleanup", {
   input: {},
   run: () =>
@@ -45,8 +38,9 @@ const withCleanup = loopy("cleanup", {
 });
 
 test("cancel stops a running step before its finally cleanup, never retries it and ends cancelled", () => {
-  const body = only(dispatches(start(withCleanup).effects));
-  const requested = cancel(withCleanup, start(withCleanup).state);
+  const started = start(withCleanup);
+  const body = onlyDispatch(started);
+  const requested = cancel(withCleanup, started.state);
 
   // The step stays running until it settles, so cleanup cannot race it.
   expect(requested.effects).toEqual([
@@ -65,7 +59,7 @@ test("cancel stops a running step before its finally cleanup, never retries it a
     expect.objectContaining({ status: "cancelled", error: UNCERTAIN, receipt: "finished" }),
   );
   expect(settled.effects.some((effect) => effect.kind === "suspend_run")).toBe(false);
-  const cleanup = only(dispatches(settled.effects));
+  const cleanup = onlyDispatch(settled);
   expect(cleanup.spec).toMatchObject({ argv: ["cleanup"] });
 
   const done = complete(withCleanup, settled.state, cleanup.executionKey, "clean");
@@ -73,8 +67,9 @@ test("cancel stops a running step before its finally cleanup, never retries it a
 });
 
 test("a host that restarts a cancelling run reconciles and aborts the flagged attempt", () => {
-  const body = only(dispatches(start(withCleanup).effects));
-  const requested = cancel(withCleanup, start(withCleanup).state);
+  const started = start(withCleanup);
+  const body = onlyDispatch(started);
+  const requested = cancel(withCleanup, started.state);
 
   const resumed = step(
     withCleanup,
@@ -82,7 +77,7 @@ test("a host that restarts a cancelling run reconciles and aborts the flagged at
     { kind: "run_started", at },
   );
 
-  expect(dispatches(resumed.effects)).toEqual([{ ...body, kind: "dispatch" }]);
+  expect(onlyDispatch(resumed)).toEqual(body);
   expect(resumed.effects.at(-1)).toEqual({
     kind: "abort",
     executionKey: body.executionKey,
@@ -101,8 +96,9 @@ test("a step that finishes before it stops keeps its result and the next step ne
     },
   });
 
-  const first = only(dispatches(start(graph).effects));
-  const requested = cancel(graph, start(graph).state);
+  const started = start(graph);
+  const first = onlyDispatch(started);
+  const requested = cancel(graph, started.state);
   const done = complete(graph, requested.state, first.executionKey, "ran");
 
   expect(dispatches(done.effects)).toEqual([]);
@@ -113,8 +109,9 @@ test("a step that finishes before it stops keeps its result and the next step ne
 
 test("an attempt cancelled before it started records no error", () => {
   const graph = loopy("unstarted", { input: {}, run: () => sh(["never"]) });
-  const attempt = only(dispatches(start(graph).effects));
-  const requested = cancel(graph, start(graph).state);
+  const started = start(graph);
+  const attempt = onlyDispatch(started);
+  const requested = cancel(graph, started.state);
 
   const done = stopped(graph, requested.state, attempt.executionKey, {
     code: "cancelled",
@@ -136,9 +133,10 @@ test("cancel stops a running rescue handler instead of reporting the body's fail
       ),
   });
 
-  const body = only(dispatches(start(graph).effects));
-  const failure = failed(graph, start(graph).state, body.executionKey);
-  const handler = only(dispatches(failure.effects));
+  const started = start(graph);
+  const body = onlyDispatch(started);
+  const failure = failed(graph, started.state, body.executionKey);
+  const handler = onlyDispatch(failure);
   const requested = cancel(graph, failure.state);
 
   expect(requested.effects.at(-1)).toEqual({
@@ -161,8 +159,9 @@ test("a cancelling run whose cleanup waits keeps its lease instead of suspending
       ),
   });
 
-  const body = only(dispatches(start(graph).effects));
-  const requested = cancel(graph, start(graph).state);
+  const started = start(graph);
+  const body = onlyDispatch(started);
+  const requested = cancel(graph, started.state);
   const settled = stopped(graph, requested.state, body.executionKey);
 
   expect(settled.effects.some((effect) => effect.kind === "register_wait")).toBe(true);
@@ -172,8 +171,9 @@ test("a cancelling run whose cleanup waits keeps its lease instead of suspending
 
 test("a rate-limited attempt is cancelled in the same turn while cancelling", () => {
   const graph = loopy("limited", { input: {}, run: () => sh(["limited"]) });
-  const attempt = only(dispatches(start(graph).effects));
-  const requested = cancel(graph, start(graph).state);
+  const started = start(graph);
+  const attempt = onlyDispatch(started);
+  const requested = cancel(graph, started.state);
 
   const done = step(graph, requested.state, {
     kind: "rate_limited",

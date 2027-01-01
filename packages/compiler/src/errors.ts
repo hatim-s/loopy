@@ -1,5 +1,6 @@
 import { type Diagnostic, errnoCode, errorMessage } from "@loopy/core";
 import { Cause, Data, Effect } from "effect";
+import { fileDiagnostic } from "./diagnostic";
 import type { CompileResult, CompilerDiagnostic, CompilerDiagnosticCode } from "./types";
 
 export class CompilationError extends Data.TaggedError("CompilationError")<{
@@ -17,7 +18,7 @@ export class AuthorDiagnostics extends Data.TaggedError("AuthorDiagnostics")<{
 }> {}
 
 export function authorFailure(code: CompilerDiagnosticCode, file: string, message: string) {
-  return new AuthorDiagnostics({ diagnostics: [{ code, message, file, line: 1, column: 1 }] });
+  return new AuthorDiagnostics({ diagnostics: [fileDiagnostic(file, code, message)] });
 }
 
 /** Graph diagnostics carry no source position, so they point at the entry module. */
@@ -25,7 +26,7 @@ export function graphDiagnostics(
   diagnostics: readonly Diagnostic[],
   file: string,
 ): CompilerDiagnostic[] {
-  return diagnostics.map(({ code, message }) => ({ code, message, file, line: 1, column: 1 }));
+  return diagnostics.map(({ code, message }) => fileDiagnostic(file, code, message));
 }
 
 export const compilerIO = <A>(operation: string, file: string, run: () => Promise<A>) =>

@@ -1,6 +1,6 @@
 import { executionKeyString, isTerminalRun, type NodeRun, type RunView } from "@loopy/contract";
-import { useId, useState } from "react";
-import { clockTime, elapsed, nodeElapsed } from "../../lib/format";
+import { useId, useMemo, useState } from "react";
+import { clockTime, elapsed, nodeElapsed, runElapsed } from "../../lib/format";
 import type { GraphNodeModel } from "../../lib/graph";
 import { statusTone } from "../../lib/status";
 import { KindGlyph } from "../graph/kind-glyph";
@@ -15,7 +15,7 @@ const BAR = {
 } as const;
 
 function end(execution: NodeRun, now: number): number {
-  return Date.parse(execution.startedAt) + nodeElapsed(execution, now);
+  return "endedAt" in execution ? Date.parse(execution.endedAt) : now;
 }
 
 const TICKS = 4;
@@ -33,16 +33,19 @@ export function RunTimeline(props: {
   const [open, setOpen] = useState(false);
   const id = useId();
   const start = Date.parse(run.createdAt);
-  const finish = isTerminalRun(run.status) ? Date.parse(run.updatedAt) : now;
-  const length = Math.max(1, finish - start);
+  const length = Math.max(1, runElapsed(run, now));
 
-  const lanes = nodes
-    .filter((node) => node.executions.length > 0)
-    .sort(
-      (a, b) =>
-        Math.min(...a.executions.map((x) => Date.parse(x.startedAt))) -
-        Math.min(...b.executions.map((x) => Date.parse(x.startedAt))),
-    );
+  const lanes = useMemo(
+    () =>
+      nodes
+        .filter((node) => node.executions.length > 0)
+        .map((node) => ({
+          node,
+          first: Math.min(...node.executions.map((x) => Date.parse(x.startedAt))),
+        }))
+        .sort((a, b) => a.first - b.first),
+    [nodes],
+  );
 
   const at = (time: number) => `${((time - start) / length) * 100}%`;
 
@@ -93,8 +96,7 @@ export function RunTimeline(props: {
           {lanes.length === 0 && (
             <p className="px-3 py-2 text-xs text-muted">No node has started.</p>
           )}
-          {lanes.map((node) => {
-            const first = Math.min(...node.executions.map((x) => Date.parse(x.startedAt)));
+          {lanes.map(({ node, first }) => {
             const last = Math.max(...node.executions.map((x) => end(x, now)));
 
             return (
@@ -122,7 +124,7 @@ export function RunTimeline(props: {
                       className={`absolute top-0 h-3 min-w-[2px] rounded-[2px] ${BAR[statusTone(execution.status)]}`}
                       style={{
                         left: at(Date.parse(execution.startedAt)),
-                        width: `calc(${at(end(execution, now))} - ${at(Date.parse(execution.startedAt))})`,
+                        width: `${(nodeElapsed(execution, now) / length) * 100}%`,
                       }}
                     />
                   ))}

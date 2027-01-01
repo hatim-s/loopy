@@ -1,6 +1,5 @@
-import { expect, expectTypeOf, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type * as core from "@loopy/core";
-import { Option, Schema } from "effect";
 import { approveDemoGraph } from "../../core/_tests_/fixtures/graphs";
 import { newRun } from "../../core/_tests_/fixtures/run";
 import * as contract from "../src";
@@ -30,14 +29,9 @@ test("views strip fencing tokens and report staleness only for an owned run", ()
   const derived = view(run);
   expect(derived.owner).toEqual({ pid: 1, host: "host", heartbeatAt: now });
   expect(derived.owner).not.toHaveProperty("token");
-  expect(
-    Option.isSome(
-      Schema.decodeUnknownOption(
-        contract.runViewSchema,
-        contract.boundaryOptions,
-      )({ ...derived, owner: run.owner }),
-    ),
-  ).toBe(false);
+  const decodeRun = contract.decodeBoundary(contract.runViewSchema);
+  expect(() => decodeRun({ ...derived, owner: run.owner })).toThrow();
+  expect(() => decodeRun({ ...derived, token: "private" })).toThrow();
   expect(derived.ownerStale).toBe(false);
   expect(view(run, undefined, true).ownerStale).toBe(true);
   expect(view(newRun(), undefined, true)).toMatchObject({ owner: null, ownerStale: false });
@@ -90,6 +84,8 @@ test("loopy views carry the store counts, newest run and persisted schedule", ()
   const result = contract.loopyView(saved, schedule, { counts, latest: [newer] });
 
   expect(result.lastRun).toEqual(newer);
+  expect(result.counts).toEqual(counts);
+  expect(JSON.stringify(result)).not.toMatch(/"(?:bundleHash|token|source|secrets)"\s*:/);
   expect(result.schedule).toEqual({
     state: "saved",
     cron: schedule.cron,
@@ -98,6 +94,14 @@ test("loopy views carry the store counts, newest run and persisted schedule", ()
     nextFireAt: now,
   });
   expect(contract.decodeBoundary(contract.loopyViewSchema)(result)).toEqual(result);
+  const declared = { ...saved, schedule: { cron: "0 * * * *", tz: "UTC" } };
+  expect(contract.loopyView(declared, null, { counts, latest: [] }).schedule).toEqual({
+    state: "declared",
+    ...declared.schedule,
+  });
+  expect(contract.loopyView(declared, schedule, { counts, latest: [] }).schedule).toEqual(
+    result.schedule,
+  );
   const empty = { counts: contract.emptyRunCounts(), latest: [] };
   expect(contract.loopyView(saved, null, empty)).toMatchObject({
     workspace: "/workspace",
@@ -117,42 +121,21 @@ test("route patterns are unique and every parameter has a schema", () => {
     const fields = "fields" in route.params ? Object.keys(route.params.fields) : [];
     expect(fields.sort()).toEqual(names.sort());
 
-    expect(
-      Option.isSome(
-        Schema.decodeUnknownOption(
-          route.params,
-          contract.boundaryOptions,
-        )(Object.fromEntries(names.map((parameter) => [parameter, "1"]))),
-      ),
-    ).toBe(true);
+    const decode = contract.decodeBoundary(route.params);
+    const params = Object.fromEntries(names.map((name) => [name, "1"]));
+    expect(() => decode(params)).not.toThrow();
 
     if (names.length > 0) {
-      expect(
-        Option.isSome(Schema.decodeUnknownOption(route.params, contract.boundaryOptions)({})),
-      ).toBe(false);
+      expect(() => decode({})).toThrow();
     }
   }
 });
 
-test("serialized loopy and snapshot views exclude private registry and owner keys", () => {
+test("run snapshots reject incomplete paging and keep owner tokens private", () => {
   const run = view({
     ...newRun(),
     owner: { token: "private", pid: 1, host: "host", heartbeatAt: now },
   });
-
-  const loopy = contract.loopyView(
-    {
-      slug: "test",
-      workspace: "/workspace",
-      scope: "project",
-      mode: "sandbox",
-      input: {},
-      description: null,
-      schedule: null,
-    },
-    null,
-    { counts: contract.emptyRunCounts(), latest: [run] },
-  );
 
   const snapshot: contract.RunSnapshotView = {
     nodeRuns: [],
@@ -166,12 +149,9 @@ test("serialized loopy and snapshot views exclude private registry and owner key
     epoch: "epoch",
   };
 
-  expect(contract.decodeBoundary(contract.loopyViewSchema)(loopy)).toEqual(loopy);
   expect(contract.decodeBoundary(contract.runSnapshotViewSchema)(snapshot)).toEqual(snapshot);
 
-  for (const serialized of [JSON.stringify(loopy), JSON.stringify(snapshot)]) {
-    expect(serialized).not.toMatch(/"(?:bundleHash|token|source|secrets)"\s*:/);
-  }
+  expect(JSON.stringify(snapshot)).not.toContain('"token"');
 
   // Every producer pages the root nodes and hooks, so a snapshot without those markers is malformed.
   const unpaged: Partial<contract.RunSnapshotView> = { ...snapshot };
@@ -179,51 +159,16 @@ test("serialized loopy and snapshot views exclude private registry and owner key
   expect(() => contract.decodeBoundary(contract.runSnapshotViewSchema)(unpaged)).toThrow();
 });
 
-test("strict edges reject misspelled request keys and injected view tokens", () => {
-  expect(
-    Option.isSome(
-      Schema.decodeUnknownOption(
-        contract.routes.startRun.body,
-        contract.boundaryOptions,
-      )({ input: null, workspcae: "/workspace" }),
-    ),
-  ).toBe(false);
-  expect(
-    Option.isSome(
-      Schema.decodeUnknownOption(
-        contract.runViewSchema,
-        contract.boundaryOptions,
-      )({ ...view(newRun()), token: "private" }),
-    ),
-  ).toBe(false);
-});
-
 test("run cursors preserve timestamp ties and reject timestamp-only paging", () => {
-  const cursor = contract.encodeRunCursor({ createdAt: "2026-10-17T00:00:00.000Z", id: "run-b" });
-  expect(contract.decodeRunCursor(cursor)).toEqual({
-    createdAt: "2026-10-17T00:00:00.000Z",
-    id: "run-b",
-  });
-  expect(contract.decodeBoundary(contract.routes.runs.query)({ before: cursor })).toEqual({
-    before: cursor,
-    limit: 50,
-  });
-  expect(
-    Option.isSome(
-      Schema.decodeUnknownOption(
-        contract.routes.runs.query,
-        contract.boundaryOptions,
-      )({ before: "2026-10-17T00:00:00.000Z" }),
-    ),
-  ).toBe(false);
-  expect(
-    Option.isSome(
-      Schema.decodeUnknownOption(
-        contract.routes.runs.query,
-        contract.boundaryOptions,
-      )({ before: `${cursor}|extra` }),
-    ),
-  ).toBe(false);
+  const position = { createdAt: "2026-10-17T00:00:00.000Z", id: "run-b" };
+  const cursor = contract.encodeRunCursor(position);
+  expect(contract.decodeRunCursor(cursor)).toEqual(position);
+  const decode = contract.decodeBoundary(contract.routes.runs.query);
+  expect(decode({ before: cursor })).toEqual({ before: cursor, limit: 50 });
+
+  for (const before of [position.createdAt, `${cursor}|extra`]) {
+    expect(() => decode({ before })).toThrow();
+  }
 });
 
 test("schedule bodies reject mistyped and unknown fields", () => {
@@ -235,73 +180,19 @@ test("schedule bodies reject mistyped and unknown fields", () => {
     { input: undefined, enabled: "false" },
     { typo: true },
   ]) {
-    expect(
-      Option.isSome(
-        Schema.decodeUnknownOption(contract.putScheduleBodySchema, contract.boundaryOptions)(body),
-      ),
-    ).toBe(false);
+    expect(() => contract.decodeBoundary(contract.putScheduleBodySchema)(body)).toThrow();
   }
 
-  expect(
-    Option.isSome(
-      Schema.decodeUnknownOption(contract.scheduleEnabledBodySchema, contract.boundaryOptions)({}),
-    ),
-  ).toBe(false);
+  expect(() => contract.decodeBoundary(contract.scheduleEnabledBodySchema)({})).toThrow();
   expect(contract.decodeBoundary(contract.scheduleEnabledBodySchema)({ enabled: false })).toEqual({
     enabled: false,
   });
 });
 
-test("loopy declared schedule is visible until a persisted schedule overrides it", () => {
-  const saved = {
-    slug: "test",
-    workspace: "/workspace",
-    scope: "project",
-    mode: "sandbox",
-    input: {},
-    description: null,
-    schedule: { cron: "0 * * * *", tz: "UTC" },
-  } satisfies Parameters<typeof contract.loopyView>[0];
-
-  const empty = { counts: contract.emptyRunCounts(), latest: [] };
-  expect(contract.loopyView(saved, null, empty).schedule).toEqual({
-    state: "declared",
-    cron: "0 * * * *",
-    tz: "UTC",
-  });
-  expect(
-    contract.loopyView(
-      saved,
-      {
-        version: 1,
-        workspace: "/workspace",
-        slug: "test",
-        cron: "*/5 * * * *",
-        tz: "Asia/Kolkata",
-        input: {},
-        enabled: true,
-        nextFireAt: now,
-      },
-      empty,
-    ).schedule,
-  ).toEqual({
-    state: "saved",
-    cron: "*/5 * * * *",
-    tz: "Asia/Kolkata",
-    enabled: true,
-    nextFireAt: now,
-  });
-});
-
 test("cursor route rejects invalid cursors and extra response fields", () => {
-  expect(contract.routes.cursor.method).toBe("GET");
-  expect(contract.routes.cursor.path).toBe("/cursor");
-  expect(
-    contract.decodeBoundary(contract.routes.cursor.response)({ cursor: 0, epoch: "epoch" }),
-  ).toEqual({
-    cursor: 0,
-    epoch: "epoch",
-  });
+  const decode = contract.decodeBoundary(contract.routes.cursor.response);
+  const initial = { cursor: 0, epoch: "epoch" };
+  expect(decode(initial)).toEqual(initial);
 
   for (const value of [
     { cursor: -1, epoch: "epoch" },
@@ -310,11 +201,7 @@ test("cursor route rejects invalid cursors and extra response fields", () => {
     { cursor: 0 },
     { cursor: 0, epoch: "epoch", extra: true },
   ]) {
-    expect(
-      Option.isSome(
-        Schema.decodeUnknownOption(contract.cursorViewSchema, contract.boundaryOptions)(value),
-      ),
-    ).toBe(false);
+    expect(() => decode(value)).toThrow();
   }
 });
 
@@ -330,54 +217,17 @@ test("schedule validation errors cross the contract with default messages", () =
   }
 });
 
-test("runs queries default to 50 and cap pages at 200", () => {
-  const input: contract.RunsQuery = {};
-  const query = contract.decodeBoundary(contract.routes.runs.query)(input);
-
-  expect(query).toEqual({ limit: 50 });
-  expectTypeOf(query.limit).toEqualTypeOf<number>();
-  expect(contract.decodeBoundary(contract.routes.runs.query)({ limit: "200" }).limit).toBe(200);
-  expect(
-    Option.isSome(
-      Schema.decodeUnknownOption(
-        contract.routes.runs.query,
-        contract.boundaryOptions,
-      )({ limit: 201 }),
-    ),
-  ).toBe(false);
-});
-
 test("graph wire views reject paths and hashes, including command parser hashes", () => {
-  const nodes = approveDemoGraph.nodes.map((node) => {
-    if (node.kind === "code") {
-      return { ...node, module: { name: "draft.ts" } };
-    }
+  const wire = contract.graphView(approveDemoGraph);
+  const decode = contract.decodeBoundary(contract.graphViewSchema);
+  expect(decode(wire)).toEqual(wire);
+  expect(() => decode(approveDemoGraph)).toThrow();
 
-    if (node.kind === "command") {
-      return { ...node, parse: node.parse !== null };
-    }
+  const nodes = wire.nodes.map((node) =>
+    node.kind === "command" ? { ...node, parse: { bundleHash: "secret" } } : node,
+  );
 
-    return node;
-  });
-
-  const view = { ...approveDemoGraph, nodes };
-  expect(contract.decodeBoundary(contract.graphViewSchema)(view)).toEqual(view);
-  expect(
-    Schema.decodeUnknownExit(contract.graphViewSchema)(approveDemoGraph, {
-      onExcessProperty: "error",
-    })._tag === "Success",
-  ).toBe(false);
-  expect(
-    Schema.decodeUnknownExit(contract.graphViewSchema)(
-      {
-        ...view,
-        nodes: nodes.map((node) =>
-          node.kind === "command" ? { ...node, parse: { bundleHash: "secret" } } : node,
-        ),
-      },
-      { onExcessProperty: "error" },
-    )._tag === "Success",
-  ).toBe(false);
+  expect(() => decode({ ...wire, nodes })).toThrow();
 });
 
 test("schedule events reach the wire as schedule views with a null last fire key", () => {

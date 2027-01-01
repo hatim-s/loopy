@@ -1,4 +1,4 @@
-import { builtin, PATHS } from "../builtin";
+import { builtin, PATHS, SEPARATED_PATHS } from "../builtin";
 import {
   LOG_FORMAT,
   parseDiff,
@@ -9,16 +9,21 @@ import {
   parseStatus,
 } from "../parse/git";
 
-const DIFF_FLAGS = {
-  stat: { cli: "--stat", kind: "boolean" },
-  exitCode: { cli: "--exit-code", kind: "boolean" },
-  quiet: { cli: "--quiet", kind: "boolean" },
-  unified: { cli: "-U", kind: "number", style: "attached" },
-  staged: { cli: "--staged", kind: "boolean" },
-  nameOnly: { cli: "--name-only", kind: "boolean" },
-  nameStatus: { cli: "--name-status", kind: "boolean" },
-  numstat: { cli: "--numstat", kind: "boolean" },
-  z: { cli: "-z", kind: "boolean" },
+const DIFF = {
+  program: "git",
+  path: ["diff"],
+  flags: {
+    stat: { cli: "--stat", kind: "boolean" },
+    exitCode: { cli: "--exit-code", kind: "boolean" },
+    quiet: { cli: "--quiet", kind: "boolean" },
+    unified: { cli: "-U", kind: "number", style: "attached" },
+    staged: { cli: "--staged", kind: "boolean" },
+    nameOnly: { cli: "--name-only", kind: "boolean" },
+    nameStatus: { cli: "--name-status", kind: "boolean" },
+    numstat: { cli: "--numstat", kind: "boolean" },
+    z: { cli: "-z", kind: "boolean" },
+  },
+  revisionPaths: true,
 } as const;
 
 export const inspect = {
@@ -46,8 +51,7 @@ export const inspect = {
         },
       },
       style: "equals",
-      positionals: PATHS,
-      positionalSeparator: true,
+      ...SEPARATED_PATHS,
     },
     {
       parse: parseStatus,
@@ -71,10 +75,7 @@ export const inspect = {
     {
       exclude: ["stat", "quiet", "unified", "nameOnly", "nameStatus"],
       preset: { flags: { numstat: true, z: true } },
-      program: "git",
-      path: ["diff"],
-      flags: DIFF_FLAGS,
-      revisionPaths: true,
+      ...DIFF,
     },
     { parse: parseDiff, out: { kind: "value", type: "json[]" } },
   ),
@@ -82,10 +83,7 @@ export const inspect = {
     {
       exclude: ["stat", "quiet", "unified", "nameOnly", "numstat"],
       preset: { flags: { nameStatus: true, z: true } },
-      program: "git",
-      path: ["diff"],
-      flags: DIFF_FLAGS,
-      revisionPaths: true,
+      ...DIFF,
     },
     { parse: parseDiffNames, out: { kind: "value", type: "json[]" } },
   ),
@@ -139,8 +137,7 @@ export const inspect = {
         others: { cli: "--others", kind: "boolean" },
         excludeStandard: { cli: "--exclude-standard", kind: "boolean" },
       },
-      positionals: PATHS,
-      positionalSeparator: true,
+      ...SEPARATED_PATHS,
     },
     { parse: parseLsFiles, out: { kind: "value", type: "string[]" } },
   ),

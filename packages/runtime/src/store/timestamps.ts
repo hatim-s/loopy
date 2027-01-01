@@ -1,4 +1,4 @@
-import type { NodeRun, RunRecord } from "@loopy/core";
+import type { NodeRun } from "@loopy/core";
 import { StoreInvariantError } from "./operation";
 
 export function utc(value: string | number): string {
@@ -41,20 +41,6 @@ export function normalizeNode(node: NodeRun): NodeRun {
 
   if ("wakeAt" in record && record.wakeAt !== null) {
     record.wakeAt = utc(record.wakeAt);
-  }
-
-  return record;
-}
-
-export function normalizeRun(run: RunRecord): RunRecord {
-  const record = { ...run, createdAt: utc(run.createdAt), updatedAt: utc(run.updatedAt) };
-
-  if (record.status === "suspended" && record.wakeAt !== null) {
-    record.wakeAt = utc(record.wakeAt);
-  }
-
-  if (record.owner !== undefined) {
-    record.owner = { ...record.owner, heartbeatAt: utc(record.owner.heartbeatAt) };
   }
 
   return record;

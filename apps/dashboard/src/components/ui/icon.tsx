@@ -1,3 +1,5 @@
+import type { ComponentProps } from "react";
+
 const PATHS = {
   overview: "M2.5 13.5h11M4 11V8M7 11V4.5M10 11V6.5M13 11V3",
   loopies:
@@ -39,5 +41,19 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
     >
       <path d={PATHS[name]} />
     </svg>
+  );
+}
+
+type IconButtonProps = Omit<ComponentProps<"button">, "children" | "type"> & {
+  "aria-label": string;
+  icon: IconName;
+  iconSize?: number;
+};
+
+export function IconButton({ icon, iconSize, className, ...props }: IconButtonProps) {
+  return (
+    <button type="button" className={className ? `icon-btn ${className}` : "icon-btn"} {...props}>
+      <Icon name={icon} size={iconSize} />
+    </button>
   );
 }

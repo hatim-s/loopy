@@ -1,10 +1,9 @@
-import type { Duration, RateLimit } from "@loopy/core";
 import {
-  type CommandFlagSpec,
-  type CommandVariants,
+  type Duration,
   type GraphRetry,
   type OutSchema,
   parseArgv,
+  type RateLimit,
 } from "@loopy/core";
 import {
   type CommandDeclaration,
@@ -12,10 +11,11 @@ import {
   type Prepare,
   validateCommandDeclaration,
 } from "../../descriptor";
-import { currentBuilder, retryPolicy } from "../builder";
-import { type CommandArguments, commandArgv } from "../command-argv";
+import { type GraphBuilder, retryPolicy } from "../builder";
+import { type CommandArguments, commandArgv, type RenderedCommand } from "../command-argv";
 import type { CommandInput, CommandRawInput } from "../command-input";
-import { type AuthorValue, type Ref, type RefValue, serialize, serializeValues } from "../ref";
+import { currentBuilder } from "../loopy";
+import { type Ref, type RefValue, serialize, serializeValues } from "../ref";
 import type { Infer, SchemaFields } from "../types";
 
 type Options = {
@@ -49,26 +49,26 @@ export type CommandCall<
   raw: (...args: CallArguments<CommandRawInput<R>>) => CommandOutput;
 };
 
-function addCommand(
-  node: {
-    key: string;
-    out: OutSchema;
-    argv: readonly (string | RefValue)[];
-    flags: Readonly<Record<string, AuthorValue>>;
-    flagSpec: CommandFlagSpec | null;
-    variants: CommandVariants;
-    okExitCodes: readonly number[];
-    parse: { module: string | null } | null;
-  },
-  options: Options,
-) {
-  const builder = currentBuilder();
+/** Parsed calls apply presets and exclusions. A null module selects the built-in parser. */
+export type CallMode<S extends OutSchema = OutSchema> = {
+  out: S;
+  prepare?: Prepare;
+  parser: { module: string | null } | null;
+};
 
-  return builder.add(
+const rawMode = { out: commandOutput, parser: null };
+
+function addCommand<S extends OutSchema>(
+  builder: GraphBuilder,
+  node: RenderedCommand,
+  options: Options,
+  { out, parser }: CallMode<S>,
+) {
+  return builder.add<Infer<S>, SchemaFields<S>>(
     {
       kind: "command",
       key: node.key,
-      out: node.out,
+      out,
       argv: node.argv.map((arg) => serialize(arg, builder)),
       flags: serializeValues(node.flags, builder),
       flagSpec: node.flagSpec,
@@ -83,48 +83,9 @@ function addCommand(
       rateLimit: options.rateLimit ?? null,
       retry: retryPolicy(options.retry),
       okExitCodes: [...node.okExitCodes],
-      parse: node.parse && { module: node.parse.module, bundleHash: null },
+      parse: parser && { module: parser.module, bundleHash: null },
     },
     options.label ?? null,
-  ).id;
-}
-
-/**
- * The direct call applies presets, exclusions and preparation; `.raw` passes flags through.
- * A parser module of null names the built-in parser registered under the command key.
- */
-export type CallMode = {
-  out: OutSchema;
-  prepare?: Prepare;
-  parser: { module: string | null } | null;
-};
-
-function descriptorCommand(
-  key: string,
-  descriptor: CommandDeclaration,
-  input: CommandArguments,
-  options: Options,
-  mode: CallMode | null,
-) {
-  const rendered = commandArgv(
-    key,
-    descriptor,
-    input,
-    mode ? { kind: "parsed", prepare: mode.prepare } : { kind: "raw" },
-  );
-
-  return addCommand(
-    {
-      key,
-      out: mode?.out ?? commandOutput,
-      argv: [rendered.program, ...rendered.operands],
-      flags: rendered.flags,
-      flagSpec: rendered.flagSpec,
-      variants: rendered.variants,
-      okExitCodes: rendered.okExitCodes,
-      parse: mode?.parser ?? null,
-    },
-    options,
   );
 }
 
@@ -132,7 +93,7 @@ export function commandCall<
   D extends CommandDeclaration,
   S extends OutSchema,
   R extends CommandDeclaration,
->(key: string, descriptor: D, mode: CallMode & { out: S }, rawDescriptor: R): CommandCall<D, S, R> {
+>(key: string, descriptor: D, mode: CallMode<S>, rawDescriptor: R): CommandCall<D, S, R> {
   new Set([descriptor, rawDescriptor]).forEach(validateCommandDeclaration);
 
   function call(...args: CallArguments<CommandInput<D>>): Ref<Infer<S>, SchemaFields<S>>;
@@ -140,14 +101,16 @@ export function commandCall<
     input: CommandArguments = {},
     options: Options = {},
   ): Ref<Infer<S>, SchemaFields<S>> {
-    return currentBuilder().ref(descriptorCommand(key, descriptor, input, options, mode), mode.out);
+    return addCommand(currentBuilder(), commandArgv(key, descriptor, input, mode), options, mode);
   }
 
   function raw(...args: CallArguments<CommandRawInput<R>>): CommandOutput;
   function raw(input: CommandArguments = {}, options: Options = {}): CommandOutput {
-    return currentBuilder().ref<Infer<typeof commandOutput>, SchemaFields<typeof commandOutput>>(
-      descriptorCommand(key, rawDescriptor, input, options, null),
-      commandOutput,
+    return addCommand(
+      currentBuilder(),
+      commandArgv(key, rawDescriptor, input, null),
+      options,
+      rawMode,
     );
   }
 
@@ -177,23 +140,11 @@ export function defineCommand<const S extends OutSchema, const D extends Command
 }
 
 function shell(key: string, argv: readonly (string | RefValue)[], options: Options) {
-  const id = addCommand(
-    {
-      key,
-      out: commandOutput,
-      argv,
-      flags: {},
-      flagSpec: null,
-      variants: {},
-      okExitCodes: [0],
-      parse: null,
-    },
+  return addCommand(
+    currentBuilder(),
+    { key, argv, flags: {}, flagSpec: null, variants: {}, okExitCodes: [0] },
     options,
-  );
-
-  return currentBuilder().ref<Infer<typeof commandOutput>, SchemaFields<typeof commandOutput>>(
-    id,
-    commandOutput,
+    rawMode,
   );
 }
 

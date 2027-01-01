@@ -5,7 +5,8 @@ import { Effect } from "effect";
 import { compiledBody } from "../../runtime/_tests_/fixtures/compiled";
 import { onCleanup } from "../../runtime/_tests_/fixtures/test-scope";
 import { evaluate as evaluateEffect } from "../src/evaluate";
-import { compile, project } from "./fixtures/compile";
+import { restrict } from "../src/restrict";
+import { compile, compileOrThrow, project } from "./fixtures/compile";
 
 function evaluate(...args: Parameters<typeof evaluateEffect>) {
   return Effect.runPromise(evaluateEffect(...args));
@@ -21,16 +22,26 @@ test("subgraphs expand in each author module's directory", async () => {
     `import {code,subgraph} from "@hatimcodes/loopy"; export const child=subgraph("child",()=>code("value",{in:{},out:{kind:"value",type:"number"},module:"./value.ts"}));`,
   );
   await Bun.write(join(root, "child/value.ts"), "export default () => 1;");
-  const result = await compile(file);
-
-  if (!result.ok) {
-    throw new Error(JSON.stringify(result.diagnostics));
-  }
+  const result = await compileOrThrow(file);
 
   expect(result.graph.nodes[0]).toMatchObject({
     kind: "code",
     module: { path: "child/value.ts" },
   });
+});
+
+test("evaluation uses the inspected entry and imported module after both change on disk", async () => {
+  const { root, file } = await project(
+    'import {loopy} from "@hatimcodes/loopy"; import {title} from "./title.js"; export default loopy("inspected", {description:title,input:{},run:()=>null});',
+  );
+
+  const title = join(root, "title.ts");
+  await writeFile(title, 'export const title = "inspected";');
+  const modules = await Effect.runPromise(restrict(file));
+  await writeFile(file, "export default null;");
+  await writeFile(title, 'export const title = "changed";');
+  await writeFile(join(root, "title.js"), 'export const title = "new sibling";');
+  expect((await evaluate(file, modules)).meta.description).toBe("inspected");
 });
 
 test("the evaluator can resolve IANA schedule time zones", async () => {

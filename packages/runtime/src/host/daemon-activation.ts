@@ -44,27 +44,23 @@ function failPreparation(store: Store, run: RunRecord, preparation: PreparationE
 export function activateRun(options: Options, run: RunRecord) {
   const report = (cause: Cause.Cause<unknown>) => options.report(cause, run);
 
+  const preparationFailed = Effect.fnUntraced(function* (cause: Cause.Cause<PreparationError>) {
+    const reason = cause.reasons[0];
+
+    // Only a lone preparation failure is a business failure. Interruption and defects propagate.
+    if (cause.reasons.length !== 1 || !reason || !Cause.isFailReason(reason)) {
+      return yield* Effect.failCause(cause);
+    }
+
+    yield* failPreparation(options.store, run, reason.error).pipe(Effect.ensuring(report(cause)));
+  });
+
   return Effect.gen(function* () {
     if (Deferred.isDoneUnsafe(options.stopping)) {
       return false;
     }
 
-    // Only a lone preparation failure is a business failure. Interruption and defects propagate.
-    const prepared = yield* options.prepare(run).pipe(
-      Effect.catchCause((cause) =>
-        Effect.gen(function* () {
-          const reason = cause.reasons[0];
-
-          if (cause.reasons.length !== 1 || !reason || !Cause.isFailReason(reason)) {
-            return yield* Effect.failCause(cause);
-          }
-
-          yield* failPreparation(options.store, run, reason.error).pipe(
-            Effect.ensuring(report(Cause.fail(reason.error))),
-          );
-        }),
-      ),
-    );
+    const prepared = yield* options.prepare(run).pipe(Effect.catchCause(preparationFailed));
 
     if (prepared) {
       yield* activate({

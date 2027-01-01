@@ -4,7 +4,7 @@ import { nodeSchema } from "./nodes";
 import { secretDeclarationSchema } from "./secrets";
 import { graphRecord, nodeIdSchema, recordSpecSchema, refSchema } from "./values";
 
-export { arms } from "./context";
+export { arms, bindingIds } from "./context";
 
 export * from "./key";
 

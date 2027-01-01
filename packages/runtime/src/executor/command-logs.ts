@@ -1,20 +1,13 @@
 import { LogBuffer, MAX_LOG_BYTES } from "@loopy/core";
-import type { CapturedStream, CaptureOutput, secretRedactor } from "../os";
+import type { CapturedStream, CaptureOutput, Redact } from "../os";
 import type { ForwardLog } from "./worker-protocol";
-
-type Redact = ReturnType<typeof secretRedactor>;
 
 const CHUNK_CHARS = 1024;
 
 export function commandLogs(redact: Redact, forward?: ForwardLog, logs = new LogBuffer()) {
   let full = false;
 
-  const open = () => ({
-    decoder: new TextDecoder("utf-8", { ignoreBOM: true }),
-    redact: redact.stream(MAX_LOG_BYTES),
-  });
-
-  const streams = { stdout: open(), stderr: open() };
+  const streams = { stdout: redact.stream(MAX_LOG_BYTES), stderr: redact.stream(MAX_LOG_BYTES) };
 
   function append(message: CapturedStream, text: string) {
     let start = 0;
@@ -40,11 +33,9 @@ export function commandLogs(redact: Redact, forward?: ForwardLog, logs = new Log
     }
   }
 
-  const capture: CaptureOutput = (name, bytes) => {
+  const capture: CaptureOutput = (name, text) => {
     if (!full) {
-      const stream = streams[name];
-
-      append(name, stream.redact.push(stream.decoder.decode(bytes, { stream: true })));
+      append(name, streams[name].push(text));
     }
   };
 
@@ -54,10 +45,7 @@ export function commandLogs(redact: Redact, forward?: ForwardLog, logs = new Log
         break;
       }
 
-      const stream = streams[name];
-      const last = partial ? "" : stream.redact.push(stream.decoder.decode());
-
-      append(name, last + stream.redact.finish(partial));
+      append(name, streams[name].finish(partial));
     }
 
     return logs.records;

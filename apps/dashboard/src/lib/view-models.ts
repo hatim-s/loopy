@@ -1,11 +1,11 @@
 import type {
+  EventPageQuery,
   ExecutionDetail,
-  LogRecord,
-  LogSummaryView,
+  LogPageQuery,
   NodeRun,
+  RunSnapshotView,
   RunStatus,
   ScopeItemsPage,
-  ServerEvent,
   SourceArtifact,
 } from "@loopy/contract";
 import type { Period } from "./period";
@@ -39,6 +39,8 @@ export type RunListFilters = {
   period?: Period;
 };
 
+export type RunDetails = Omit<RunSnapshotView, "epoch" | "cursor">;
+
 export type ScopeTuple = NodeRun["key"]["scope"];
 
 export type ScopeItemRow = ScopeItemsPage["items"][number];
@@ -54,7 +56,7 @@ export type ExecutionRow = {
   truncatedOutputBytes: number | null;
 };
 
-export type ExecutionScope = { scope: ScopeTuple; nodeId?: string };
+export type ExecutionSelection = { scope: ScopeTuple; row: Loaded<ExecutionRow | null> };
 
 /** `attemptsIncomplete`: earlier attempts exist beyond the cap or before attempts were stored. */
 export type ExecutionView = ExecutionDetail & { attemptsIncomplete: boolean };
@@ -63,22 +65,15 @@ export type SourceFile = Extract<SourceArtifact, { status: "available" }>["files
 
 export type SourceRange = Extract<SourceArtifact, { status: "available" }>["ranges"][number];
 
-export type LogRow = Omit<LogSummaryView, "dataBytes"> & { hasData: boolean };
+type FeedFilters<T> = Omit<T, "before" | "after" | "from" | "to" | "limit">;
 
-export type LogFilters = {
-  /** Absent means every retained log, including executions older than the preset windows. */
+export type LogFilters = FeedFilters<LogPageQuery> & {
+  /** Absent includes executions older than the preset windows. */
   period?: Period;
-  slug?: string;
-  workspace?: string;
-  runId?: string;
-  nodeId?: string;
-  executionKey?: string;
-  status?: RunStatus;
-  level?: LogRecord["level"];
-  text?: string;
-  /** Keep the newest page current while it is the page shown. */
   tail: boolean;
 };
+
+export type EventFilters = FeedFilters<EventPageQuery> & { period: Period };
 
 /**
  * How far a filtered scan reached. Selective filters stop after a bounded scan, so an empty
@@ -87,18 +82,4 @@ export type LogFilters = {
 export type ScanInfo = {
   searchedBackTo: string | null;
   retained: { oldest: string; newest: string } | null;
-};
-
-type EventEntity = ServerEvent["entity"];
-
-export type EventFilters = {
-  period: Period;
-  status?: RunStatus;
-  slug?: string;
-  workspace?: string;
-  runId?: string;
-  nodeId?: string;
-  entity?: EventEntity;
-  kind?: string;
-  txn?: string;
 };

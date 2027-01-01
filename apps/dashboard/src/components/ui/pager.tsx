@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { timestamp } from "../../lib/format";
 import type { Pager, ScanInfo } from "../../lib/view-models";
-import { Icon } from "./icon";
+import { IconButton } from "./icon";
 
 /**
  * The table footer: what the rows are on the left, the keyset pager on the right. Pages move
@@ -31,24 +31,18 @@ export function PagerFoot<Row, Extra>(props: {
           : `${first.toLocaleString()} to ${last.toLocaleString()}`}
       </span>
       <span className="flex items-center gap-0.5">
-        <button
-          type="button"
-          className="icon-btn"
+        <IconButton
+          icon="left"
           onClick={pager.previous}
           disabled={!page.hasPrevious}
           aria-label={`Newer ${noun}`}
-        >
-          <Icon name="left" />
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
+        />
+        <IconButton
+          icon="right"
           onClick={pager.next}
           disabled={!page.hasNext}
           aria-label={`Older ${noun}`}
-        >
-          <Icon name="right" />
-        </button>
+        />
       </span>
     </div>
   );

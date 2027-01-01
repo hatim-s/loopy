@@ -5,7 +5,7 @@ import { useScopeItems } from "../../lib/pages";
 import { itemsStarted } from "../../lib/run-marks";
 import { countedStatuses, statusTone, statusWord } from "../../lib/status";
 import type { Pager, ScopeItemRow, ScopeTuple } from "../../lib/view-models";
-import { Icon } from "../ui/icon";
+import { Icon, IconButton } from "../ui/icon";
 import { Load } from "../ui/load";
 import { PagerFoot } from "../ui/pager";
 import { Segmented } from "../ui/segmented";
@@ -14,14 +14,6 @@ import { StatusGlyph } from "../ui/status";
 const ITEM_FILTERS = ["all", "failed", "running", "retrying", "succeeded"] as const;
 
 type ItemFilter = (typeof ITEM_FILTERS)[number];
-
-const FILTER_STATUS = {
-  all: undefined,
-  failed: "failed",
-  running: "running",
-  retrying: "retrying",
-  succeeded: "succeeded",
-} satisfies Record<ItemFilter, NodeRun["status"] | undefined>;
 
 /** One map's item list. The page owns it, so its page and filter outlive a change of node. */
 export type ItemPicker = {
@@ -41,7 +33,12 @@ export function MapPicker(props: {
 }) {
   const { runId, mapId, parentScope, children } = props;
   const [filter, setFilter] = useState<ItemFilter>("all");
-  const pager = useScopeItems(runId, { nodeId: mapId, parentScope, status: FILTER_STATUS[filter] });
+
+  const pager = useScopeItems(runId, {
+    nodeId: mapId,
+    parentScope,
+    status: filter === "all" ? undefined : filter,
+  });
 
   return children({ mapId, parentScope, pager, filter, setFilter });
 }
@@ -150,24 +147,22 @@ export function ItemStrip(props: {
     <div className="flex h-10 items-center gap-1 border-y border-line bg-sunken pr-2 pl-4 text-xs">
       <span className="text-muted">Item</span>
       <span className="font-mono tabular-nums">#{openIndex}</span>
-      <button
-        type="button"
-        className="icon-btn ml-1 size-7"
+      <IconButton
+        icon="left"
+        iconSize={14}
+        className="ml-1 size-7"
         disabled={!previous}
         onClick={() => previous && onOpen(previous.index)}
         aria-label={previous ? `Item #${previous.index}` : "No earlier item on this page"}
-      >
-        <Icon name="left" size={14} />
-      </button>
-      <button
-        type="button"
-        className="icon-btn size-7"
+      />
+      <IconButton
+        icon="right"
+        iconSize={14}
+        className="size-7"
         disabled={!next}
         onClick={() => next && onOpen(next.index)}
         aria-label={next ? `Item #${next.index}` : "No later item on this page"}
-      >
-        <Icon name="right" size={14} />
-      </button>
+      />
       <button type="button" className="link-btn ml-auto" onClick={onShowItems}>
         All items
       </button>

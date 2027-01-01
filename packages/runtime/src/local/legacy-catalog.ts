@@ -1,10 +1,4 @@
-import {
-  boundaryOptions,
-  decodeBoundary,
-  decodeJson,
-  graphSchema,
-  savedLoopySchema,
-} from "@loopy/contract";
+import { boundaryOptions, decodeBoundary, graphSchema, savedLoopySchema } from "@loopy/contract";
 import {
   arms,
   canonicalJson,
@@ -94,36 +88,21 @@ const legacyGraphSchema = struct({
   warnings: Schema.optional(Schema.Array(Schema.Never)),
 });
 
-const { slug, revision, bundles, source, savedAt } = savedLoopySchema.fields;
+const legacyV3RegistrationSchema = struct({
+  ...savedLoopySchema.fields,
+  graph: legacyGraphSchema,
+});
 
 const legacyV2RegistrationSchema = struct({
-  version: Schema.Literal(2),
-  slug,
-  revision,
-  bundles,
-  source,
-  savedAt,
-  graph: legacyGraphSchema,
+  ...legacyV3RegistrationSchema.fields,
   ...oldMeta.fields,
+  version: Schema.Literal(2),
   input: graphSchema.fields.input,
 });
 
-const legacyV3RegistrationSchema = struct({
-  version: Schema.Literal(3),
-  slug,
-  revision,
-  bundles,
-  source,
-  savedAt,
-  graph: legacyGraphSchema,
-});
-
-const legacyRegistrationSchema = Schema.Union([
-  legacyV2RegistrationSchema,
-  legacyV3RegistrationSchema,
-]);
-
-export const decodeLegacyRegistration = decodeBoundary(legacyRegistrationSchema);
+export const decodeLegacyRegistration = decodeBoundary(
+  Schema.Union([legacyV2RegistrationSchema, legacyV3RegistrationSchema]),
+);
 
 export const decodeLegacyV3Registration = Schema.decodeUnknownResult(
   legacyV3RegistrationSchema,
@@ -136,19 +115,17 @@ function legacyBundleHashes(raw: LegacyGraph): string[] {
   const hashes: string[] = [];
 
   for (const node of raw.nodes) {
-    if (node.kind === "code") {
-      if (node.module.bundleHash === null) {
-        throw new Error(`Node '${node.id}' has no compiled bundle. Save the loopy again.`);
-      }
+    const bundle = node.kind === "code" ? node.module : node.kind === "command" ? node.parse : null;
 
-      hashes.push(node.module.bundleHash);
-    } else if (node.kind === "command" && node.parse !== null) {
-      if (node.parse.bundleHash === null) {
-        throw new Error(`Node '${node.id}' has no compiled bundle. Save the loopy again.`);
-      }
-
-      hashes.push(node.parse.bundleHash);
+    if (!bundle) {
+      continue;
     }
+
+    if (bundle.bundleHash === null) {
+      throw new Error(`Node '${node.id}' has no compiled bundle. Save the loopy again.`);
+    }
+
+    hashes.push(bundle.bundleHash);
   }
 
   return hashes;
@@ -163,7 +140,10 @@ async function verifyOriginalGraphHash(raw: LegacyGraph, expected: string): Prom
   // Older compilers used both digest forms. Bundle hashes are present in the graph in either form.
   const suffixed = await sha256Hex(encoder.encode(text + hashes.join("")));
 
-  if (suffixed !== expected && (await sha256Hex(encoder.encode(text))) !== expected) {
+  if (
+    suffixed !== expected &&
+    (!hashes.length || (await sha256Hex(encoder.encode(text))) !== expected)
+  ) {
     throw new Error("The graph does not match its pinned revision.");
   }
 }
@@ -183,13 +163,9 @@ function rejectLegacyParsers(raw: LegacyGraph, source?: string): void {
 }
 
 function upgradeMeta(meta: LegacyGraph["meta"]): Graph["meta"] {
-  if (meta.schedule === null) {
-    return { ...meta, schedule: null };
-  }
-
   return {
     ...meta,
-    schedule: { cron: meta.schedule.cron, tz: meta.schedule.tz ?? DEFAULT_TIME_ZONE },
+    schedule: meta.schedule && { ...meta.schedule, tz: meta.schedule.tz ?? DEFAULT_TIME_ZONE },
   };
 }
 
@@ -237,7 +213,7 @@ function sequenceEdges(edges: LegacyGraph["edges"], nodes: Graph["nodes"]) {
         owner.body === edge.to;
 
       if (!bodyEntry) {
-        sequence.push({ from: edge.from, to: edge.to, kind: edge.kind });
+        sequence.push(edge);
       }
 
       continue;
@@ -292,15 +268,13 @@ export async function upgradeRegistration(raw: ReturnType<typeof decodeLegacyReg
   return { original, slug, revision, bundles, source, savedAt, graph };
 }
 
-const currentGraph = Schema.decodeUnknownResult(
-  Schema.fromJsonString(graphSchema),
-  boundaryOptions,
-);
+const currentGraph = Schema.decodeUnknownResult(graphSchema, boundaryOptions);
 
-const legacyGraph = decodeJson(legacyGraphSchema);
+const legacyGraph = decodeBoundary(legacyGraphSchema);
 
 export async function readHistoricalGraph(contents: string, expected: string): Promise<Graph> {
-  const current = currentGraph(contents);
+  const raw: unknown = JSON.parse(contents);
+  const current = currentGraph(raw);
 
   if (Result.isSuccess(current)) {
     await verifyOriginalGraphHash(current.success, expected);
@@ -308,5 +282,5 @@ export async function readHistoricalGraph(contents: string, expected: string): P
     return current.success;
   }
 
-  return upgradeGraph(legacyGraph(contents), expected);
+  return upgradeGraph(legacyGraph(raw), expected);
 }

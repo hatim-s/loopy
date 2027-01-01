@@ -1,4 +1,5 @@
-import { Effect, Schema, SchemaGetter } from "effect";
+import { Effect, Result, Schema, SchemaGetter, SchemaIssue } from "effect";
+import { Base64 } from "effect/encoding";
 import { PAGE_LIMIT } from "./limits";
 
 export const boundaryOptions = { onExcessProperty: "error" } as const;
@@ -47,49 +48,30 @@ export const isoDateTime = Schema.String.check(
   }),
 );
 
-const base64Text = Schema.String.check(
-  Schema.isPattern(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
-);
-
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-// atob ignores the unused low bits of the last symbol, so only zero bits there are canonical.
-function canonicalPadding(text: string) {
-  const padding = text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0;
-
-  if (padding === 0) {
-    return true;
-  }
-
-  const last = ALPHABET.indexOf(text.charAt(text.length - padding - 1));
-
-  return (last & (padding === 2 ? 0x0f : 0x03)) === 0;
-}
-
-const base64Decode = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
-
-/** Chunked, because spreading a multi-megabyte bundle into one call overflows the stack. */
 export function base64Encode(bytes: Uint8Array): string {
-  let binary = "";
-
-  for (let offset = 0; offset < bytes.length; offset += 8192) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-  }
-
-  return btoa(binary);
+  return Base64.encode(bytes);
 }
 
-// Web Crypto digests need bytes backed by a plain ArrayBuffer.
-const bufferBytes = Schema.declare(
-  (value): value is Uint8Array<ArrayBuffer> =>
-    value instanceof Uint8Array && value.buffer instanceof ArrayBuffer,
-);
+// Web Crypto requires bytes backed by a plain ArrayBuffer.
+const isBufferBytes = (value: unknown): value is Uint8Array<ArrayBuffer> =>
+  value instanceof Uint8Array && value.buffer instanceof ArrayBuffer;
 
-export const base64Bytes = base64Text
-  .check(Schema.makeFilter(canonicalPadding, { message: "Supply canonical base64 padding bits." }))
-  .pipe(
-    Schema.decodeTo(bufferBytes, {
-      decode: SchemaGetter.transform(base64Decode),
-      encode: SchemaGetter.transform(base64Encode),
+export const base64Bytes = Schema.String.pipe(
+  Schema.decodeTo(Schema.declare(isBufferBytes), {
+    decode: SchemaGetter.transformEffect((text) => {
+      const decoded = Base64.decode(text);
+
+      // The decoder also accepts line breaks and nonzero padding bits.
+      if (
+        Result.isFailure(decoded) ||
+        !isBufferBytes(decoded.success) ||
+        Base64.encode(decoded.success) !== text
+      ) {
+        return Effect.fail(new SchemaIssue.InvalidValue({ message: "Supply canonical base64." }));
+      }
+
+      return Effect.succeed(decoded.success);
     }),
-  );
+    encode: SchemaGetter.transform(base64Encode),
+  }),
+);

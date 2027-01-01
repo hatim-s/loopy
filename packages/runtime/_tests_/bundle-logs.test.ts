@@ -4,10 +4,11 @@ import { type AttemptLog, limitLogs, MAX_LOG_BYTES } from "@loopy/core";
 import { code, loopy, sh } from "@loopy/sdk";
 import { Effect, Fiber } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
-import { LocalExecutor } from "../src/executor";
-import { bundleLogs, bundleResult, runnerSource } from "../src/executor/protocol";
+import { bundleLogs } from "../src/executor/bundle-logs";
+import { bundleResult, runnerSource } from "../src/executor/protocol";
 import { activate } from "../src/host";
 import { secretRedactor } from "../src/os";
+import { captureStream } from "../src/os/spawn";
 import { withBundles } from "./fixtures/compiled";
 import { fixture } from "./fixtures/executor";
 import { fixtureSecretStore } from "./fixtures/secret-store";
@@ -19,20 +20,20 @@ test("bundle logs buffer split records, ignore stdout and mask cut secrets", () 
   const redact = secretRedactor(["private-token"]);
   const logs = bundleLogs(redact, (log) => published.push(log));
   const record = JSON.stringify({ message: "ready 😀", data: ["private-token"] });
-  const stderr = `${record}\nprivate-tok`;
+  const captured = captureStream("stderr", logs.capture);
 
-  logs.capture("stdout", Buffer.from(`${record}\n`));
+  logs.capture("stdout", `${record}\n`);
 
   for (const byte of Buffer.from(record)) {
-    logs.capture("stderr", Uint8Array.of(byte));
+    captured.push(Uint8Array.of(byte));
   }
 
   expect(published).toEqual([]);
-  logs.capture("stderr", Buffer.from("\nprivate-tok"));
+  captured.push(Buffer.from("\nprivate-tok"));
   expect(published).toEqual([{ message: "ready 😀", data: ["[redacted]"] }]);
 
   const result = bundleResult(
-    { stdout: "", stderr, exitCode: -1 },
+    { stdout: "", stderr: captured.finish(true), exitCode: -1 },
     redact,
     { code: "output_limit", message: "Capture limit" },
     logs,
@@ -50,25 +51,15 @@ test("live delivery stops before the first log the receipt would truncate or dro
     const large = { message: "progress", data: "x".repeat(size) };
     const published: AttemptLog[] = [];
     const logs = [first, large, last];
-
-    const stream = bundleLogs(
-      (text) => text,
-      (log) => published.push(log),
-    );
-
+    const redact = secretRedactor([]);
+    const stream = bundleLogs(redact, (log) => published.push(log));
     const stderr = logs.map((log) => JSON.stringify(log)).join("\n");
-    stream.capture("stderr", Buffer.from(stderr));
-
-    const result = bundleResult(
-      { stdout: "null", stderr, exitCode: 0 },
-      (text) => text,
-      undefined,
-      stream,
-    );
+    stream.capture("stderr", stderr);
+    const result = bundleResult({ stdout: "null", stderr, exitCode: 0 }, redact, undefined, stream);
 
     expect(result.logs).toEqual(limitLogs(logs));
     expect(published).toEqual(size === MAX_LOG_BYTES ? [first] : [first, large]);
-    expect(limitLogs(logs).slice(0, published.length)).toEqual(published);
+    expect(published).toEqual(limitLogs(logs).slice(0, published.length));
   }
 });
 
@@ -80,8 +71,8 @@ test("a full receipt keeps its prefix while the failure diagnostic reports the r
   const live: AttemptLog[] = [];
   const stream = bundleLogs(redact, (log) => live.push(log));
 
-  stream.capture("stderr", Buffer.from(partial));
-  stream.capture("stderr", Buffer.from(stderr.slice(partial.length)));
+  stream.capture("stderr", partial);
+  stream.capture("stderr", stderr.slice(partial.length));
   const result = bundleResult({ stdout: "", stderr, exitCode: 1 }, redact, undefined, stream);
 
   expect(live).toEqual([]);
@@ -115,14 +106,7 @@ for (const kind of ["code", "parser"] as const) {
     const secretStore = fixtureSecretStore(f.home);
     await Effect.runPromise(secretStore.set("TOKEN", "private\nvalue"));
 
-    const executor = new LocalExecutor({
-      home: f.home,
-      workspace: f.workspace,
-      mode: "sandbox",
-      secrets: ["TOKEN"],
-      secretStore,
-      bundlePath: () => f.bundle,
-    });
+    const executor = f.executorFor({ secrets: ["TOKEN"], secretStore });
 
     const graph = loopy("live-bundle", {
       input: {},

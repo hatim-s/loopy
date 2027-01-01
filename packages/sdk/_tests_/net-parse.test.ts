@@ -14,12 +14,16 @@ test("curl capture separates headers, body marker text and metadata", async () =
 });
 
 test.each([
-  "invalid",
-  'HTTP/1.1 200 OK\r\nbad header\r\n\r\nbody\n__LOOPY_CURL__{"http_code":200,"time_total":0,"size_download":4,"url_effective":"http://localhost"}',
-  "HTTP/1.1 200 OK\r\n\r\nbody\n__LOOPY_CURL__{}",
-])("curl rejects malformed responses with an actionable error", (stdout) => {
+  ["invalid", "invalid"],
+  [
+    'HTTP/1.1 200 OK\r\nbad header\r\n\r\nbody\n__LOOPY_CURL__{"http_code":200,"num_redirects":0,"time_total":0,"size_download":4,"url_effective":"http://localhost"}',
+    "bad header",
+  ],
+  ["HTTP/1.1 200 OK\r\n\r\nbody\n__LOOPY_CURL__{}", "{}"],
+  ["x".repeat(4096), "[omitted 4096 characters]"],
+])("curl identifies malformed output and omits oversized payloads", (stdout, detail) => {
   expect(() => parseCurl(result(stdout))).toThrow(
-    /Unexpected curl output line: [\s\S]*\. Report this with the curl version\./,
+    `Unexpected curl output line: ${detail}. Report this with the curl version.`,
   );
 });
 

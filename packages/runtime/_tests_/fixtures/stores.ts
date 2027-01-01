@@ -2,7 +2,7 @@ import { Deferred, Effect, Exit, Scope } from "effect";
 import { makeSqliteRunStore } from "../../src/store";
 import { BunSqlDriver } from "../../src/store/bun-driver";
 import { type SqlOwnerPolicy, SqlRunStore } from "../../src/store/portable";
-import { fixtureScope } from "./test-scope";
+import { fixtureScope, onCleanup } from "./test-scope";
 
 // No owner is alive, so a lease expires on time alone.
 const NEVER_ALIVE: SqlOwnerPolicy = {
@@ -19,6 +19,7 @@ export class MemorySqlStore extends SqlRunStore {
     const driver = new BunSqlDriver(":memory:");
     super(driver, { owner: NEVER_ALIVE, ...options });
     this.driver = driver;
+    onCleanup(() => driver.close());
   }
 }
 

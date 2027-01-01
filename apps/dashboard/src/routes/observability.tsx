@@ -79,7 +79,7 @@ function Events({
         const row = page.rows.find((event) => event.sequence === open);
 
         return (
-          <div className={row ? "grid xl:grid-cols-[minmax(0,1fr)_400px]" : ""}>
+          <div className={row ? "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_400px]" : ""}>
             <div className="min-w-0">
               {page.rows.length === 0 ? (
                 <Note>No event matches these filters on this page.</Note>

@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { isString } from "@loopy/core";
 import { Effect } from "effect";
 import { type Expression, type Node, type ParseResult, parseSync, Visitor } from "oxc-parser";
-import { unwrap } from "./ast";
-import { diagnostic, syntaxErrors } from "./diagnostic";
+import { name, unwrap } from "./ast";
+import { moduleDiagnostics } from "./diagnostic";
 import { type AuthorDiagnostics, authorSource, type CompilationError, compilerIO } from "./errors";
 import { typescriptSibling } from "./source-paths";
 import type { CompilerDiagnostic } from "./types";
@@ -17,7 +17,7 @@ export const modulePath = Effect.fn(function* (specifier: string, file: string) 
 
   for (const candidate of [
     path,
-    typescriptSibling(path),
+    ...(path.endsWith(".js") ? [typescriptSibling(path)] : []),
     ...[".ts", ".tsx", ".js", "/index.ts", "/index.js"].map((suffix) => path + suffix),
   ]) {
     if (yield* compilerIO("source exists", candidate, () => Bun.file(candidate).exists())) {
@@ -50,45 +50,36 @@ const runtimeCode = {
   bunMembers: new Set(["plugin", "Transpiler"]),
 };
 
-function finalName(node: Node): string | undefined {
-  const target = unwrap(node);
-
-  switch (target.type) {
-    case "Identifier":
-      return target.name;
-    case "MemberExpression":
-      if (!target.computed && target.property.type === "Identifier") {
-        return target.property.name;
-      }
-
-      return target.property.type === "Literal" && isString(target.property.value)
-        ? target.property.value
-        : undefined;
-    case "SequenceExpression": {
-      const last = target.expressions.at(-1);
-
-      return last && finalName(last);
-    }
-
-    case "ChainExpression":
-    case "ParenthesizedExpression":
-      return finalName(target.expression);
-    case "Literal":
-      return isString(target.value) ? target.value : undefined;
-    default:
-      return undefined;
+function nestedTarget(node: Node) {
+  if (node.type === "SequenceExpression") {
+    return node.expressions.at(-1);
   }
+
+  return node.type === "ChainExpression" || node.type === "ParenthesizedExpression"
+    ? node.expression
+    : undefined;
+}
+
+function finalName(node: Node): string | null {
+  const target = unwrap(node);
+  const nested = nestedTarget(target);
+
+  if (nested) {
+    return finalName(nested);
+  }
+
+  if (target.type !== "MemberExpression") {
+    return name(target);
+  }
+
+  return target.computed && target.property.type !== "Literal" ? null : name(target.property);
 }
 
 function importMetaMember(node: Node): boolean {
-  if (node.type === "SequenceExpression") {
-    const last = node.expressions.at(-1);
+  const nested = nestedTarget(node);
 
-    return last ? importMetaMember(last) : false;
-  }
-
-  if (node.type === "ChainExpression" || node.type === "ParenthesizedExpression") {
-    return importMetaMember(node.expression);
+  if (nested) {
+    return importMetaMember(nested);
   }
 
   return (
@@ -107,19 +98,14 @@ export function checkImports(
 ) {
   const dependencies: string[] = [];
 
-  const reject = (node: Node) => {
-    diagnostics.push(
-      diagnostic(
-        file,
-        source,
-        node.start,
-        "dynamic_code",
-        "Use bundled modules instead of runtime loading or code generation.",
-      ),
-    );
-  };
+  const report = moduleDiagnostics(file, source, parsed, diagnostics);
 
-  syntaxErrors(file, source, parsed, diagnostics);
+  const reject = (node: Node) =>
+    report(
+      node,
+      "dynamic_code",
+      "Use bundled modules instead of runtime loading or code generation.",
+    );
 
   const dependency = (node: Node, value: string) => {
     if (runtimeCode.modules.has(value)) {
@@ -140,13 +126,16 @@ export function checkImports(
   // Bun rewrites require() to a binding initialized from import.meta.require.
   const requires = new Set<string>();
   const bunBindings = new Set(["Bun"]);
-  new Visitor({
-    VariableDeclarator(node) {
-      if (node.id.type === "Identifier" && node.init && importMetaMember(node.init)) {
-        requires.add(node.id.name);
-      }
-    },
-  }).visit(parsed.program);
+
+  if (parsed.module.importMetas.length > 0) {
+    new Visitor({
+      VariableDeclarator(node) {
+        if (node.id.type === "Identifier" && node.init && importMetaMember(node.init)) {
+          requires.add(node.id.name);
+        }
+      },
+    }).visit(parsed.program);
+  }
 
   const call = (node: Extract<Node, { type: "CallExpression" | "NewExpression" }>) => {
     const name = finalName(node.callee) ?? "";
@@ -206,10 +195,12 @@ export function checkImports(
   return dependencies;
 }
 
+export type CheckedModules = Map<string, "dependency" | "entry">;
+
 export function checkModuleImports(
   file: string,
   diagnostics: CompilerDiagnostic[],
-  seen = new Set<string>(),
+  seen: CheckedModules,
   preloaded?: { source: string; parsed: ParseResult },
 ): Effect.Effect<void, CompilationError | AuthorDiagnostics> {
   return Effect.gen(function* () {
@@ -217,7 +208,7 @@ export function checkModuleImports(
       return;
     }
 
-    seen.add(file);
+    seen.set(file, "dependency");
 
     const source =
       preloaded?.source ?? (yield* authorSource("read source", file, () => Bun.file(file).text()));

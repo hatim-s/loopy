@@ -2,13 +2,10 @@ import { expect, test } from "bun:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { graphSchema } from "@loopy/contract";
 import { type AttemptLog, DEFAULT_MAX_OUTPUT_BYTES, isRecord } from "@loopy/core";
-import { initialState, step } from "@loopy/core/engine";
 import { loopy, sh } from "@loopy/sdk";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
-import { LocalExecutor } from "../src/executor";
 import { receiptPath } from "../src/executor/receipts";
 import { activate } from "../src/host";
 import { prepareLaunch } from "../src/os/process";
@@ -17,20 +14,22 @@ import { fixtureSecretStore } from "./fixtures/secret-store";
 import { MemorySqlStore } from "./fixtures/stores";
 import { until } from "./fixtures/wait";
 
+const echo = {
+  program: "/bin/echo",
+  args: ["ok"],
+  cwd: null,
+  env: {},
+  stdin: null,
+  timeoutMs: 1000,
+  maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES,
+};
+
 test("full inherited environment stays out of sandbox launcher arguments", async () => {
   const f = await fixture();
 
   const launch = await Effect.runPromise(
     prepareLaunch(
-      {
-        program: "/bin/echo",
-        args: ["ok"],
-        cwd: null,
-        env: { LOOPY_ENV_PROBE: "private-env-value" },
-        stdin: null,
-        timeoutMs: 1000,
-        maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES,
-      },
+      { ...echo, env: { LOOPY_ENV_PROBE: "private-env-value" } },
       { workspace: f.workspace, mode: "full", protectedHome: f.home, sensitiveEnv: {} },
     ),
   );
@@ -54,18 +53,7 @@ test("launch refuses a sandbox workspace holding the user's home and any inside 
   for (const { workspace, mode, message } of cases) {
     const launch = await Effect.runPromise(
       Effect.flip(
-        prepareLaunch(
-          {
-            program: "/bin/echo",
-            args: ["ok"],
-            cwd: null,
-            env: {},
-            stdin: null,
-            timeoutMs: 1000,
-            maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES,
-          },
-          { workspace, mode, protectedHome: f.home, sensitiveEnv: {} },
-        ),
+        prepareLaunch(echo, { workspace, mode, protectedHome: f.home, sensitiveEnv: {} }),
       ),
     );
 
@@ -81,13 +69,7 @@ test("full commands preserve the caller environment and home while sandbox comma
 
   try {
     for (const mode of ["full", "sandbox"] as const) {
-      const executor = new LocalExecutor({
-        home: f.home,
-        workspace: f.workspace,
-        mode,
-        secrets: [],
-        bundlePath: () => f.bundle,
-      });
+      const executor = f.executorFor({ mode });
 
       const result = await Effect.runPromise(
         executor.execute(
@@ -118,71 +100,42 @@ test("full commands preserve the caller environment and home while sandbox comma
   }
 });
 
-test("graph command timeout survives serialization and terminates the actual subprocess", async () => {
-  const f = await fixture();
+for (const [limit, argv, options, error] of [
+  [
+    "timeout",
+    ["/bin/sleep", "10"],
+    { timeout: 100 },
+    {
+      code: "execution",
+      message: expect.stringContaining("timed out"),
+    },
+  ],
+  [
+    "output limit",
+    ["printf", "%s", "x".repeat(1024)],
+    { maxOutputBytes: 256 },
+    {
+      code: "output_limit",
+    },
+  ],
+] as const) {
+  test(`graph ${limit} survives serialization and stops the subprocess`, async () => {
+    const f = await fixture();
+    const spec = commandSpec(argv, options);
 
-  const graph = Schema.decodeUnknownSync(graphSchema)(
-    loopy("timeout", {
-      input: {},
-      run: () => sh(["/bin/sleep", "10"], { timeout: 100 }),
-    }),
-  );
+    const result = await Effect.runPromise(
+      f.executor.execute(f.key, 1, spec, new AbortController().signal),
+    );
 
-  const dispatch = step(graph, initialState("run", {}), {
-    kind: "run_started",
-    at: "2026-10-20T00:00:00.000Z",
-  }).effects.find((effect) => effect.kind === "dispatch");
-
-  if (dispatch?.kind !== "dispatch") {
-    throw new Error("Expected command dispatch.");
-  }
-
-  const result = await Effect.runPromise(
-    f.executor.execute(f.key, 1, dispatch.spec, new AbortController().signal),
-  );
-
-  expect(result).toMatchObject({ kind: "failed", error: { code: "execution" } });
-
-  if (result.kind === "failed") {
-    expect(result.error.message).toContain("timed out");
-  }
-
-  expect(await Effect.runPromise(f.executor.lookup(f.key, 1))).toMatchObject({
-    kind: "finished",
-    result,
+    expect(result).toMatchObject({ kind: "failed", error });
+    expect(await Effect.runPromise(f.executor.lookup(f.key, 1))).toMatchObject({
+      kind: "finished",
+      result,
+    });
   });
-});
+}
 
-test("graph command capture limit survives serialization and bounds actual stdout", async () => {
-  const f = await fixture();
-
-  const graph = Schema.decodeUnknownSync(graphSchema)(
-    loopy("capture-limit", {
-      input: {},
-      run: () => sh(["printf", "%s", "x".repeat(1024)], { maxOutputBytes: 256 }),
-    }),
-  );
-
-  const dispatch = step(graph, initialState("run", {}), {
-    kind: "run_started",
-    at: "2026-10-20T00:00:00.000Z",
-  }).effects.find((effect) => effect.kind === "dispatch");
-
-  if (dispatch?.kind !== "dispatch") {
-    throw new Error("Expected command dispatch.");
-  }
-
-  expect(
-    await Effect.runPromise(
-      f.executor.execute(f.key, 1, dispatch.spec, new AbortController().signal),
-    ),
-  ).toMatchObject({
-    kind: "failed",
-    error: { code: "output_limit" },
-  });
-});
-
-test("command output is delivered while the subprocess is waiting and retained once in its receipt", async () => {
+test("literal command arguments reach live stdout and the receipt once", async () => {
   const f = await fixture();
   const controller = new AbortController();
   const published: AttemptLog[] = [];
@@ -190,10 +143,11 @@ test("command output is delivered while the subprocess is waiting and retained o
   const spec = commandSpec([
     process.execPath,
     "-e",
-    `process.stdout.write("starting\\n");
+    `process.stdout.write(process.argv[1] + "\\n");
      process.stderr.write("working\\r");
      while (!(await Bun.file("release").exists())) { await Bun.sleep(10); }
      process.stdout.write("finished\\n");`,
+    "hello ; $HOME",
   ]);
 
   const running = Effect.runPromise(
@@ -211,7 +165,7 @@ test("command output is delivered while the subprocess is waiting and retained o
     await until("both command streams before completion", () => published.length >= 2);
     expect(published).toEqual(
       expect.arrayContaining([
-        { message: "stdout", data: "starting\n" },
+        { message: "stdout", data: "hello ; $HOME\n" },
         { message: "stderr", data: "working\r" },
       ]),
     );
@@ -223,7 +177,7 @@ test("command output is delivered while the subprocess is waiting and retained o
       _tag: "Success",
       value: {
         kind: "succeeded",
-        output: { stdout: "starting\nfinished\n", stderr: "working\r", exitCode: 0 },
+        output: { stdout: "hello ; $HOME\nfinished\n", stderr: "working\r", exitCode: 0 },
         logs: published,
       },
     });
@@ -242,18 +196,13 @@ for (const mode of ["sandbox", "full"] as const) {
   test(`${mode} commands receive only declared secrets and redact stdout, stderr, errors and receipts`, async () => {
     const f = await fixture();
     const secrets = fixtureSecretStore(f.home);
-    await Effect.runPromise(secrets.set("TOKEN", 'private"with\nnewline'));
+    // A secret longer than the diagnostic tail must be masked before clipping stderr.
+    const token = `private"with\nnewline-${"private".repeat(100)}-end`;
+    await Effect.runPromise(secrets.set("TOKEN", token));
     await Effect.runPromise(secrets.set("OTHER", "undeclared"));
     await writeFile(join(f.workspace, ".env"), "OTHER=undeclared\n");
 
-    const executor = new LocalExecutor({
-      home: f.home,
-      workspace: f.workspace,
-      mode,
-      secrets: ["TOKEN"],
-      secretStore: secrets,
-      bundlePath: () => f.bundle,
-    });
+    const executor = f.executorFor({ mode, secrets: ["TOKEN"], secretStore: secrets });
 
     const spec = commandSpec([
       "/bin/sh",
@@ -295,13 +244,7 @@ for (const mode of ["sandbox", "full"] as const) {
     const f = await fixture();
     const receipt = await Effect.runPromise(receiptPath(f.home, f.key, 1));
 
-    const executor = new LocalExecutor({
-      home: f.home,
-      workspace: f.workspace,
-      mode,
-      secrets: [],
-      bundlePath: () => f.bundle,
-    });
+    const executor = f.executorFor({ mode });
 
     const spec = commandSpec([
       "/bin/sh",
@@ -324,61 +267,19 @@ for (const mode of ["sandbox", "full"] as const) {
   });
 }
 
-for (const stderr of ["", `${"x".repeat(600)}last failure`]) {
-  test("command exit errors omit empty stderr and retain its last 500 characters", async () => {
-    const f = await fixture();
-    const spec = commandSpec(["/bin/sh", "-c", 'printf %s "$1" >&2; exit 1', "probe", stderr]);
-
-    const expected = stderr
-      ? `Command exited with code 1: ${stderr.slice(-500)}. Inspect stderr and correct the command.`
-      : "Command exited with code 1. Correct the command.";
-
-    expect(
-      await Effect.runPromise(f.executor.execute(f.key, 1, spec, new AbortController().signal)),
-    ).toMatchObject({
-      kind: "failed",
-      exitCode: 1,
-      error: { code: "exit", message: expected },
-    });
-  });
-}
-
-test("literal command arguments retain shell characters without evaluation", async () => {
+test("command exit errors retain the last 500 characters of stderr", async () => {
   const f = await fixture();
+  const stderr = `${"x".repeat(600)}last failure`;
+  const spec = commandSpec(["/bin/sh", "-c", 'printf %s "$1" >&2; exit 1', "probe", stderr]);
+
   expect(
-    await Effect.runPromise(
-      f.executor.execute(
-        f.key,
-        1,
-        commandSpec(["printf", "%s", "hello ; $HOME"]),
-        new AbortController().signal,
-      ),
-    ),
-  ).toMatchObject({ kind: "succeeded", output: { stdout: "hello ; $HOME", exitCode: 0 } });
-});
-
-test("stderr secrets are redacted before the diagnostic tail is trimmed", async () => {
-  const f = await fixture();
-  const secrets = fixtureSecretStore(f.home);
-
-  await Effect.runPromise(secrets.set("TOKEN", `start-${"private".repeat(100)}-end`));
-
-  const executor = new LocalExecutor({
-    home: f.home,
-    workspace: f.workspace,
-    mode: "sandbox",
-    secrets: ["TOKEN"],
-    secretStore: secrets,
-    bundlePath: () => f.bundle,
-  });
-
-  const spec = commandSpec(["/bin/sh", "-c", 'printf %s "$TOKEN" >&2; exit 2']);
-  expect(
-    await Effect.runPromise(executor.execute(f.key, 1, spec, new AbortController().signal)),
+    await Effect.runPromise(f.executor.execute(f.key, 1, spec, new AbortController().signal)),
   ).toMatchObject({
     kind: "failed",
+    exitCode: 1,
     error: {
-      message: "Command exited with code 2: [redacted]. Inspect stderr and correct the command.",
+      code: "exit",
+      message: `Command exited with code 1: ${stderr.slice(-500)}. Inspect stderr and correct the command.`,
     },
   });
 });
@@ -392,10 +293,6 @@ for (const accepted of [false, true]) {
     );
     const spec = commandSpec(["/bin/sh", "-c", "exit 2"]);
 
-    if (spec.kind !== "command") {
-      throw new Error("Expected command spec");
-    }
-
     spec.okExitCodes = accepted ? [0, 2] : [0];
     spec.parse = { bundleHash: "a".repeat(64), timeoutMs: 5000 };
 
@@ -406,7 +303,11 @@ for (const accepted of [false, true]) {
     expect(result).toMatchObject(
       accepted
         ? { kind: "succeeded", output: { parsedExit: 2 } }
-        : { kind: "failed", error: { code: "exit" }, exitCode: 2 },
+        : {
+            kind: "failed",
+            error: { code: "exit", message: "Command exited with code 2. Correct the command." },
+            exitCode: 2,
+          },
     );
   });
 }

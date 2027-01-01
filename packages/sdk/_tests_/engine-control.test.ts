@@ -6,6 +6,7 @@ import {
   complete,
   dispatches,
   failed,
+  onlyDispatch,
   start,
 } from "../../core/_tests_/fixtures/engine-control";
 import {
@@ -95,12 +96,8 @@ test("nested maps persist ordered scopes and reconstruct item/index and ancestor
   let result = start(graph, { outer: ["a", "b"], inner: ["x", "y"] });
 
   for (const text of ["0:a/0:x", "0:a/1:y", "1:b/0:x", "1:b/1:y"]) {
-    const dispatch = dispatches(result.effects)[0];
-    expect(dispatch?.spec).toMatchObject({ argv: [text] });
-
-    if (!dispatch) {
-      throw new Error("Missing map dispatch");
-    }
+    const dispatch = onlyDispatch(result);
+    expect(dispatch.spec).toMatchObject({ argv: [text] });
 
     expect(dispatch.executionKey.scope).toHaveLength(2);
 
@@ -191,11 +188,7 @@ test("map bounds concurrency, fences scoped retries and collects failures in inp
   const retry = failed(graph, first.state, b.executionKey);
   expect(dispatches(retry.effects)).toHaveLength(0);
   const doneA = complete(graph, retry.state, a.executionKey, "a");
-  const c = dispatches(doneA.effects)[0];
-
-  if (!c) {
-    throw new Error("Missing replacement map dispatch");
-  }
+  const c = onlyDispatch(doneA);
 
   expect(c.spec).toMatchObject({ argv: ["c"] });
   const doneC = complete(graph, doneA.state, c.executionKey, "c");
@@ -291,19 +284,11 @@ test("finally persists cleanup once and rescue retains failed child diagnostics"
   });
 
   const first = start(graph);
-  const body = dispatches(first.effects)[0];
-
-  if (!body) {
-    throw new Error("Missing body dispatch");
-  }
+  const body = onlyDispatch(first);
 
   const failure = failed(graph, first.state, body.executionKey);
-  const cleanup = dispatches(failure.effects)[0];
-  expect(cleanup?.spec).toMatchObject({ argv: ["cleanup"] });
-
-  if (!cleanup) {
-    throw new Error("Missing cleanup dispatch");
-  }
+  const cleanup = onlyDispatch(failure);
+  expect(cleanup.spec).toMatchObject({ argv: ["cleanup"] });
 
   const resumed = step(graph, initialState("run", {}, failure.state.nodeRuns), {
     kind: "run_started",
@@ -433,10 +418,10 @@ test("command argv expands string arrays while preserving spaces within each arg
     run: ({ input }) => sh(["import", input.get("paths"), "--last"]),
   });
 
-  expect(dispatches(start(graph, { paths: ["a b", "c,d", ""] }).effects)[0]?.spec).toMatchObject({
+  expect(onlyDispatch(start(graph, { paths: ["a b", "c,d", ""] })).spec).toMatchObject({
     argv: ["import", "a b", "c,d", "", "--last"],
   });
-  expect(dispatches(start(graph, { paths: [] }).effects)[0]?.spec).toMatchObject({
+  expect(onlyDispatch(start(graph, { paths: [] })).spec).toMatchObject({
     argv: ["import", "--last"],
   });
   expect(start(graph, { paths: ["a", 2] }).state.phase).toMatchObject({

@@ -6,13 +6,13 @@ import type { CompletionQuery } from "./analyze";
 import { inputValueCandidates, runFlagCandidates, slugCandidates } from "./candidates";
 import type { CompletionCandidate } from "./scripts";
 
-const fetchLoopies = (context: Context) =>
-  requestIfRunning(context, routes.loopies, { query: { workspace: context.cwd } }).pipe(
+const fetchCatalog = (context: Context) =>
+  requestIfRunning(context, routes.catalog, { query: { workspace: context.cwd } }).pipe(
     Effect.catch(() => Effect.succeed(null)),
   );
 
-const fetchGraph = (context: Context, slug: string) =>
-  requestIfRunning(context, routes.graph, {
+const fetchDefinition = (context: Context, slug: string) =>
+  requestIfRunning(context, routes.definition, {
     params: { slug },
     query: { workspace: context.cwd },
   }).pipe(Effect.catch(() => Effect.succeed(null)));
@@ -37,14 +37,14 @@ export const executeCompletionQuery = Effect.fn(function* (
         ).pipe(Effect.catch(() => Effect.succeed(undefined)));
 
   if (query.kind === "slugs") {
-    const loopies = target ? yield* fetchLoopies(target) : null;
+    const loopies = target ? yield* fetchCatalog(target) : null;
 
     return loopies ? slugCandidates(loopies, query.prefix) : [];
   }
 
-  const response = target ? yield* fetchGraph(target, query.slug) : null;
+  const response = target ? yield* fetchDefinition(target, query.slug) : null;
 
   return query.kind === "run-flags"
-    ? runFlagCandidates({ ...query, inputSpec: response?.graph.input })
-    : inputValueCandidates({ ...query, inputSpec: response?.graph.input });
+    ? runFlagCandidates(query, response?.input)
+    : inputValueCandidates(query, response?.input);
 });

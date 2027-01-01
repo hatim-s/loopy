@@ -1,7 +1,7 @@
 import type { Graph, InputValidation } from "./graph";
 import { elementType, type FieldType, type RecordSpec } from "./graph/values";
 import type { Json } from "./json";
-import { matchesRecordSpec, type RecordField, recordField, recordFields } from "./record-spec";
+import { isFieldValue, type RecordField, recordField, recordFields } from "./record-spec";
 import { isRecord } from "./validation";
 
 // A decoded validation must also agree with the record fields it constrains.
@@ -35,14 +35,6 @@ const FIELD_EXPECTATIONS = {
   "json[]": "an array",
 } satisfies Record<FieldType, string>;
 
-function unknownInput(input: Record<string, Json>, known: readonly string[]) {
-  const unknown = Object.keys(input).find((key) => !known.includes(key));
-
-  return unknown === undefined
-    ? null
-    : `Unknown input '${unknown}'. Expected inputs: ${known.join(", ") || "none"}.`;
-}
-
 function fieldIssue(input: Record<string, Json>, { key, optional, kind }: RecordField) {
   const value = Object.hasOwn(input, key) ? input[key] : undefined;
 
@@ -52,9 +44,7 @@ function fieldIssue(input: Record<string, Json>, { key, optional, kind }: Record
       : `Missing required input '${key}', which must be ${FIELD_EXPECTATIONS[kind]}.`;
   }
 
-  return matchesRecordSpec({ value }, { value: kind })
-    ? null
-    : `Input '${key}' must be ${FIELD_EXPECTATIONS[kind]}.`;
+  return isFieldValue(kind, value) ? null : `Input '${key}' must be ${FIELD_EXPECTATIONS[kind]}.`;
 }
 
 function minimumIssue(input: Record<string, Json>, key: string, minimum: number) {
@@ -65,32 +55,6 @@ function minimumIssue(input: Record<string, Json>, key: string, minimum: number)
   }
 
   return `Input '${key}' needs at least ${minimum} ${minimum === 1 ? "item" : "items"}.`;
-}
-
-/** Names the first input field that fails, so a caller can fix it without reading the graph. */
-function inputIssue(
-  input: Record<string, Json>,
-  spec: RecordSpec,
-  validation: InputValidation | undefined,
-): string | null {
-  const fields = recordFields(spec);
-
-  const unknown =
-    (validation?.unknownKeys ?? "reject") === "reject"
-      ? unknownInput(
-          input,
-          fields.map(({ key }) => key),
-        )
-      : null;
-
-  return (
-    unknown ??
-    fields.map((field) => fieldIssue(input, field)).find((issue) => issue !== null) ??
-    Object.entries(validation?.minItems ?? {})
-      .map(([key, minimum]) => minimumIssue(input, key, minimum))
-      .find((issue) => issue !== null) ??
-    null
-  );
 }
 
 export function validateGraphInput(graph: Pick<Graph, "input" | "inputValidation">, input: Json) {
@@ -104,21 +68,43 @@ export function validateGraphInput(graph: Pick<Graph, "input" | "inputValidation
     return { ok: false as const, error: "Graph input requires a record schema and an object." };
   }
 
-  const issue = inputIssue(input, spec, graph.inputValidation);
+  const policy = graph.inputValidation?.unknownKeys ?? "reject";
+  const fields = recordFields(spec);
+  const keys = fields.map(({ key }) => key);
+  const known = new Set(keys);
 
-  if (issue !== null) {
-    return { ok: false as const, error: issue };
+  if (policy === "reject") {
+    const unknown = Object.keys(input).find((key) => !known.has(key));
+
+    if (unknown !== undefined) {
+      return {
+        ok: false as const,
+        error: `Unknown input '${unknown}'. Expected inputs: ${keys.join(", ") || "none"}.`,
+      };
+    }
   }
 
-  const fields = recordFields(spec);
+  for (const field of fields) {
+    const error = fieldIssue(input, field);
+
+    if (error !== null) {
+      return { ok: false as const, error };
+    }
+  }
+
+  for (const [key, minimum] of Object.entries(graph.inputValidation?.minItems ?? {})) {
+    const error = minimumIssue(input, key, minimum);
+
+    if (error !== null) {
+      return { ok: false as const, error };
+    }
+  }
 
   return {
     ok: true as const,
     value:
-      graph.inputValidation?.unknownKeys === "strip"
-        ? Object.fromEntries(
-            Object.entries(input).filter(([key]) => fields.some((field) => field.key === key)),
-          )
+      policy === "strip"
+        ? Object.fromEntries(Object.entries(input).filter(([key]) => known.has(key)))
         : input,
   };
 }

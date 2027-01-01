@@ -1,19 +1,34 @@
-import { expect, test } from "bun:test";
-import type { Executor } from "@loopy/core";
+import { expect, spyOn, test } from "bun:test";
+import type { ExecutionKey, Executor } from "@loopy/core";
 import { loopy, sh } from "@loopy/sdk";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
-import { makeDaemon } from "../src/host";
-import { countPasses, nextPass } from "./fixtures/service-runtime";
+import { countPasses, daemonFor, nextPass } from "./fixtures/service-runtime";
 import { MemorySqlStore } from "./fixtures/stores";
 import { eventually } from "./fixtures/wait";
 
-test("six runs respect concurrency two while the loop keeps polling", async () => {
+const graph = loopy("test", { input: {}, run: () => sh(["printf", "done"]) });
+
+const completed = {
+  kind: "succeeded" as const,
+  output: { stdout: "done", stderr: "", exitCode: 0 },
+  logs: [],
+};
+
+test("a full daemon skips backlog reads and admits six runs two at a time", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const store = new MemorySqlStore();
         const passes = countPasses(store);
+        const backlog = spyOn(store, "dueRuns");
+        const wakeAt = spyOn(store, "nextWakeAt");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            backlog.mockRestore();
+            wakeAt.mockRestore();
+          }),
+        );
         const entered = yield* Deferred.make<void>();
         const gate = yield* Deferred.make<void>();
         const active = new Set<string>();
@@ -22,35 +37,26 @@ test("six runs respect concurrency two while the loop keeps polling", async () =
 
         const executor: Executor = {
           lookup: () => Effect.succeed({ kind: "none" }),
-          execute: (key) =>
-            Effect.gen(function* () {
-              active.add(key.runId);
-              calls.push(key.runId);
-              peak = Math.max(peak, active.size);
+          execute: Effect.fnUntraced(function* (key: ExecutionKey) {
+            active.add(key.runId);
+            calls.push(key.runId);
+            peak = Math.max(peak, active.size);
 
-              if (active.size === 2) {
-                yield* Deferred.succeed(entered, undefined);
-              }
+            if (active.size === 2) {
+              yield* Deferred.succeed(entered, undefined);
+            }
 
-              yield* Deferred.await(gate);
-              expect((yield* store.getRun(key.runId))?.owner).toBeDefined();
-              active.delete(key.runId);
+            yield* Deferred.await(gate);
+            expect((yield* store.getRun(key.runId))?.owner).toBeDefined();
+            active.delete(key.runId);
 
-              return {
-                kind: "succeeded" as const,
-                output: { stdout: "done", stderr: "", exitCode: 0 },
-                logs: [],
-              };
-            }).pipe(Effect.orDie),
+            return completed;
+          }, Effect.orDie),
         };
 
-        const graph = loopy("test", { input: {}, run: () => sh(["printf", "done"]) });
-
-        const daemon = yield* makeDaemon({
-          store,
+        const daemon = yield* daemonFor(store, graph, {
           concurrency: 2,
-          prepare: () => Effect.succeed({ graph, executor }),
-          definitionFor: () => Effect.succeed({ revision: "bundle", graph }),
+          executor,
         });
 
         for (let i = 0; i < 6; i++) {
@@ -59,8 +65,9 @@ test("six runs respect concurrency two while the loop keeps polling", async () =
 
         yield* Effect.forkScoped(daemon.run);
         yield* Deferred.await(entered);
-        // Full passes while both slots are held must not admit a third run.
         yield* nextPass(daemon, passes);
+        expect(backlog).toHaveBeenCalledTimes(1);
+        expect(wakeAt).not.toHaveBeenCalled();
         expect(peak).toBe(2);
         yield* Deferred.succeed(gate, undefined);
         yield* eventually(
@@ -89,35 +96,27 @@ test.each(["explicit stop", "scope close"])("%s drains owned work", async (shutd
 
         const executor: Executor = {
           lookup: () => Effect.succeed({ kind: "none" }),
-          execute: (...[, , , signal]) =>
-            Effect.gen(function* () {
-              const abort = () => {
-                aborted = true;
-              };
+          execute: Effect.fnUntraced(function* (
+            ...[, , , signal]: Parameters<Executor["execute"]>
+          ) {
+            const abort = () => {
+              aborted = true;
+            };
 
-              signal.addEventListener("abort", abort, { once: true });
-              yield* Deferred.succeed(entered, undefined);
-              yield* Deferred.await(gate);
-              // Successful attempt scope closure aborts this signal after the worker has finished.
-              signal.removeEventListener("abort", abort);
+            signal.addEventListener("abort", abort, { once: true });
+            yield* Deferred.succeed(entered, undefined);
+            yield* Deferred.await(gate);
+            // Successful attempt scope closure aborts this signal after the worker has finished.
+            signal.removeEventListener("abort", abort);
 
-              return {
-                kind: "succeeded" as const,
-                output: { stdout: "done", stderr: "", exitCode: 0 },
-                logs: [],
-              };
-            }),
+            return completed;
+          }),
         };
-
-        const graph = loopy("test", { input: {}, run: () => sh(["printf", "done"]) });
 
         const scope = yield* Scope.fork(yield* Effect.scope);
 
-        const daemon = yield* makeDaemon({
-          store,
-          concurrency: 1,
-          prepare: () => Effect.succeed({ graph, executor }),
-          definitionFor: () => Effect.succeed({ revision: "bundle", graph }),
+        const daemon = yield* daemonFor(store, graph, {
+          executor,
         }).pipe(Effect.provideService(Scope.Scope, scope));
 
         yield* store.createRun(newRun());

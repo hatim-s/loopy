@@ -1,32 +1,24 @@
 import { errorMessage } from "../errors";
+import type { ExecutionError } from "../executor";
 import type { Graph } from "../graph";
-import { nodeRunBase } from "../graph/node-run";
-import { isExecutable } from "../graph/nodes";
+import { type NodeRun, nodeRunBase } from "../graph/node-run";
+import { type ExecutableNode, isExecutable } from "../graph/nodes";
+import type { Json } from "../json";
 import { checkOutSchema } from "../record-spec";
+import type { EngineEffect } from "./effects";
 import { outputError } from "./failure";
-import { addMs, findNodeRun, finish, type Transition, turnState, write } from "./node-run";
+import { addMs, finish, indexRuns, type Transition, write } from "./node-run";
 import { resolve } from "./resolve";
 import { retryDelayMs, shouldRetry } from "./retry";
 import { type EngineEvent, type EngineState, nextDeadline, type Sample } from "./state";
 import { sequence } from "./traversal";
 
 function completion(
-  graph: Graph,
+  node: ExecutableNode,
+  previous: Extract<NodeRun, { status: "running" }>,
   transition: Transition,
   event: Extract<EngineEvent, { kind: "execution_completed" | "execution_failed" }>,
 ) {
-  const previous = findNodeRun(transition.state, event.executionKey);
-
-  if (previous?.status !== "running" || previous.attempt !== event.attempt) {
-    return false;
-  }
-
-  const node = graph.nodes.find((node) => node.id === previous.key.nodeId);
-
-  if (!node || !isExecutable(node)) {
-    return false;
-  }
-
   const logs = event.kind === "execution_completed" ? event.result.logs : event.logs;
 
   for (const [index, log] of logs.entries()) {
@@ -40,70 +32,41 @@ function completion(
     });
   }
 
-  const issue =
-    event.kind === "execution_completed" ? checkOutSchema(event.result.output, node.out) : null;
-
-  const error = event.kind === "execution_failed" ? event.error : issue && outputError(issue);
-
   const settled = { ...nodeRunBase(previous), endedAt: event.at, receipt: "finished" as const };
+  let error: ExecutionError;
+
+  if (event.kind === "execution_completed") {
+    const issue = checkOutSchema(event.result.output, node.out);
+
+    if (!issue) {
+      write(transition, { ...settled, status: "succeeded", output: event.result.output });
+
+      return;
+    }
+
+    error = outputError(issue);
+  } else {
+    error = event.error;
+  }
 
   // A cancelled attempt never retries. One that never started records no error.
-  if (error && previous.cancelRequested) {
+  if (previous.cancelRequested) {
     write(
       transition,
       error.code === "cancelled"
         ? { ...settled, status: "cancelled" }
         : { ...settled, status: "cancelled", error },
     );
-  } else if (error) {
-    if (previous.attempt < previous.maxAttempts && shouldRetry(error, node.retry)) {
-      write(transition, {
-        ...settled,
-        status: "retrying",
-        error,
-        nextRetryAt: addMs(event.at, retryDelayMs(previous.attempt)),
-      });
-    } else {
-      write(transition, { ...settled, status: "failed", error });
-    }
-  } else if (event.kind === "execution_completed") {
-    write(transition, { ...settled, status: "succeeded", output: event.result.output });
-  }
-
-  return true;
-}
-
-function sampled(
-  graph: Graph,
-  transition: Transition,
-  event: Extract<EngineEvent, { kind: "value_sampled" }>,
-) {
-  const previous = findNodeRun(transition.state, event.executionKey);
-
-  const node = graph.nodes.find((node) => node.id === previous?.key.nodeId);
-
-  if (previous?.status !== "running" || node?.kind !== event.sample.valueKind) {
-    return false;
-  }
-
-  // Hosts supply samples through the public reducer, so a value outside its kind's range fails.
-  if (validSample(event.sample)) {
+  } else if (previous.attempt < previous.maxAttempts && shouldRetry(error, node.retry)) {
     write(transition, {
-      ...nodeRunBase(previous),
-      status: "succeeded",
-      output: event.sample.value,
-      endedAt: event.at,
+      ...settled,
+      status: "retrying",
+      error,
+      nextRetryAt: addMs(event.at, retryDelayMs(previous.attempt)),
     });
   } else {
-    write(transition, {
-      ...nodeRunBase(previous),
-      status: "failed",
-      endedAt: event.at,
-      error: { code: "validation", message: `Invalid ${node.kind} sample.` },
-    });
+    write(transition, { ...settled, status: "failed", error });
   }
-
-  return true;
 }
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -116,53 +79,84 @@ function validSample(sample: Sample): boolean {
 
 // A retrying or rate-limited node keeps the run leased until its retry is due.
 function suspend(transition: Transition) {
-  if (transition.effects.some((effect) => effect.kind === "dispatch" || effect.kind === "sample")) {
-    return;
-  }
+  const { nodeRuns } = transition.state;
+  let waiting = false;
 
-  if (
-    transition.state.nodeRuns.some(
-      (run) =>
-        run.status === "running" || run.status === "retrying" || run.status === "rate_limited",
-    )
-  ) {
-    return;
-  }
-
-  if (
-    !transition.state.nodeRuns.some((run) => run.status === "waiting" || run.status === "sleeping")
-  ) {
-    return;
-  }
-
-  transition.effects.push({ kind: "suspend_run", wakeAt: nextDeadline(transition.state.nodeRuns) });
-}
-
-function settle(graph: Graph, transition: Transition, event: EngineEvent): boolean {
-  switch (event.kind) {
-    case "rate_limited": {
-      const previous = findNodeRun(transition.state, event.executionKey);
-
-      if (previous?.status === "running" && previous.attempt === event.attempt) {
-        write(transition, {
-          ...nodeRunBase(previous),
-          status: "rate_limited",
-          nextRetryAt: event.retryAt,
-        });
-      }
-
-      // A cancelling run cancels the node in this turn instead of waiting for its retry.
-      return transition.state.cancelling;
+  for (const run of nodeRuns) {
+    if (run.status === "running" || run.status === "retrying" || run.status === "rate_limited") {
+      return;
     }
 
-    case "execution_completed":
-    case "execution_failed":
-      return completion(graph, transition, event);
-    case "value_sampled":
-      return sampled(graph, transition, event);
-    default:
-      return true;
+    waiting ||= run.status === "waiting" || run.status === "sleeping";
   }
+
+  if (waiting) {
+    transition.effects.push({ kind: "suspend_run", wakeAt: nextDeadline(nodeRuns) });
+  }
+}
+
+function settle(
+  index: ReturnType<typeof indexGraph>,
+  transition: Transition,
+  event: EngineEvent,
+): boolean {
+  if (!("executionKey" in event)) {
+    return true;
+  }
+
+  const previous = transition.runs.find(event.executionKey);
+
+  if (event.kind === "rate_limited") {
+    if (previous?.status === "running" && previous.attempt === event.attempt) {
+      write(transition, {
+        ...nodeRunBase(previous),
+        status: "rate_limited",
+        nextRetryAt: event.retryAt,
+      });
+    }
+
+    // A cancelling run cancels the node in this turn instead of waiting for its retry.
+    return transition.state.cancelling;
+  }
+
+  if (previous?.status !== "running") {
+    return false;
+  }
+
+  const node = index.nodes.get(previous.key.nodeId);
+
+  if (event.kind === "value_sampled") {
+    if (node?.kind !== event.sample.valueKind) {
+      return false;
+    }
+
+    const base = { ...nodeRunBase(previous), endedAt: event.at };
+
+    write(
+      transition,
+      validSample(event.sample)
+        ? { ...base, status: "succeeded", output: event.sample.value }
+        : {
+            ...base,
+            status: "failed",
+            error: { code: "validation", message: `Invalid ${node.kind} sample.` },
+          },
+    );
+
+    return true;
+  }
+
+  if (previous.attempt !== event.attempt || !node || !isExecutable(node)) {
+    return false;
+  }
+
+  completion(node, previous, transition, event);
+
+  return true;
+}
+
+function indexGraph(graph: Graph) {
+  return { graph, nodes: new Map(graph.nodes.map((node) => [node.id, node])) };
 }
 
 export function step(graph: Graph, state: EngineState, event: EngineEvent) {
@@ -170,40 +164,34 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent) {
     return { state, effects: [], settledEffectCount: 0 };
   }
 
-  const transition: Transition = { state: turnState(state), effects: [] };
+  // Writes replace records as units and never mutate an older snapshot.
+  const next = { ...state, nodeRuns: state.nodeRuns.slice() };
+  const effects: EngineEffect[] = [];
+  const transition = { state: next, effects, runs: indexRuns(next) };
   let settledEffectCount = 0;
-
-  function snapshot() {
-    const { nodeRuns, phase, cancelling } = transition.state;
-
-    return {
-      state: { ...state, nodeRuns, phase, cancelling },
-      effects: transition.effects,
-      settledEffectCount,
-    };
-  }
-
-  if (event.kind === "cancel_requested") {
-    transition.state.cancelling = true;
-  }
+  next.cancelling ||= event.kind === "cancel_requested";
 
   try {
-    const advance = settle(graph, transition, event);
-    settledEffectCount = transition.effects.length;
+    const indexed = indexGraph(graph);
+    const advance = settle(indexed, transition, event);
+    settledEffectCount = effects.length;
 
     if (!advance) {
-      return snapshot();
+      return { state: next, effects, settledEffectCount };
     }
+
+    const context = { runs: transition.runs, scope: [], bindings: new Map<string, Json>() };
 
     const result = sequence(
       {
-        graph: { graph, nodes: new Map(graph.nodes.map((node) => [node.id, node])) },
+        graph: indexed,
         transition,
         at: event.at,
         rehydrate: event.kind === "run_started",
         cancelling: transition.state.cancelling,
       },
       graph.entry,
+      context,
     );
 
     switch (result.kind) {
@@ -212,7 +200,7 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent) {
           transition,
           {
             status: "succeeded",
-            output: graph.outputs === null ? null : resolve(graph.outputs, transition.state),
+            output: graph.outputs === null ? null : resolve(graph.outputs, context),
           },
           event.at,
         );
@@ -235,5 +223,5 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent) {
     finish(transition, { status: "failed", error: errorMessage(cause) }, event.at);
   }
 
-  return snapshot();
+  return { state: next, effects, settledEffectCount };
 }

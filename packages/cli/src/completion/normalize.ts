@@ -1,18 +1,10 @@
 import type { CompletionShell } from "./scripts";
 
-export type InlineStyle = "plain" | "full" | "after-equals" | "on-equals";
-
-type InlineEquals = {
-  readonly option: string;
-  readonly style: Exclude<InlineStyle, "plain">;
-  readonly valuePrefix: string;
-};
-
-type NormalizedLine = {
-  readonly before: readonly string[];
-  readonly current: string;
-  readonly after: readonly string[];
-  readonly inlineEquals: InlineEquals | undefined;
+export type ValueWord = {
+  readonly name: string;
+  readonly prefix: string;
+  // The shell may replace the whole flag, just "=" and the value, or the value alone.
+  readonly wordPrefix: string;
 };
 
 function isFlagWithoutEquals(token: string): boolean {
@@ -52,11 +44,7 @@ function dequoteBashWord(word: string): string {
  * Splits words around the active cursor and recombines `--flag = value` sequences produced
  * when bash keeps `=` in COMP_WORDBREAKS.
  */
-export function normalizeLine(
-  shell: CompletionShell,
-  words: readonly string[],
-  cword: number,
-): NormalizedLine | undefined {
+export function normalizeLine(shell: CompletionShell, words: readonly string[], cword: number) {
   if (cword <= 0) {
     return undefined;
   }
@@ -64,37 +52,27 @@ export function normalizeLine(
   const bash = shell === "bash";
   const args = bash ? words.slice(1).map(dequoteBashWord) : words.slice(1);
   const cursor = cword - 1;
-  const rawCurrent = args[cursor] ?? "";
+  const current = args[cursor] ?? "";
   const before = bash ? collapseSplitEquals(args.slice(0, cursor)) : args.slice(0, cursor);
   const after = bash ? collapseSplitEquals(args.slice(cursor + 1)) : args.slice(cursor + 1);
-  let inlineEquals: InlineEquals | undefined;
+  const previous = before.at(-1) ?? "";
+  const flag = before.at(-2) ?? "";
+  const equals = current.indexOf("=");
+  let inline: ValueWord | undefined;
 
-  if (bash && before.at(-1) === "=" && isFlagWithoutEquals(before.at(-2) ?? "")) {
+  if (bash && previous === "=" && isFlagWithoutEquals(flag)) {
+    before.splice(-2);
+    inline = { name: flag.slice(2), prefix: current, wordPrefix: "" };
+  } else if (bash && current === "=" && isFlagWithoutEquals(previous)) {
     before.pop();
-    const option = before.pop();
-
-    if (option) {
-      inlineEquals = { option, style: "after-equals", valuePrefix: rawCurrent };
-    }
+    inline = { name: previous.slice(2), prefix: "", wordPrefix: "=" };
+  } else if (equals > 2 && current.startsWith("--")) {
+    inline = {
+      name: current.slice(2, equals),
+      prefix: current.slice(equals + 1),
+      wordPrefix: current.slice(0, equals + 1),
+    };
   }
 
-  if (!inlineEquals && bash && rawCurrent === "=") {
-    const previous = before.at(-1);
-
-    if (previous && isFlagWithoutEquals(previous)) {
-      before.pop();
-      inlineEquals = { option: previous, style: "on-equals", valuePrefix: "" };
-    }
-  }
-
-  if (!inlineEquals && rawCurrent.startsWith("--") && rawCurrent.includes("=")) {
-    const equals = rawCurrent.indexOf("=");
-    const option = rawCurrent.slice(0, equals);
-
-    if (option.length > 2) {
-      inlineEquals = { option, style: "full", valuePrefix: rawCurrent.slice(equals + 1) };
-    }
-  }
-
-  return { before, current: rawCurrent, after, inlineEquals };
+  return { before, current, after, inline };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 /**
  * A page's node selection lives in its `node` search param. Escape clears it unless an inner
@@ -8,11 +8,13 @@ export function useNodeSelection(
   selected: string | null,
   setNode: (id: string | undefined) => void,
 ) {
-  const onClear = useRef(setNode);
-  onClear.current = setNode;
+  const update = useRef(setNode);
+  useLayoutEffect(() => {
+    update.current = setNode;
+  }, [setNode]);
   const active = selected !== null;
 
-  const select = (id: string | null) => setNode(id ?? undefined);
+  const select = useCallback((id: string | null) => update.current(id ?? undefined), []);
 
   useEffect(() => {
     if (!active) {
@@ -21,14 +23,14 @@ export function useNodeSelection(
 
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
-        onClear.current(undefined);
+        select(null);
       }
     };
 
     document.addEventListener("keydown", onKey);
 
     return () => document.removeEventListener("keydown", onKey);
-  }, [active]);
+  }, [active, select]);
 
   return select;
 }

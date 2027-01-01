@@ -10,7 +10,8 @@ import {
 } from "@xyflow/react";
 import { memo, useCallback, useId, useMemo, useState } from "react";
 import type { GraphModel } from "../../lib/graph";
-import { FIT_PADDING, type GraphLayout, nodeSize } from "../../lib/graph-layout";
+import { focusNodes } from "../../lib/graph-focus";
+import { FIT_PADDING, type GraphLayout, layoutGraph, nodeSize } from "../../lib/graph-layout";
 import { GraphMinimap, ViewControls } from "./controls";
 import { type FlowEdge, TrackEdge } from "./edge";
 import { type FrameNode, GraphFrame } from "./frame";
@@ -106,9 +107,7 @@ function frameNodes(model: GraphModel, layout: GraphLayout): FrameNode[] {
 
 type GraphCanvasProps = {
   model: GraphModel;
-  /** Laid out from the graph alone, so live status updates never move a node. */
-  layout: GraphLayout;
-  focus: string[];
+  entry: string;
   selected: string | null;
   onSelect: (id: string | null) => void;
   pane: { width: number; height: number };
@@ -118,12 +117,13 @@ type GraphCanvasProps = {
  * Memoized so the inspector's one-second clock does not redraw every node. Mount it once per
  * revision: `fitView` frames the graph only on mount, so live updates keep the user's pan.
  */
-export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
-  const { model, layout, focus, selected, onSelect, pane } = props;
+export default memo(function GraphCanvas(props: GraphCanvasProps) {
+  const { model, entry, selected, onSelect, pane } = props;
 
   const help = useId();
   // Decided once on mount, so live updates and panel toggles never move the user's view.
-  const [initial] = useState(() => firstView(layout, focus, pane));
+  const [layout] = useState(() => layoutGraph(model));
+  const [initial] = useState(() => firstView(layout, focusNodes(model, entry), pane));
   const [minimap, setMinimap] = useState(model.nodes.length >= MINIMAP_FROM);
 
   const nodes = useMemo(

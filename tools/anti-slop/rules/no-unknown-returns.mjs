@@ -1,7 +1,6 @@
-import {
-  createTypeAliasEnvironment,
-  resolvedTypeMatches
-} from "../shared/type-alias-resolution.mjs";
+import { sourceBindings } from "../shared/scope.mjs";
+import { functionVisitors } from "../shared/function-parameters.mjs";
+import { resolvedTypeMatches } from "../shared/type-alias-resolution.mjs";
 export const noUnknownReturnsRule = {
   meta: {
     type: "problem",
@@ -13,22 +12,12 @@ export const noUnknownReturnsRule = {
     }
   },
   create(context) {
-    let environment = null;
-    const resolvesToUnknown = (type) => environment !== null && resolvedTypeMatches(type, environment, (resolved, matches) => {
-      if (resolved.type === "TSUnknownKeyword")
-        return true;
-      if (resolved.type === "TSParenthesizedType") {
-        return matches(resolved.typeAnnotation);
-      }
-      if (resolved.type === "TSUnionType")
-        return resolved.types.some(matches);
-      if (resolved.type !== "TSTypeReference" || resolved.typeName.type !== "Identifier" || resolved.typeName.name !== "Promise" && resolved.typeName.name !== "PromiseLike") {
-        return false;
-      }
-      const value = resolved.typeArguments?.params[0];
-      return value !== undefined && matches(value);
-    });
+    const environment = sourceBindings(context.sourceCode);
     const checkReturnType = (node) => {
+      const returnType = node.returnType?.typeAnnotation;
+      if (!returnType) {
+        return;
+      }
       // Generic constraints bound inference without exposing unknown as the function result.
       for (let parent = node.parent; parent; parent = parent.parent) {
         if (parent.type === "TSTypeParameter") {
@@ -38,27 +27,10 @@ export const noUnknownReturnsRule = {
           break;
         }
       }
-      const annotation = node.returnType;
-      if (annotation === null || annotation === undefined)
-        return;
-      if (!resolvesToUnknown(annotation.typeAnnotation))
-        return;
-      context.report({ node: annotation.typeAnnotation, messageId: "unknownReturn" });
+      if (resolvedTypeMatches(returnType, environment, "TSUnknownKeyword", ["Promise", "PromiseLike"])) {
+        context.report({ node: returnType, messageId: "unknownReturn" });
+      }
     };
-    return {
-      Program(node) {
-        environment = createTypeAliasEnvironment(node, context.sourceCode.visitorKeys);
-      },
-      ArrowFunctionExpression: checkReturnType,
-      FunctionDeclaration: checkReturnType,
-      FunctionExpression: checkReturnType,
-      TSCallSignatureDeclaration: checkReturnType,
-      TSConstructSignatureDeclaration: checkReturnType,
-      TSConstructorType: checkReturnType,
-      TSDeclareFunction: checkReturnType,
-      TSEmptyBodyFunctionExpression: checkReturnType,
-      TSFunctionType: checkReturnType,
-      TSMethodSignature: checkReturnType
-    };
+    return functionVisitors(checkReturnType);
   }
 };

@@ -1,20 +1,13 @@
 import { nodeDetailEvent, type routes, serverEvent } from "@loopy/contract";
-import type { Schema } from "effect";
-import { Effect } from "effect";
-import type { ServiceContext } from "./context";
+import { Effect, type Schema } from "effect";
+import { required, type ServiceContext } from "./context";
 import { requireDefinition } from "./definition";
-import { ServiceError } from "./error";
 import type { RunViews } from "./run-views";
 
 type Query<K extends keyof typeof routes> = Schema.Schema.Type<(typeof routes)[K]["query"]>;
 
 export function makeRunQueries(context: ServiceContext, runViews: RunViews) {
   const { store, requireRun, requireRunReference } = context;
-
-  const present = <A, E>(lookup: Effect.Effect<A | undefined, E>) =>
-    Effect.flatMap(lookup, (value) =>
-      value === undefined ? Effect.fail(new ServiceError("not_found")) : Effect.succeed(value),
-    );
 
   const runPayload = Effect.fn("queries.runPayload")(function* (id: string) {
     const run = yield* requireRun(id);
@@ -24,47 +17,8 @@ export function makeRunQueries(context: ServiceContext, runViews: RunViews) {
       : { input: run.input };
   });
 
-  const logs = Effect.fn("queries.logs")(function* (id: string, query: Query<"logs">) {
-    yield* requireRun(id);
-
-    return yield* store.getLogs(id, query.after, query.limit);
-  });
-
-  const executions = Effect.fn("queries.executions")(function* (
-    id: string,
-    query: Query<"executions">,
-  ) {
-    yield* requireRunReference(id);
-
-    return yield* store.nodePage(id, query);
-  });
-
-  const scopes = Effect.fn("queries.scopes")(function* (id: string, query: Query<"scopes">) {
-    yield* requireRunReference(id);
-
-    return yield* store.scopeCounts(id, query.parentScope);
-  });
-
-  const scopeItems = Effect.fn("queries.scopeItems")(function* (
-    id: string,
-    query: Query<"scopeItems">,
-  ) {
-    yield* requireRunReference(id);
-
-    return yield* store.scopeItems(id, query);
-  });
-
-  const execution = Effect.fn("queries.execution")(function* (
-    id: string,
-    query: Query<"execution">,
-  ) {
-    yield* requireRunReference(id);
-
-    return yield* present(store.execution(id, query.key, query.attemptsAfter));
-  });
-
   const event = Effect.fn("queries.event")(function* (sequence: number) {
-    const event = yield* present(store.eventDetail(sequence));
+    const event = yield* required(store.eventDetail(sequence));
 
     if (event.entity === "node") {
       return nodeDetailEvent(event);
@@ -89,17 +43,52 @@ export function makeRunQueries(context: ServiceContext, runViews: RunViews) {
     return yield* registry.revisionSource(slug, saved.revision);
   });
 
+  const logs = Effect.fn("queries.logs")(function* (
+    id: string,
+    { after = 0, limit, order }: Query<"logs">,
+  ) {
+    yield* requireRunReference(id);
+
+    if (order !== "desc") {
+      return yield* store.getLogs(id, after, limit);
+    }
+
+    if (store.recentLogs) {
+      return yield* store.recentLogs(id, after, limit);
+    }
+
+    // Older readers expose newest-first summaries and ascending full records.
+    const { items } = yield* store.logPage({ runId: id, limit });
+    const first = items.at(-1);
+
+    if (!first) {
+      return [];
+    }
+
+    const rows = yield* store.getLogs(id, Math.max(after, first.seq - 1), limit);
+
+    return [...rows].reverse();
+  });
+
   return {
     runGraph: context.runGraph,
     runPayload,
+    runOutput: (id: string) => required(context.runOutput(id), id),
     logs,
     overview: (query: Query<"overview">) => store.overview(query),
-    executions,
-    scopes,
-    scopeItems,
-    execution,
+    executions: (id: string, query: Query<"executions">) =>
+      Effect.andThen(requireRunReference(id), store.nodePage(id, query)),
+    scopes: (id: string, query: Query<"scopes">) =>
+      Effect.andThen(requireRunReference(id), store.scopeCounts(id, query.parentScope)),
+    scopeItems: (id: string, query: Query<"scopeItems">) =>
+      Effect.andThen(requireRunReference(id), store.scopeItems(id, query)),
+    execution: (id: string, query: Query<"execution">) =>
+      Effect.andThen(
+        requireRunReference(id),
+        required(store.execution(id, query.key, query.attemptsAfter)),
+      ),
     globalLogs: (query: Query<"globalLogs">) => store.logPage(query),
-    log: (id: number) => present(store.logDetail(id)),
+    log: (id: number) => required(store.logDetail(id)),
     eventHistory: (query: Query<"eventHistory">) => store.eventPage(query),
     event,
     runSource,

@@ -32,14 +32,35 @@ export const runOutcomeSchema = Schema.Union([
 
 export type RunOutcome = Schema.Schema.Type<typeof runOutcomeSchema>;
 
-const runBaseSchema = struct({
-  id: Schema.String,
-  slug: Schema.String,
-  revision: Schema.String,
-  workspace: Schema.String,
-  input: jsonSchema,
-  createdAt: Schema.String,
-  updatedAt: Schema.String,
+// Persisted runs and their public views differ in ownership and display metadata.
+export function runSchema<const F extends Schema.Struct.Fields>(extra: F) {
+  const runBaseSchema = struct({
+    id: Schema.String,
+    slug: Schema.String,
+    revision: Schema.String,
+    workspace: Schema.String,
+    input: jsonSchema,
+    createdAt: Schema.String,
+    updatedAt: Schema.String,
+    ...extra,
+  });
+
+  return Schema.Union([
+    struct({ ...runBaseSchema.fields, status: Schema.Literal("queued") }),
+    struct({ ...runBaseSchema.fields, status: Schema.Literal("running") }),
+    struct({ ...runBaseSchema.fields, status: Schema.Literal("pausing") }),
+    struct({ ...runBaseSchema.fields, status: Schema.Literal("paused") }),
+    struct({ ...runBaseSchema.fields, status: Schema.Literal("cancelling") }),
+    struct({
+      ...runBaseSchema.fields,
+      status: Schema.Literal("suspended"),
+      wakeAt: Schema.NullOr(Schema.String),
+    }),
+    ...runOutcomeSchema.mapMembers(Tuple.map(Schema.fieldsAssign(runBaseSchema.fields))).members,
+  ]);
+}
+
+const runRecordSchema = runSchema({
   owner: Schema.optional(
     struct({
       token: Schema.String,
@@ -49,20 +70,6 @@ const runBaseSchema = struct({
     }),
   ),
 });
-
-const runRecordSchema = Schema.Union([
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("queued") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("running") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("pausing") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("paused") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("cancelling") }),
-  struct({
-    ...runBaseSchema.fields,
-    status: Schema.Literal("suspended"),
-    wakeAt: Schema.NullOr(Schema.String),
-  }),
-  ...runOutcomeSchema.mapMembers(Tuple.map(Schema.fieldsAssign(runBaseSchema.fields))).members,
-]);
 
 export type RunRecord = Schema.Schema.Type<typeof runRecordSchema>;
 

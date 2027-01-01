@@ -39,14 +39,15 @@ function withSchedule(list: ScheduleView[], next: ScheduleView): ScheduleView[] 
     : [...list, next].sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
-/**
- * Patches the workspace list in place. Returns false for a schedule the list has never held,
- * which must refetch the list to keep the server's ordering.
- */
+/** A stale list or a new schedule needs the full workspace list in server order. */
 export function applyScheduleEvent(client: QueryClient, event: ScheduleEvent): boolean {
-  const list = client.getQueryData<ScheduleView[]>(keys.schedules(event.record.workspace));
+  const state = client.getQueryState<ScheduleView[]>(keys.schedules(event.record.workspace));
 
-  if (list === undefined) {
+  if (state?.isInvalidated || state?.fetchStatus === "fetching") {
+    return false;
+  }
+
+  if (state?.data === undefined) {
     return true;
   }
 
@@ -58,7 +59,7 @@ export function applyScheduleEvent(client: QueryClient, event: ScheduleEvent): b
     return true;
   }
 
-  if (!list.some((item) => sameSchedule(item, event.record))) {
+  if (!state.data.some((item) => sameSchedule(item, event.record))) {
     return false;
   }
 

@@ -38,7 +38,10 @@ export function secretFailure(
 }
 
 export function makeDefinitionOperations(options: ServiceOptions) {
-  const putLoopy = Effect.fn("definition.putLoopy")(function* (slug: string, body: PutLoopyBody) {
+  const saveRevision = Effect.fn("definition.saveRevision")(function* (
+    slug: string,
+    body: PutLoopyBody,
+  ) {
     if (slug !== body.graph.name) {
       return yield* Effect.fail(
         new ServiceError("bad_request", "The URL name must match the graph name."),
@@ -54,7 +57,26 @@ export function makeDefinitionOperations(options: ServiceOptions) {
       ),
     );
 
-    return graphView(body.graph);
+    return { revision: body.revision };
+  });
+
+  const catalog = Effect.fn("definition.catalog")(function* (callerWorkspace: string) {
+    const workspace = yield* options.canonicalWorkspace(callerWorkspace);
+    const registry = yield* options.registry();
+    const summaries = yield* registry.listSummaries();
+
+    return summaries.map(({ slug, description, scope }) => ({
+      slug,
+      description,
+      scope,
+      workspace,
+    }));
+  });
+
+  const definition = Effect.fn("definition.read")(function* (slug: string) {
+    const { revision, graph } = yield* requireDefinition(yield* options.registry(), slug);
+
+    return { revision, input: graph.input };
   });
 
   const graph = Effect.fn("definition.graph")(function* (slug: string) {
@@ -64,7 +86,11 @@ export function makeDefinitionOperations(options: ServiceOptions) {
   });
 
   return {
-    putLoopy,
+    catalog,
+    definition,
+    saveRevision,
+    putLoopy: (slug: string, body: PutLoopyBody) =>
+      Effect.map(saveRevision(slug, body), () => graphView(body.graph)),
     graph,
     listSecrets: () => options.secrets.list().pipe(Effect.catchTag("SecretError", secretFailure)),
     secretStatus: () =>

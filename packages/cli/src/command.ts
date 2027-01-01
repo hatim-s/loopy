@@ -180,7 +180,7 @@ function decodePositionals<P extends readonly PositionalSpec[]>(
   });
 }
 
-/** Declares a command once; parsing, usage and dispatch all read this entry. */
+/** Parsing, usage and dispatch all read this entry. */
 export function defineCommand<
   const O extends Options,
   const P extends readonly PositionalSpec[],
@@ -203,13 +203,9 @@ export function defineCommand<
     });
 
   return {
-    path: spec.path,
-    summary: spec.summary,
-    options: spec.options,
-    positionals: spec.positionals,
+    ...spec,
     namedInput: spec.namedInput ?? false,
     hidden: spec.hidden ?? false,
-    cwdPolicy: spec.cwdPolicy,
     run: (context, parsed) =>
       Effect.gen(function* () {
         const values = yield* Effect.mapError(decodeOptions(spec.options, parsed), withUsage);

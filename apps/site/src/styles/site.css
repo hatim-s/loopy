@@ -57,7 +57,12 @@ button {
   height: 100dvh;
   min-height: 360px;
   overflow: hidden;
-  background: radial-gradient(ellipse at 50% 50%, var(--panel), var(--page) 58%, var(--sunken) 125%);
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    var(--panel),
+    var(--page) 58%,
+    var(--sunken) 125%
+  );
   touch-action: manipulation;
 }
 /* The pond fills the cover behind the words. */

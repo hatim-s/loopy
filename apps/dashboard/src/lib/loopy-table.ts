@@ -103,6 +103,6 @@ export function loopyInWorkspace(
 }
 
 /** A loopy is one slug in one workspace; a global definition is the same slug everywhere. */
-export function loopyTarget(loopy: LoopyView) {
+export function loopyTarget(loopy: Pick<LoopyView, "slug" | "scope" | "workspace">) {
   return { slug: loopy.slug, workspace: loopy.scope === "global" ? undefined : loopy.workspace };
 }

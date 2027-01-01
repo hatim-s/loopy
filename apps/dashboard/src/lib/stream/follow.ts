@@ -1,11 +1,12 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { LoopyBackend, StreamState } from "../../backend/backend";
+import type { ApiResult, LoopyBackend, StreamState } from "../../backend/backend";
 import { applyBatch, resetStream } from "./apply";
 
 type FollowOptions = {
   client: QueryClient;
   backend: LoopyBackend;
   signal: AbortSignal;
+  initial?: ApiResult<"cursor">;
   onState: (state: StreamState) => void;
 };
 
@@ -16,15 +17,23 @@ type FollowOptions = {
  */
 export async function followSession(options: FollowOptions): Promise<void> {
   const { client, backend, signal, onState } = options;
+  let initial = options.initial;
 
   try {
     while (!signal.aborted) {
-      const cursor = await backend.call("cursor", {}, signal);
+      const cursor = initial ?? (await backend.call("cursor", {}, signal));
+
+      // The gate cursor predates all page reads. After a reset even a first load can predate
+      // the new cursor, and invalidateQueries alone would reuse that pending request.
+      if (!initial && !signal.aborted) {
+        await client.cancelQueries({ fetchStatus: "fetching" });
+      }
 
       if (signal.aborted) {
         return;
       }
 
+      initial = undefined;
       await client.invalidateQueries();
 
       if (signal.aborted) {

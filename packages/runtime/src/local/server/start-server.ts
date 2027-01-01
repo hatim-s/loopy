@@ -64,14 +64,9 @@ function createRequestHandler(options: ServerOptions, origin: string) {
     maxBodyBytes: LOCAL_MAX_REQUEST_BYTES,
   });
 
-  return (request: Request) =>
-    respond(request, {
-      assets,
-      table,
-      token: options.token,
-      origin,
-      onError: options.onError,
-    });
+  const context = { assets, table, token: options.token, origin, onError: options.onError };
+
+  return (request: Request) => respond(request, context);
 }
 
 type RequestOptions = {
@@ -85,7 +80,7 @@ type RequestOptions = {
 async function respond(request: Request, options: RequestOptions): Promise<Response> {
   try {
     const url = new URL(request.url);
-    const rejection = rejectForeign(request, options.origin);
+    const rejection = rejectForeign(request, url, options.origin);
 
     if (rejection) {
       return rejection;
@@ -94,14 +89,14 @@ async function respond(request: Request, options: RequestOptions): Promise<Respo
     const path = decodeURIComponent(url.pathname);
 
     if (path !== API_MOUNT && !path.startsWith(`${API_MOUNT}/`)) {
-      return serveAsset(options.assets, request, path);
+      return await serveAsset(options.assets, request, path);
     }
 
     if (!bearerMatches(request.headers.get("authorization"), options.token)) {
       return errorResponse("unauthorized");
     }
 
-    return await dispatch(options.table, request, url, path);
+    return await dispatch(options.table, request, url);
   } catch (error) {
     if (error instanceof URIError) {
       return errorResponse("bad_request", "The request path has invalid percent-encoding.");

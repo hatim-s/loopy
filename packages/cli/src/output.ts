@@ -1,13 +1,10 @@
-import type { Json } from "@loopy/core";
+import type { JsonInput } from "@loopy/core";
 
-/** Json plus absent optional keys, which JSON.stringify drops. */
-type Printable = Json | readonly Printable[] | { readonly [key: string]: Printable | undefined };
-
-export function printJson(value: Printable): void {
-  console.log(JSON.stringify(value, null, 2));
+export function printJson(value: JsonInput): void {
+  console.log(JSON.stringify(value, null, process.stdout.isTTY ? 2 : undefined));
 }
 
-export function printNdjson(value: Printable): void {
+export function printNdjson(value: JsonInput): void {
   console.log(JSON.stringify(value));
 }
 

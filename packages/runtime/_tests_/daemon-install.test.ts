@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { serviceSpec } from "../src/local/daemon/install";
 import type { DaemonExecResult, DaemonOperations } from "../src/local/daemon/install-files";
 import { launchdManager, systemdManager } from "../src/local/daemon/managers";
+import { daemonServiceFile } from "../src/local/daemon-service-file";
 
 const plist = "/users/test/Library/LaunchAgents/com.loopy.daemon.plist";
 
@@ -49,29 +50,35 @@ function fixture(platform: "darwin" | "linux", replies: DaemonExecResult[] = [])
   };
 }
 
+test("daemon service files match the platform manager", () => {
+  expect(daemonServiceFile("/users/test", "darwin")).toBe(plist);
+  expect(daemonServiceFile("/users/test", "linux")).toBe(unit);
+  expect(daemonServiceFile("/users/test", "win32")).toBeNull();
+});
+
 test("macOS plist retains absolute argv, environment, working directory and log paths", async () => {
   const { manager, spec, files, commands } = fixture("darwin");
   await Effect.runPromise(
     manager.install({
       ...spec,
-      home: "/data/hatim & loopy",
-      command: ["/opt/bun", "/opt/cli.js", "--home", "/data/hatim & loopy", "daemon", "run"],
+      home: "/data/sample & loopy",
+      command: ["/opt/bun", "/opt/cli.js", "--home", "/data/sample & loopy", "daemon", "run"],
     }),
   );
   const content = files.get(plist);
   expect(content).toContain("<key>Label</key><string>com.loopy.daemon</string>");
   expect(content).toContain(
-    "<array><string>/opt/bun</string><string>/opt/cli.js</string><string>--home</string><string>/data/hatim &amp; loopy</string><string>daemon</string><string>run</string></array>",
+    "<array><string>/opt/bun</string><string>/opt/cli.js</string><string>--home</string><string>/data/sample &amp; loopy</string><string>daemon</string><string>run</string></array>",
   );
   expect(content).toContain("<key>RunAtLoad</key><true/>");
   expect(content).toContain("<key>KeepAlive</key><true/>");
   expect(content).toContain("<key>ExitTimeOut</key><integer>75</integer>");
-  expect(content).toContain("<key>WorkingDirectory</key><string>/data/hatim &amp; loopy</string>");
+  expect(content).toContain("<key>WorkingDirectory</key><string>/data/sample &amp; loopy</string>");
   expect(content).toContain("<key>PATH</key><string>/opt/bin:/usr/bin</string>");
 
   for (const key of ["StandardOutPath", "StandardErrorPath"]) {
     expect(content).toContain(
-      `<key>${key}</key><string>/data/hatim &amp; loopy/logs/daemon.log</string>`,
+      `<key>${key}</key><string>/data/sample &amp; loopy/logs/daemon.log</string>`,
     );
   }
 
@@ -105,7 +112,7 @@ test("Linux unit escapes command expansion and supplies environment and persiste
   expect(content).toContain("StandardError=append:/data/loopy %% $HOME/logs/daemon.log");
   expect(commands).toEqual([
     ["systemctl", "--user", "daemon-reload"],
-    ["systemctl", "--user", "enable", "--now", "loopy-daemon.service"],
+    ["systemctl", "--user", "enable", "loopy-daemon.service"],
     ["systemctl", "--user", "restart", "loopy-daemon.service"],
   ]);
 });
@@ -137,9 +144,6 @@ for (const platform of ["darwin", "linux"] as const) {
           ],
     );
   });
-}
-
-for (const platform of ["darwin", "linux"] as const) {
   test(`${platform} stop and start control only the service for the installed home`, async () => {
     const { manager, spec, commands } = fixture(platform);
     expect(await Effect.runPromise(manager.installedFor(spec.home))).toBe(false);

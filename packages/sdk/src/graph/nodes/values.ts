@@ -1,4 +1,4 @@
-import { currentBuilder } from "../builder";
+import { currentBuilder } from "../loopy";
 import { type AuthorValue, isRef, type Ref, serialize, serializeRef } from "../ref";
 
 export function format(
@@ -9,46 +9,36 @@ export function format(
 ) {
   const builder = currentBuilder();
 
-  return builder.ref<string>(
-    builder.add({
-      kind: "format",
-      template,
-      values: Object.fromEntries(
-        Object.entries(values).map(([key, value]) => [
-          key,
-          isRef(value) ? serializeRef(value, builder) : value,
-        ]),
-      ),
-    }).id,
-  );
+  return builder.add<string>({
+    kind: "format",
+    template,
+    values: Object.fromEntries(
+      Object.entries(values).map(([key, value]) => [
+        key,
+        isRef(value) ? serializeRef(value, builder) : value,
+      ]),
+    ),
+  });
 }
 
 export function log(message: string | Ref<string>, data?: AuthorValue) {
   const builder = currentBuilder();
 
-  return builder.ref<null>(
-    builder.add({
-      kind: "log",
-      message: serialize(message, builder),
-      data: serialize(data, builder),
-    }).id,
-  );
+  return builder.add<null>({
+    kind: "log",
+    message: serialize(message, builder),
+    data: serialize(data, builder),
+  });
 }
 
 export function now() {
-  const builder = currentBuilder();
-
-  return builder.ref<string>(builder.add({ kind: "now" }).id);
+  return currentBuilder().add<string>({ kind: "now" });
 }
 
 export function uuid() {
-  const builder = currentBuilder();
-
-  return builder.ref<string>(builder.add({ kind: "uuid" }).id);
+  return currentBuilder().add<string>({ kind: "uuid" });
 }
 
 export function random() {
-  const builder = currentBuilder();
-
-  return builder.ref<number>(builder.add({ kind: "random" }).id);
+  return currentBuilder().add<number>({ kind: "random" });
 }

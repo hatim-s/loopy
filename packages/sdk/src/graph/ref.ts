@@ -1,9 +1,12 @@
 import {
   fieldKey,
   type Ref as GraphRef,
+  isRecord,
+  isString,
   type OutSchema,
   type Predicate,
   type RefId,
+  recordField,
   type Value,
 } from "@loopy/core";
 import { refuse } from "./validate";
@@ -37,15 +40,16 @@ export class Reference<T, Fields = never> extends RefValue {
   get<K extends [Fields] extends [never] ? never : keyof Fields & string>(key: K): Ref<Fields[K]> {
     const { schema } = this[REF];
 
-    if (schema !== null && schema.kind === "record" && this.path.length === 0) {
+    if (
+      schema?.kind === "record" &&
+      this.path.length === 0 &&
+      (!isString(key) || recordField(schema.fields, key) === undefined)
+    ) {
       const available = Object.keys(schema.fields).map(fieldKey);
-
-      if (!available.includes(key)) {
-        refuse(
-          "unresolved_ref",
-          `Field '${key}' is not in this output. Available: ${available.join(", ") || "none"}.`,
-        );
-      }
+      refuse(
+        "unresolved_ref",
+        `Field '${key}' is not in this output. Available: ${available.join(", ") || "none"}.`,
+      );
     }
 
     return new Reference(this[REF], [...this.path, String(key)]);
@@ -110,17 +114,15 @@ export function serialize(value: AuthorValue, context: RefContext): Value {
     refuse("predicate_type", "Conditions are allowed only as branch predicates.");
   }
 
-  if (Array.isArray(value)) {
-    return value.map((item: AuthorValue) => serialize(item, context));
+  if (!isRecord(value)) {
+    return value.map((item) => serialize(item, context));
   }
 
   if ("ref" in value) {
     refuse("unresolved_ref", "The 'ref' key is reserved for references.");
   }
 
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, serialize(item, context)]),
-  );
+  return serializeValues(value, context);
 }
 
 export function serializeValues(

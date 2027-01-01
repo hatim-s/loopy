@@ -19,47 +19,36 @@ export type Launch = {
 
 export type CapturedStream = "stdout" | "stderr";
 
-export type CaptureOutput = (stream: CapturedStream, bytes: Uint8Array) => void;
+export type CaptureOutput = (stream: CapturedStream, text: string) => void;
 
 export type SpawnOptions = {
   timeoutMs: number;
   maxOutputBytes: number;
+  killGraceMs?: number;
   signal?: AbortSignal;
   onOutput?: CaptureOutput;
 };
 
-function emptyOutput(): ParserInput {
-  return { stdout: "", stderr: "", exitCode: -1 };
-}
-
-/** An error raised before the process spawned, so retrying it is safe. */
-export function unstarted(cause: unknown): CommandExecutionError {
+function beforeSpawn(
+  reason: "unstarted" | "aborted" | "rejected",
+  cause: unknown,
+  message = errorMessage(cause),
+) {
   return new CommandExecutionError({
-    message: errorMessage(cause),
-    output: emptyOutput(),
+    reason,
+    message,
     cause,
-    reason: "unstarted",
+    output: { stdout: "", stderr: "", exitCode: -1 },
   });
 }
 
-export function aborted(signal: AbortSignal): CommandExecutionError {
-  return new CommandExecutionError({
-    message: "Command aborted.",
-    output: emptyOutput(),
-    cause: signal.reason,
-    reason: "aborted",
-  });
-}
+/** Invalid author input has a durable failure. An unstarted or aborted command may retry. */
+export const rejected = (cause: unknown) => beforeSpawn("rejected", cause);
 
-/** Invalid author input has a known outcome and stays in durable command failure data. */
-export function rejected(cause: unknown): CommandExecutionError {
-  return new CommandExecutionError({
-    message: errorMessage(cause),
-    output: emptyOutput(),
-    cause,
-    reason: "rejected",
-  });
-}
+export const unstarted = (cause: unknown) => beforeSpawn("unstarted", cause);
+
+export const aborted = (signal: AbortSignal) =>
+  beforeSpawn("aborted", signal.reason, "Command aborted.");
 
 function killTree(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
   if (!child.pid) {
@@ -79,36 +68,31 @@ function ignoreStdinError(): void {
   // A child that exits without reading stdin raises EPIPE here; its exit code already tells the story.
 }
 
-/**
- * A byte limit or interruption may cut a UTF-8 code point. Leave it pending
- * rather than adding a replacement character that obscures a secret prefix.
- */
-function decodeCaptured(chunks: Buffer[], partial: boolean): string {
-  if (chunks.length === 0) {
-    return "";
+/** The live logs and the final output must see the same UTF-8, even across pipe writes. */
+export function captureStream(name: CapturedStream, onOutput?: CaptureOutput) {
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  let text = "";
+
+  function append(part: string) {
+    if (part) {
+      text += part;
+      onOutput?.(name, part);
+    }
   }
 
-  const buffer = chunks.length === 1 && chunks[0] ? chunks[0] : Buffer.concat(chunks);
+  return {
+    push(bytes: Uint8Array) {
+      append(decoder.decode(bytes, { stream: true }));
+    },
+    finish(partial: boolean) {
+      // A replacement character at a forced cut could obscure a secret prefix.
+      if (!partial) {
+        append(decoder.decode());
+      }
 
-  return partial
-    ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(buffer, { stream: true })
-    : buffer.toString("utf8");
-}
-
-function capture(
-  destination: Buffer[],
-  budget: { bytes: number },
-  chunk: Buffer,
-  limit: number,
-): Buffer {
-  const kept = chunk.subarray(0, limit - budget.bytes);
-
-  if (kept.length > 0) {
-    destination.push(kept);
-    budget.bytes += kept.length;
-  }
-
-  return kept;
+      return text;
+    },
+  };
 }
 
 function trySpawn(launch: Launch): ChildProcessWithoutNullStreams {
@@ -133,27 +117,21 @@ export function spawnCaptured(
       return;
     }
 
-    let complete!: () => void;
+    const closed = Promise.withResolvers<void>();
 
-    const closed = new Promise<void>((resolve) => {
-      complete = resolve;
-    });
-
-    const resolveOutput = (value: ParserInput) => resume(Effect.succeed(value));
-    const rejectOutput = (error: CommandExecutionError) => resume(Effect.fail(error));
     let child: ChildProcessWithoutNullStreams;
 
     try {
       child = trySpawn(launch);
     } catch (error) {
-      rejectOutput(unstarted(error));
+      resume(Effect.fail(unstarted(error)));
 
       return;
     }
 
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    const budget = { bytes: 0 };
+    const stdout = captureStream("stdout", limits.onOutput);
+    const stderr = captureStream("stderr", limits.onOutput);
+    let remaining = limits.maxOutputBytes;
     let failure: Error | undefined;
     let failureReason: CommandExecutionError["reason"] = "process";
     let settled = false;
@@ -171,7 +149,10 @@ export function spawnCaptured(
       killTree(child, "SIGTERM");
 
       if (!exited) {
-        killTimer = setTimeout(() => killTree(child, "SIGKILL"), KILL_GRACE_MS);
+        killTimer = setTimeout(
+          () => killTree(child, "SIGKILL"),
+          limits.killGraceMs ?? KILL_GRACE_MS,
+        );
         killTimer.unref();
       }
     };
@@ -192,7 +173,7 @@ export function spawnCaptured(
       }
 
       settled = true;
-      complete();
+      closed.resolve();
 
       if (!exited) {
         killTree(child, "SIGKILL");
@@ -205,8 +186,8 @@ export function spawnCaptured(
       const partial = Boolean(failure || error || exitSignal);
 
       const output: ParserInput = {
-        stdout: decodeCaptured(stdout, partial),
-        stderr: decodeCaptured(stderr, partial),
+        stdout: stdout.finish(partial),
+        stderr: stderr.finish(partial),
         exitCode: exitCode ?? -1,
       };
 
@@ -216,35 +197,39 @@ export function spawnCaptured(
         (exitSignal ? new Error(`Command terminated by ${exitSignal}.`) : undefined);
 
       if (reason) {
-        rejectOutput(
-          new CommandExecutionError({
-            message: reason.message,
-            output,
-            cause: reason,
-            reason: child.pid === undefined ? "unstarted" : failureReason,
-          }),
-        );
+        const commandError = new CommandExecutionError({
+          message: reason.message,
+          output,
+          cause: reason,
+          reason: child.pid === undefined ? "unstarted" : failureReason,
+        });
+
+        resume(Effect.fail(commandError));
 
         return;
       }
 
-      resolveOutput(output);
+      resume(Effect.succeed(output));
     };
 
-    const collect = (stream: CapturedStream, destination: Buffer[]) => (chunk: Buffer) => {
-      const kept = capture(destination, budget, chunk, limits.maxOutputBytes);
+    const collect = (stream: typeof stdout) => (chunk: Buffer) => {
+      if (chunk.length <= remaining) {
+        remaining -= chunk.length;
+        stream.push(chunk);
 
-      if (kept.length > 0) {
-        limits.onOutput?.(stream, kept);
+        return;
       }
 
-      if (kept.length < chunk.length) {
-        stop(new Error(`Command output exceeded ${limits.maxOutputBytes} bytes.`), "output_limit");
+      if (remaining > 0) {
+        stream.push(chunk.subarray(0, remaining));
+        remaining = 0;
       }
+
+      stop(new Error(`Command output exceeded ${limits.maxOutputBytes} bytes.`), "output_limit");
     };
 
-    child.stdout.on("data", collect("stdout", stdout));
-    child.stderr.on("data", collect("stderr", stderr));
+    child.stdout.on("data", collect(stdout));
+    child.stderr.on("data", collect(stderr));
     child.stdin.on("error", ignoreStdinError);
     child.once("exit", (code, exitSignal) => {
       exited = true;
@@ -273,7 +258,7 @@ export function spawnCaptured(
         stop(new Error("Command interrupted."), "aborted");
       }
 
-      return closed;
+      return closed.promise;
     });
   });
 }

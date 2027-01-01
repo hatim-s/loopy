@@ -14,3 +14,9 @@ export class LocalDaemonError extends Data.TaggedError("LocalDaemonError")<{
         : `Daemon shutdown failed: ${errorMessage(this.cause)} Check the process before restarting.`;
   }
 }
+
+export const startFailed = (cause: unknown) =>
+  new LocalDaemonError({ operation: "start", reason: "failed", cause });
+
+export const stopFailed = (cause: unknown) =>
+  new LocalDaemonError({ operation: "stop", reason: "failed", cause });

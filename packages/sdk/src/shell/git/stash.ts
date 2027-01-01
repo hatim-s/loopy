@@ -1,4 +1,4 @@
-import { builtin, PATHS } from "../builtin";
+import { builtin, PATHS, SEPARATED_PATHS } from "../builtin";
 import { GIT_STASH_FORMAT, parseStashList } from "../parse/git";
 
 export const stash = {
@@ -10,8 +10,7 @@ export const stash = {
       all: { cli: "--all", kind: "boolean" },
       message: { cli: "-m", kind: "string" },
     },
-    positionals: PATHS,
-    positionalSeparator: true,
+    ...SEPARATED_PATHS,
   }),
   pop: builtin({
     program: "git",

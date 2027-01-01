@@ -49,7 +49,7 @@ function railClass(range: SourceRange | null, mark: NodeMark | null): string {
   return range ? "bg-line" : "";
 }
 
-function Tokens({ text }: { text: string }) {
+const Tokens = memo(function Tokens({ text }: { text: string }) {
   if (text === "") {
     return " ";
   }
@@ -59,7 +59,7 @@ function Tokens({ text }: { text: string }) {
       {token.text}
     </span>
   ));
-}
+});
 
 /*
  * Rows are as wide as the longest line, so anything that must stay in view sits in a sticky

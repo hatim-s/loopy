@@ -1,12 +1,13 @@
-import { isRecord } from "../validation";
 import type { Edge, Graph } from ".";
 import type { ControlNode, Node } from "./nodes";
-import { isRef } from "./ref";
-import type { ComparisonOperand, NodeId, Predicate, Ref, RefLookup, Value } from "./values";
+import type { NodeId, RefLookup } from "./values";
 
 export type Context = {
   graph: Pick<Graph, "input" | "nodes" | "edges">;
   nodes: Map<string, Node>;
+  continuations?: Map<NodeId, Set<NodeId>>;
+  bodies?: Map<NodeId, Bodies>;
+  bindings?: Map<string, Node>;
 };
 
 /** Each scoped entry a control node routes into, named the way authors and views label it. */
@@ -61,10 +62,107 @@ export function ancestors(node: Node, nodes: Map<string, Node>): Node[] {
   return result;
 }
 
-export function bodyEntries(context: Context, node: Node): NodeId[] {
-  const owner = node.scope === null ? undefined : context.nodes.get(node.scope);
+function reachable(context: Context, from: NodeId, to?: NodeId): Set<NodeId> {
+  const seen = new Set<NodeId>();
+  const pending = [from];
 
-  return owner ? targets(owner).filter((entry) => scopeReaches(context, entry, node.id)) : [];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    if (seen.has(id)) {
+      continue;
+    }
+
+    seen.add(id);
+
+    if (id === to) {
+      break;
+    }
+
+    const node = context.nodes.get(id);
+
+    if (node) {
+      for (const next of continuationTargets(context, node)) {
+        pending.push(next);
+      }
+    }
+  }
+
+  return seen;
+}
+
+export function scopeReaches(context: Context, from: NodeId, to: NodeId): boolean {
+  return reachable(context, from, to).has(to);
+}
+
+type Bodies = {
+  entries: Map<NodeId, NodeId | null>;
+  tails: Map<NodeId, NodeId>;
+};
+
+function tailOrder(context: Context) {
+  const order = new Map<NodeId, Map<NodeId, number>>();
+
+  // Malformed arms may have several tails. Use the first in graph order for diagnostics.
+  for (const [index, node] of context.graph.nodes.entries()) {
+    if (node.scope && (node.kind === "join" || node.kind === "fail") && isBodyTail(context, node)) {
+      const tails = order.get(node.scope) ?? new Map<NodeId, number>();
+
+      if (!tails.has(node.id)) {
+        tails.set(node.id, index);
+        order.set(node.scope, tails);
+      }
+    }
+  }
+
+  return order;
+}
+
+function indexBodies(context: Context) {
+  const order = tailOrder(context);
+  const bodies = new Map<NodeId, Bodies>();
+
+  for (const owner of context.nodes.values()) {
+    const entries = targets(owner);
+
+    if (!entries.length) {
+      continue;
+    }
+
+    const body: Bodies = { entries: new Map(), tails: new Map() };
+    const tails = order.get(owner.id);
+
+    for (const entry of entries) {
+      let first = Infinity;
+
+      for (const id of reachable(context, entry)) {
+        // An id reached by two arms belongs to neither for visibility checks.
+        body.entries.set(id, body.entries.has(id) ? null : entry);
+        const index = tails?.get(id);
+
+        if (index !== undefined && index < first) {
+          first = index;
+          body.tails.set(entry, id);
+        }
+      }
+    }
+
+    bodies.set(owner.id, body);
+  }
+
+  return bodies;
+}
+
+function bodies(context: Context, owner: NodeId) {
+  context.bodies ??= indexBodies(context);
+
+  return context.bodies.get(owner);
+}
+
+export function bodyTail(context: Context, owner: NodeId, entry: NodeId) {
+  return bodies(context, owner)?.tails.get(entry) ?? entry;
+}
+
+export function bodyEntry(context: Context, node: Node) {
+  return node.scope === null ? undefined : bodies(context, node.scope)?.entries.get(node.id);
 }
 
 export function sameBody(context: Context, left: Node, right: Node): boolean {
@@ -72,35 +170,13 @@ export function sameBody(context: Context, left: Node, right: Node): boolean {
     return true;
   }
 
-  const entries = bodyEntries(context, left);
-  const other = bodyEntries(context, right);
+  const entry = bodyEntry(context, left);
 
-  return entries.length === 1 && other.length === 1 && entries[0] === other[0];
-}
-
-export function scopeReaches(context: Context, from: NodeId, to: NodeId): boolean {
-  const seen = new Set<NodeId>();
-
-  function visit(id: NodeId): boolean {
-    if (id === to) {
-      return true;
-    }
-
-    if (seen.has(id)) {
-      return false;
-    }
-
-    seen.add(id);
-    const node = context.nodes.get(id);
-
-    return node !== undefined && continuationTargets(context, node).some(visit);
-  }
-
-  return visit(from);
+  return entry != null && entry === bodyEntry(context, right);
 }
 
 // A map body's join edge returns to the map for the next item; it never continues the graph.
-function isScopeJoin(context: Context, edge: Edge): boolean {
+export function isScopeJoin(context: Context, edge: Edge): boolean {
   const source = context.nodes.get(edge.from);
   const owner = context.nodes.get(edge.to);
 
@@ -112,130 +188,55 @@ function isScopeJoin(context: Context, edge: Edge): boolean {
   );
 }
 
-export function successors(context: Context, id: NodeId): NodeId[] {
-  const node = context.nodes.get(id);
+// An arm's last edge can also continue its owner. Keep graph order and collapse duplicate targets.
+function indexContinuations(context: Context) {
+  const next = new Map<NodeId, Set<NodeId>>();
 
-  return [
-    ...context.graph.edges
-      .filter((edge) => edge.from === id && !isScopeJoin(context, edge))
-      .map((edge) => edge.to),
-    ...(node ? targets(node) : []),
-  ];
-}
-
-/**
- * The nodes that run after `node` in its own scope. A control's arm tails lead there too, so
- * edges from its descendants count. A valid graph has at most one.
- */
-export function continuationTargets(context: Context, node: Node): NodeId[] {
-  const found = context.graph.edges.flatMap((edge) => {
+  for (const edge of context.graph.edges) {
     const from = context.nodes.get(edge.from);
 
-    return !isScopeJoin(context, edge) &&
-      context.nodes.get(edge.to)?.scope === node.scope &&
-      from !== undefined &&
-      (from.id === node.id || ancestors(from, context.nodes).some(({ id }) => id === node.id))
-      ? [edge.to]
-      : [];
-  });
+    if (!from || isScopeJoin(context, edge)) {
+      continue;
+    }
 
-  return [...new Set(found)];
+    for (const { id } of [from, ...ancestors(from, context.nodes)]) {
+      const targets = next.get(id) ?? new Set<NodeId>();
+      targets.add(edge.to);
+      next.set(id, targets);
+    }
+  }
+
+  return next;
 }
 
-export function continuation(context: Context, node: Node): NodeId | undefined {
-  return continuationTargets(context, node)[0];
+export function continuationTargets(context: Context, node: Node): NodeId[] {
+  context.continuations ??= indexContinuations(context);
+
+  return Array.from(context.continuations.get(node.id) ?? []).filter(
+    (id) => context.nodes.get(id)?.scope === node.scope,
+  );
 }
 
 export function isBodyTail(context: Context, node: Node): boolean {
   return continuationTargets(context, node).length === 0;
 }
 
-export function refs(value: Value): Ref[] {
-  if (isRef(value)) {
-    return [value];
-  }
-
-  if (Array.isArray(value)) {
-    return value.flatMap(refs);
-  }
-
-  if (isRecord(value)) {
-    return Object.values(value).flatMap(refs);
-  }
-
-  return [];
-}
-
-function predicateValues(predicate: Predicate): ComparisonOperand[] {
-  switch (predicate.op) {
-    case "and":
-    case "or":
-      return predicate.predicates.flatMap(predicateValues);
-    case "not":
-      return predicateValues(predicate.predicate);
-    case "exists":
-    case "isNull":
-      return [predicate.value];
-    default:
-      return [predicate.left, predicate.right];
-  }
-}
-
-export function values(node: Node): Value[] {
-  switch (node.kind) {
-    case "code":
-      return Object.values(node.in);
-    case "command":
-      return [
-        ...node.argv,
-        ...Object.values(node.flags),
-        node.options.cwd,
-        ...Object.values(node.options.env),
-        node.options.stdin,
-      ];
-    case "branch":
-      return predicateValues(node.predicate);
-    case "switch":
-      return [node.on];
-    case "map":
-      return [node.over];
-    case "fail":
-      return [node.message];
-    case "format":
-      return Object.values(node.values);
-    case "log":
-      return [node.message, node.data];
-    case "join":
-      return node.result.kind === "none" ? [] : [node.result.value];
-    default:
-      return [];
-  }
-}
-
-export function reaches(context: Context, from: NodeId, to: NodeId): boolean {
-  const seen = new Set<string>();
-
-  function visit(id: NodeId): boolean {
-    if (id === to) {
-      return true;
-    }
-
-    if (seen.has(id)) {
-      return false;
-    }
-
-    seen.add(id);
-
-    return successors(context, id).some(visit);
-  }
-
-  return visit(from);
+export function bindingIds(node: Node) {
+  return node.kind === "map" ? [node.item, node.index] : node.kind === "rescue" ? [node.error] : [];
 }
 
 export function binding(context: Context, ref: RefLookup): Node | undefined {
-  return context.graph.nodes.find(
-    (node) =>
-      (node.kind === "map" && (node.item === ref.ref || node.index === ref.ref)) ||
-      (node.kind === "rescue" && node.error === ref.ref),
-  );
+  if (!context.bindings) {
+    context.bindings = new Map();
+
+    for (const node of context.graph.nodes) {
+      for (const id of bindingIds(node)) {
+        if (!context.bindings.has(id)) {
+          context.bindings.set(id, node);
+        }
+      }
+    }
+  }
+
+  return context.bindings.get(ref.ref);
 }

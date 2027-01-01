@@ -26,8 +26,8 @@ function notices(steps: () => void, modules: Record<string, string> = {}) {
   return Effect.runPromise(stepNotices(graph, join(root, "entry.ts")));
 }
 
-const step = (label: string) =>
-  code(label, { in: {}, out: { kind: "value", type: "json" }, module: "./step.ts" });
+const step = (label: string, module = "./step.ts") =>
+  code(label, { in: {}, out: { kind: "value", type: "json" }, module });
 
 const codeNotices = (source: string, helpers: Record<string, string> = {}) =>
   notices(() => step("work"), { "step.ts": source, ...helpers });
@@ -102,18 +102,22 @@ export default async () => { ${body} };`),
 });
 
 test("a step answers only for the helpers it uses", async () => {
-  const helpers = {
-    "tools.ts": `import { writeFile } from "node:fs/promises";
+  const found = await notices(
+    () => {
+      step("read", "./read.ts");
+      step("publish", "./publish.ts");
+    },
+    {
+      "read.ts": 'import {read} from "./tools"; export default () => read("a");',
+      "publish.ts": 'import {publish} from "./tools"; export default () => publish("a");',
+      "tools.ts": `import { writeFile } from "node:fs/promises";
 export const read = (path: string) => Bun.file(path).text();
 export async function publish(path: string) { await writeFile(path, ""); await fetch(path); }`,
-  };
+    },
+  );
 
-  const step = (name: string) =>
-    `import { ${name} } from "./tools"; export default () => ${name}("a");`;
-
-  expect(await codeNotices(step("read"), helpers)).toEqual([]);
-  expect(await codeNotices(step("publish"), helpers)).toMatchObject([
-    { effects: [{ kind: "write", file: "tools.ts" }, { kind: "network" }] },
+  expect(found).toMatchObject([
+    { steps: ["publish"], effects: [{ kind: "write", file: "tools.ts" }, { kind: "network" }] },
   ]);
 });
 

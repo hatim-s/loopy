@@ -22,12 +22,13 @@ function TextFilter(props: {
 }) {
   const { label, value, onCommit, mono = false, width } = props;
   const [draft, setDraft] = useState(value ?? "");
+  const commit = () => onCommit(draft.trim() || undefined);
 
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        onCommit(draft.trim() || undefined);
+        commit();
       }}
     >
       <input
@@ -37,7 +38,7 @@ function TextFilter(props: {
         aria-label={label}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => onCommit(draft.trim() || undefined)}
+        onBlur={commit}
       />
     </form>
   );
@@ -52,6 +53,19 @@ export function ObservabilityFilterBar(props: {
   onFilter: (patch: Partial<ObservabilitySearch>) => void;
 }) {
   const { tab, period, search, tail, onTail, onFilter } = props;
+
+  function textFilter(field: "runId" | "nodeId" | "text" | "kind", label: string, width: string) {
+    return (
+      <TextFilter
+        key={`${field}:${search[field]}`}
+        label={label}
+        value={search[field]}
+        mono={field !== "text"}
+        width={width}
+        onCommit={(value) => onFilter({ [field]: value })}
+      />
+    );
+  }
 
   return (
     <div className="table-bar">
@@ -74,22 +88,8 @@ export function ObservabilityFilterBar(props: {
           </option>
         ))}
       </select>
-      <TextFilter
-        key={`run:${search.runId}`}
-        label="Run id"
-        value={search.runId}
-        mono
-        width="w-40"
-        onCommit={(runId) => onFilter({ runId })}
-      />
-      <TextFilter
-        key={`node:${search.nodeId}`}
-        label="Node id"
-        value={search.nodeId}
-        mono
-        width="w-36"
-        onCommit={(nodeId) => onFilter({ nodeId })}
-      />
+      {textFilter("runId", "Run id", "w-40")}
+      {textFilter("nodeId", "Node id", "w-36")}
       {tab === "logs" ? (
         <>
           <Segmented
@@ -104,13 +104,7 @@ export function ObservabilityFilterBar(props: {
             ]}
             onChange={(level) => onFilter({ level: level === "all" ? undefined : level })}
           />
-          <TextFilter
-            key={`text:${search.text}`}
-            label="Search messages"
-            value={search.text}
-            width="w-56"
-            onCommit={(text) => onFilter({ text })}
-          />
+          {textFilter("text", "Search messages", "w-56")}
         </>
       ) : (
         <>
@@ -131,14 +125,7 @@ export function ObservabilityFilterBar(props: {
               </option>
             ))}
           </select>
-          <TextFilter
-            key={`kind:${search.kind}`}
-            label="Event kind"
-            value={search.kind}
-            mono
-            width="w-40"
-            onCommit={(kind) => onFilter({ kind })}
-          />
+          {textFilter("kind", "Event kind", "w-40")}
           {search.txn && (
             <button
               type="button"

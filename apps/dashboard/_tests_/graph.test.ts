@@ -1,10 +1,18 @@
 import { expect, test } from "bun:test";
-import { decodeBoundary, graphViewSchema, nodeRunSchema } from "@loopy/contract";
-import { graphModel } from "../src/lib/graph";
+import {
+  decodeBoundary,
+  type GraphView,
+  graphViewSchema,
+  type NodeRun,
+  nodeRunSchema,
+  type RunStatus,
+  sourceArtifactSchema,
+} from "@loopy/contract";
+import { type GraphModel, graphDefinition, graphForRun } from "../src/lib/graph";
 import { focusNodes } from "../src/lib/graph-focus";
 import { graphGroups, layoutGraph } from "../src/lib/graph-layout";
 import { predicateText } from "../src/lib/graph-text";
-import { printOutline } from "../src/lib/outline";
+import { printOutline, sourceListing } from "../src/lib/outline";
 import { nodeTally, runMarks } from "../src/lib/run-marks";
 import { RELEASE, REVIEW, TRIAGE_V1, TRIAGE_V2 } from "./graph-fixtures";
 
@@ -38,7 +46,15 @@ function record(
   );
 }
 
-function states(model: ReturnType<typeof graphModel>) {
+function liveGraph(graph: GraphView, nodeRuns: NodeRun[], status: RunStatus = "running") {
+  return graphForRun(graphDefinition(graph), {
+    nodeRuns,
+    status,
+    coverage: [{ scope: [], complete: true }],
+  });
+}
+
+function states(model: GraphModel) {
   return Object.fromEntries(
     model.nodes.map((node) => [
       node.id,
@@ -51,27 +67,25 @@ function states(model: ReturnType<typeof graphModel>) {
   );
 }
 
-test("a definition draws every compiled node and labels control edges", () => {
-  const model = graphModel(REVIEW, null);
+test("a definition draws every compiled node and only its output join ends the graph", () => {
+  const model = graphDefinition(REVIEW);
 
   expect(model.nodes.map((node) => node.id)).toEqual(REVIEW.nodes.map((node) => node.id));
   expect(new Set(Object.values(states(model)))).toEqual(new Set(["definition"]));
-  expect(model.edges.map((edge) => [edge.from, edge.to, edge.label, edge.taken])).toContainEqual([
-    "1:branch",
-    "2:log",
-    "yes",
-    false,
-  ]);
-  expect(model.edges.find((edge) => edge.kind === "next")?.label).toBeNull();
+  expect(Object.fromEntries(model.nodes.map((node) => [node.id, node.role]))).toMatchObject({
+    "3:join": "junction",
+    "9:join": "junction",
+    "10:join": "end",
+  });
   expect(model.orphans).toEqual([]);
 });
 
 test("nodes without a record never read as executed", () => {
-  const stopped = graphModel(REVIEW, {
-    status: "failed",
-    coverage: [{ scope: [], complete: true }],
-    nodeRuns: [record("0:changes", "succeeded"), record("1:branch", "failed")],
-  });
+  const stopped = liveGraph(
+    REVIEW,
+    [record("0:changes", "succeeded"), record("1:branch", "failed")],
+    "failed",
+  );
 
   expect(states(stopped)).toMatchObject({
     "0:changes": "succeeded",
@@ -84,23 +98,18 @@ test("nodes without a record never read as executed", () => {
     "0:changes->1:branch:next",
   ]);
 
-  const active = graphModel(TRIAGE_V2, {
-    status: "running",
-    coverage: [{ scope: [], complete: true }],
-    nodeRuns: [],
-  });
+  const active = liveGraph(TRIAGE_V2, []);
 
   expect(new Set(Object.values(states(active)))).toEqual(new Set(["not_started"]));
 });
 
 test("only a next edge from a succeeded node into a node that ran in its scope reads as taken", () => {
-  const taken = (model: ReturnType<typeof graphModel>) =>
+  const taken = (model: GraphModel) =>
     model.edges.filter((edge) => edge.taken).map((edge) => edge.id);
 
-  const review = graphModel(REVIEW, {
-    status: "succeeded",
-    coverage: [{ scope: [], complete: true }],
-    nodeRuns: [
+  const review = liveGraph(
+    REVIEW,
+    [
       record("0:changes", "succeeded"),
       record("1:branch", "succeeded"),
       record("2:log", "succeeded"),
@@ -110,32 +119,25 @@ test("only a next edge from a succeeded node into a node that ran in its scope r
       record("9:join", "succeeded"),
       record("10:join", "skipped"),
     ],
-  });
+    "succeeded",
+  );
 
   // Branch arms and joins have records at both ends, but no record says which arm fired.
   expect(taken(review)).toEqual(["0:changes->1:branch:next", "2:log->3:join:next"]);
 
   const scoped = (index: number) =>
-    graphModel(TRIAGE_V2, {
-      status: "running",
-      coverage: [{ scope: [], complete: true }],
-      nodeRuns: [record("1:classify", "succeeded", 0), record("2:log", "running", index)],
-    });
+    liveGraph(TRIAGE_V2, [record("1:classify", "succeeded", 0), record("2:log", "running", index)]);
 
   expect(taken(scoped(0))).toEqual(["1:classify->2:log:next"]);
   expect(taken(scoped(1))).toEqual([]);
 });
 
 test("scoped executions roll up to the most urgent status with counts", () => {
-  const model = graphModel(TRIAGE_V2, {
-    status: "running",
-    coverage: [{ scope: [], complete: true }],
-    nodeRuns: [
-      record("1:classify", "succeeded", 0),
-      record("1:classify", "failed", 1),
-      record("1:classify", "running", 2),
-    ],
-  });
+  const model = liveGraph(TRIAGE_V2, [
+    record("1:classify", "succeeded", 0),
+    record("1:classify", "failed", 1),
+    record("1:classify", "running", 2),
+  ]);
 
   const classify = model.nodes.find((node) => node.id === "1:classify");
 
@@ -149,11 +151,7 @@ test("scoped executions roll up to the most urgent status with counts", () => {
 
 test("the graph and the code view print one tally for a node, in flight or settled", () => {
   const classify = (nodeRuns: ReturnType<typeof record>[]) => {
-    const model = graphModel(TRIAGE_V2, {
-      status: "running",
-      coverage: [{ scope: [], complete: true }],
-      nodeRuns,
-    });
+    const model = liveGraph(TRIAGE_V2, nodeRuns);
 
     const node = model.nodes.find((entry) => entry.id === "1:classify");
     const marks = runMarks({ model, itemOpen: true, scopes: [], now: Date.parse(AT) });
@@ -174,36 +172,14 @@ test("the graph and the code view print one tally for a node, in flight or settl
   expect(classify([record("1:classify", "running")])?.tally).toBeNull();
 });
 
-test("records from another revision surface as orphans instead of attaching to nodes", () => {
-  const run = {
-    status: "succeeded" as const,
-    coverage: [{ scope: [], complete: true }],
-    nodeRuns: [
-      record("0:fetch", "succeeded"),
-      record("1:classify", "succeeded"),
-      record("2:reply", "succeeded"),
-      record("3:join", "succeeded"),
-    ],
-  };
-
-  // The run pinned the first revision; drawing it on the second one must not fit.
-  expect(graphModel(TRIAGE_V1, run).orphans).toEqual([]);
-  expect(graphModel(TRIAGE_V2, run).orphans.map(({ key }) => key.nodeId.toString())).toEqual([
-    "2:reply",
-    "3:join",
-  ]);
-});
-
-test("only the top-level join that carries the output is the end", () => {
-  const roles = Object.fromEntries(
-    graphModel(REVIEW, null).nodes.map((node) => [node.id, node.role]),
-  );
-
-  expect(roles).toMatchObject({ "3:join": "junction", "9:join": "junction", "10:join": "end" });
+test("records missing from a newer revision keep their original execution data", () => {
+  const runs = ["0:fetch", "1:classify", "2:reply", "3:join"].map((id) => record(id, "succeeded"));
+  expect(liveGraph(TRIAGE_V1, runs, "succeeded").orphans).toEqual([]);
+  expect(liveGraph(TRIAGE_V2, runs, "succeeded").orphans).toEqual(runs.slice(2));
 });
 
 test("control nodes read as text: predicates by label, shell commands by argv", () => {
-  const nodes = new Map(graphModel(RELEASE, null).nodes.map((node) => [String(node.id), node]));
+  const nodes = graphDefinition(RELEASE).byId;
 
   const branch = REVIEW.nodes.find((node) => node.kind === "branch");
 
@@ -220,7 +196,7 @@ test("control nodes read as text: predicates by label, shell commands by argv", 
 
 test("only control edges carry labels; sequence and join edges stay quiet", () => {
   const labels = new Map(
-    graphModel(RELEASE, null).edges.map((edge) => [`${edge.from}->${edge.to}`, edge.label]),
+    graphDefinition(RELEASE).edges.map((edge) => [`${edge.from}->${edge.to}`, edge.label]),
   );
 
   expect(labels.get("2:branch->3:fail")).toBe("yes");
@@ -233,7 +209,7 @@ test("only control edges carry labels; sequence and join edges stay quiet", () =
 });
 
 test("frames nest scopes and subgraph calls: map, then the publish subgraph, then its rescue", () => {
-  const { groups, parentOf } = graphGroups(graphModel(RELEASE, null));
+  const { groups, parentOf } = graphGroups(graphDefinition(RELEASE));
   const parents = Object.fromEntries(groups.map((group) => [group.id, group.parent]));
 
   expect(parents).toEqual({
@@ -273,7 +249,7 @@ test("two calls of one subgraph far apart get separate frames", () => {
     edges: RELEASE.edges.map((edge) => ({ ...edge, from: retag(edge.from), to: retag(edge.to) })),
   });
 
-  const subgraphs = graphGroups(graphModel(twice, null)).groups.filter(
+  const subgraphs = graphGroups(graphDefinition(twice)).groups.filter(
     (group) => group.kind === "subgraph",
   );
 
@@ -285,46 +261,32 @@ test("two calls of one subgraph far apart get separate frames", () => {
 });
 
 test("layout runs left to right, keeps arms beside their control and the map's continuation after its body", () => {
-  const x = (model: ReturnType<typeof graphModel>) => {
+  const x = (model: GraphModel) => {
     const boxes = layoutGraph(model).nodes;
 
     return (id: string) => boxes.get(id)?.x ?? Number.NaN;
   };
 
-  const review = x(graphModel(REVIEW, null));
+  const review = x(graphDefinition(REVIEW));
   expect(review("0:changes")).toBeLessThan(review("1:branch"));
   expect(review("1:branch")).toBeLessThan(review("10:join"));
   // The one-node yes arm starts beside the branch, not next to the merge.
   expect(review("2:log")).toBeLessThan(review("5:prompt"));
 
-  const release = x(graphModel(RELEASE, null));
+  const release = x(graphDefinition(RELEASE));
   expect(release("26:join")).toBeLessThan(release("27:join"));
   expect(release("16:publish/build")).toBeLessThan(release("28:notes"));
 });
 
 test("the first view frames the run where it is: inner work in flight, else failures, else the entry", () => {
-  const scoped = (nodeId: string, status: "succeeded" | "failed" | "running") => ({
-    ...record(nodeId, status),
-    key: { runId: "run-1", nodeId, scope: [] },
-  });
+  const focus = (...runs: NodeRun[]) => focusNodes(liveGraph(RELEASE, runs), RELEASE.entry);
 
-  const parse = (nodeRuns: ReturnType<typeof scoped>[]) =>
-    graphModel(RELEASE, {
-      status: "running",
-      coverage: [{ scope: [], complete: true }],
-      nodeRuns: nodeRuns.map((entry) => decodeBoundary(nodeRunSchema)(entry)),
-    });
-
-  const live = parse([scoped("15:map", "running"), scoped("16:publish/build", "running")]);
-  expect(focusNodes(live, RELEASE.entry)).toEqual(["16:publish/build"]);
-
-  const control = parse([scoped("7:parallel", "running")]);
-  expect(focusNodes(control, RELEASE.entry)).toEqual(["7:parallel"]);
-
-  const failed = parse([scoped("0:status", "succeeded"), scoped("1:plan", "failed")]);
-  expect(focusNodes(failed, RELEASE.entry)).toEqual(["1:plan"]);
-
-  expect(focusNodes(graphModel(RELEASE, null), RELEASE.entry)).toEqual(["0:status"]);
+  expect(focus(record("15:map", "running"), record("16:publish/build", "running"))).toEqual([
+    "16:publish/build",
+  ]);
+  expect(focus(record("7:parallel", "running"))).toEqual(["7:parallel"]);
+  expect(focus(record("0:status", "succeeded"), record("1:plan", "failed"))).toEqual(["1:plan"]);
+  expect(focusNodes(graphDefinition(RELEASE), RELEASE.entry)).toEqual(["0:status"]);
 });
 
 test("the outline prints every node after a control block, with the SDK's builder names", () => {
@@ -334,14 +296,30 @@ test("the outline prints every node after a control block, with the SDK's builde
     RELEASE.edges.filter((edge) => edge.kind === "join").map((edge) => String(edge.to)),
   );
 
-  const printed = new Set(ranges.map((range) => String(range.nodeId)));
+  const visible = RELEASE.nodes.filter((node) => node.kind !== "join" || !merged.has(node.id));
 
-  for (const node of RELEASE.nodes) {
-    if (!(node.kind === "join" && merged.has(String(node.id)))) {
-      expect(printed).toContain(String(node.id));
-    }
-  }
+  expect(new Set(ranges.map((range) => range.nodeId))).toEqual(
+    new Set(visible.map((node) => node.id)),
+  );
 
   expect(content).toContain("switch_(input.channel, {");
   expect(content).toContain("finally_({");
+});
+
+test("a warm graph shows its own source or its outline after a newer revision is saved", () => {
+  const graph = { graph: REVIEW, revision: "a".repeat(64) };
+
+  const source = (revision: string) =>
+    decodeBoundary(sourceArtifactSchema)({
+      status: "available",
+      version: 1,
+      revision,
+      files: [{ id: "file-1", path: "review.ts", content: "saved text" }],
+      ranges: [],
+    });
+
+  expect(sourceListing(graph, source(graph.revision))?.files[0]?.content).toBe("saved text");
+  expect(sourceListing(graph, source("b".repeat(64)))?.files[0]?.content).toBe(
+    printOutline(REVIEW).content,
+  );
 });

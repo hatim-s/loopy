@@ -1,8 +1,8 @@
 import {
   DEFAULT_PAGE_SIZE,
   type EventSummaryView,
-  executionKeyString,
   type GlobalLogsPage,
+  type LogSummaryView,
   PAGE_LIMIT,
   type RunView,
 } from "@loopy/contract";
@@ -19,17 +19,18 @@ import {
   runPageQuery,
   scopePageQuery,
 } from "./queries";
+import { pageExecution } from "./run-focus";
 import type {
   EventFilters,
-  ExecutionRow,
-  ExecutionScope,
+  ExecutionSelection,
   LogFilters,
-  LogRow,
   Pager,
+  RunDetails,
   RunListFilters,
   ScanInfo,
   ScopeItemQuery,
   ScopeItemRow,
+  ScopeTuple,
 } from "./view-models";
 
 /**
@@ -68,14 +69,14 @@ function usePager<
   pageSize: number;
   query: (cursor: C | undefined, depth: number) => UseQueryOptions<D, Error, D, K>;
   nextCursor: (data: D) => C | null;
-  view: (data: D, depth: number) => { rows: Row[] } & Extra;
+  view: (data: D) => { rows: Row[] } & Extra;
 }): Pager<Row, Extra> {
   const stack = useCursorStack<C>(JSON.stringify(spec.identity));
   const page = useQuery(spec.query(stack.cursor, stack.depth));
 
   return {
     ...mapLoaded(loaded(page), (data) => ({
-      ...spec.view(data, stack.depth),
+      ...spec.view(data),
       offset: stack.depth * spec.pageSize,
       hasNext: spec.nextCursor(data) !== null,
       hasPrevious: stack.hasPrevious,
@@ -105,17 +106,15 @@ function scanInfo(page: Pick<GlobalLogsPage, "scannedToAt" | "oldestAt" | "newes
 
 export function useRunPages(filters: RunListFilters, pageSize: number): Pager<RunView> {
   const backend = useBackend();
-  const from = useFrom(filters.period);
+  const { period, ...query } = filters;
+  const from = useFrom(period);
 
   return usePager({
     identity: { filters, pageSize },
     pageSize,
     query: (before: string | undefined) =>
       runPageQuery(backend, {
-        slug: filters.slug,
-        status: filters.status,
-        waiting: filters.waiting,
-        workspace: filters.workspace,
+        ...query,
         from,
         limit: Math.min(PAGE_LIMIT, pageSize),
         before,
@@ -125,37 +124,52 @@ export function useRunPages(filters: RunListFilters, pageSize: number): Pager<Ru
   });
 }
 
-export function useExecutions(
-  runId: string,
-  filters: ExecutionScope | null,
-): Pager<ExecutionRow, { complete: boolean }> {
+export function useRunExecutions(
+  snapshot: RunDetails,
+  item: ScopeTuple | null,
+  selected: string | null,
+  selectedScope: ScopeTuple | null,
+) {
   const backend = useBackend();
+  const { id } = snapshot.run;
+  const itemKey = item?.length ? scopeKey(item) : null;
 
-  return usePager({
-    identity: { runId, filters },
-    pageSize: DEFAULT_PAGE_SIZE,
-    query: (after: string | undefined) =>
-      executionPageQuery(
-        backend,
-        runId,
-        filters === null
-          ? null
-          : {
-              scope: scopeKey(filters.scope),
-              nodeId: filters.nodeId,
-              after,
-              limit: DEFAULT_PAGE_SIZE,
-            },
-      ),
-    nextCursor: (data) => data.next,
-    view: (data, depth) => ({
-      rows: data.items.map((execution) => ({
-        execution,
-        truncatedOutputBytes: data.truncatedOutputs[executionKeyString(execution.key)] ?? null,
-      })),
-      complete: depth === 0 && data.next === null,
-    }),
-  });
+  const itemPage = useQuery(
+    executionPageQuery(backend, id, itemKey ? { scope: itemKey, limit: DEFAULT_PAGE_SIZE } : null),
+  );
+
+  const scope = selectedScope && scopeKey(selectedScope);
+  const inItem = itemKey !== null && scope === itemKey;
+
+  const current =
+    scope === "[]"
+      ? {
+          items: snapshot.nodeRuns,
+          next: snapshot.nodeRunsNext,
+          truncatedOutputs: snapshot.truncatedOutputs,
+        }
+      : inItem
+        ? itemPage.data
+        : undefined;
+
+  const known = pageExecution(current, selected);
+
+  const lookup =
+    selected && scope && known === undefined && !(inItem && itemPage.isPending)
+      ? { scope, nodeId: selected, limit: 1 }
+      : null;
+
+  const deferred = useQuery(executionPageQuery(backend, id, lookup));
+
+  const selection: ExecutionSelection | null = selectedScope && {
+    scope: selectedScope,
+    row:
+      known === undefined
+        ? mapLoaded(loaded(deferred), (page) => pageExecution(page, selected) ?? null)
+        : { state: "ready", data: known, fetching: false },
+  };
+
+  return { itemPage: itemPage.data, extra: deferred.data?.items, selection };
 }
 
 export function useScopeItems(runId: string, filters: ScopeItemQuery): Pager<ScopeItemRow> {
@@ -177,9 +191,10 @@ export function useScopeItems(runId: string, filters: ScopeItemQuery): Pager<Sco
   });
 }
 
-export function useLogPages(filters: LogFilters): Pager<LogRow, ScanInfo> {
+export function useLogPages(filters: LogFilters): Pager<LogSummaryView, ScanInfo> {
   const backend = useBackend();
-  const from = useFrom(filters.period);
+  const { period, tail, ...query } = filters;
+  const from = useFrom(period);
 
   return usePager({
     identity: filters,
@@ -187,54 +202,24 @@ export function useLogPages(filters: LogFilters): Pager<LogRow, ScanInfo> {
     query: (before: number | undefined, depth) =>
       logPageQuery(
         backend,
-        {
-          slug: filters.slug,
-          workspace: filters.workspace,
-          runId: filters.runId,
-          nodeId: filters.nodeId,
-          status: filters.status,
-          level: filters.level,
-          text: filters.text,
-          executionKey: filters.executionKey,
-          from,
-          before,
-          limit: DEFAULT_PAGE_SIZE,
-        },
-        filters.tail && depth === 0,
+        { ...query, from, before, limit: DEFAULT_PAGE_SIZE },
+        tail && depth === 0,
       ),
     nextCursor: (data) => (data.hasMore ? data.next : null),
-    view: (data) => ({
-      rows: data.items.map(({ dataBytes, ...row }) => ({ ...row, hasData: dataBytes > 0 })),
-      ...scanInfo(data),
-    }),
+    view: (data) => ({ rows: data.items, ...scanInfo(data) }),
   });
 }
 
 export function useEventPages(filters: EventFilters): Pager<EventSummaryView, ScanInfo> {
   const backend = useBackend();
-  const from = useFrom(filters.period);
+  const { period, ...query } = filters;
+  const from = useFrom(period);
 
   return usePager({
     identity: filters,
     pageSize: DEFAULT_PAGE_SIZE,
     query: (before: number | undefined, depth) =>
-      eventPageQuery(
-        backend,
-        {
-          slug: filters.slug,
-          workspace: filters.workspace,
-          runId: filters.runId,
-          nodeId: filters.nodeId,
-          entity: filters.entity,
-          status: filters.status,
-          kind: filters.kind,
-          txn: filters.txn,
-          from,
-          before,
-          limit: DEFAULT_PAGE_SIZE,
-        },
-        depth === 0,
-      ),
+      eventPageQuery(backend, { ...query, from, before, limit: DEFAULT_PAGE_SIZE }, depth === 0),
     nextCursor: (data) => (data.hasMore ? data.next : null),
     view: (data) => ({ rows: data.items, ...scanInfo(data) }),
   });

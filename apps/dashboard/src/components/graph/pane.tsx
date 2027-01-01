@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { GraphModel } from "../../lib/graph";
-import { focusNodes } from "../../lib/graph-focus";
-import type { GraphLayout } from "../../lib/graph-layout";
-import { GraphCanvas } from "./canvas";
+
+const GraphCanvas = lazy(() => import("./canvas"));
 
 /**
  * The graph inside a page pane. It measures the pane before mounting the canvas, because the
@@ -11,14 +10,13 @@ import { GraphCanvas } from "./canvas";
  */
 export function GraphPane(props: {
   model: GraphModel;
-  layout: GraphLayout;
   entry: string;
   /** Remounts the canvas, which reframes it. Use the revision. */
   revision: string;
   selected: string | null;
   onSelect: (id: string | null) => void;
 }) {
-  const { model, layout, entry, revision, selected, onSelect } = props;
+  const { model, entry, revision, selected, onSelect } = props;
   const box = useRef<HTMLDivElement>(null);
   const [pane, setPane] = useState<{ width: number; height: number } | null>(null);
 
@@ -34,7 +32,8 @@ export function GraphPane(props: {
 
       // Only the first size matters; later resizes keep the reader's pan and zoom.
       if (rect && rect.width > 0 && rect.height > 0) {
-        setPane((current) => current ?? { width: rect.width, height: rect.height });
+        setPane({ width: rect.width, height: rect.height });
+        observer.disconnect();
       }
     });
 
@@ -43,20 +42,19 @@ export function GraphPane(props: {
     return () => observer.disconnect();
   }, []);
 
-  const focus = useMemo(() => focusNodes(model, entry), [model, entry]);
-
   return (
     <div ref={box} className="relative h-full min-h-[360px] w-full">
       {pane !== null && model.nodes.length > 0 && (
-        <GraphCanvas
-          key={revision}
-          model={model}
-          layout={layout}
-          focus={focus}
-          selected={selected}
-          onSelect={onSelect}
-          pane={pane}
-        />
+        <Suspense fallback={<p className="p-4 text-muted">Loading the graph.</p>}>
+          <GraphCanvas
+            key={revision}
+            model={model}
+            entry={entry}
+            selected={selected}
+            onSelect={onSelect}
+            pane={pane}
+          />
+        </Suspense>
       )}
       {model.nodes.length === 0 && (
         <p className="grid h-full place-items-center text-muted">

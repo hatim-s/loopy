@@ -1,13 +1,13 @@
 import { realpath } from "node:fs/promises";
-import { type ExecutionSpec, ExecutorError, specBundles } from "@loopy/core";
+import { type ExecutionSpec, specBundleHash } from "@loopy/core";
 import { Effect } from "effect";
 import { secretRedactor } from "../os";
-import type { WorkerOptions } from "./worker-protocol";
+import { executionError, type WorkerOptions } from "./worker-protocol";
 
 const pathOf = (path: string) =>
   Effect.tryPromise({
     try: () => realpath(path),
-    catch: (cause) => new ExecutorError({ operation: "execute", cause }),
+    catch: executionError,
   });
 
 /** Resolve inputs before claiming. Missing artifacts must not consume an execution attempt. */
@@ -19,21 +19,13 @@ export const prepareExecution = Effect.fn("ExecutionWorker.prepare")(function* (
   const home = yield* pathOf(options.home);
   const workspace = yield* pathOf(options.workspace);
 
-  const bundles: Record<string, string> = {};
+  const hash = specBundleHash(spec);
+  const source = hash === undefined ? undefined : options.bundles[hash];
 
-  for (const hash of specBundles(spec)) {
-    const source = options.bundles[hash];
-
-    if (source === undefined) {
-      return yield* Effect.fail(
-        new ExecutorError({
-          operation: "execute",
-          cause: new Error("Execution bundle was not supplied. Save the loopy again."),
-        }),
-      );
-    }
-
-    bundles[hash] = yield* pathOf(source);
+  if (hash !== undefined && source === undefined) {
+    return yield* executionError(
+      new Error("Execution bundle was not supplied. Save the loopy again."),
+    );
   }
 
   return {
@@ -41,7 +33,7 @@ export const prepareExecution = Effect.fn("ExecutionWorker.prepare")(function* (
     redact: secretRedactor(Object.values(env)),
     home,
     workspace,
-    bundles,
+    bundle: source === undefined ? undefined : yield* pathOf(source),
   };
 });
 

@@ -7,7 +7,7 @@ import { fixtureSecretStore } from "../../runtime/_tests_/fixtures/secret-store"
 import { startTestDaemon } from "../../runtime/_tests_/fixtures/server";
 import { onCleanup } from "../../runtime/_tests_/fixtures/test-scope";
 import { until } from "../../runtime/_tests_/fixtures/wait";
-import { cli, spawnCli } from "./fixtures/cli";
+import { capture, cli, spawnCli } from "./fixtures/cli";
 
 const READER = resolve(import.meta.dir, "fixtures/secret-reader.ts");
 
@@ -50,9 +50,12 @@ finally:
     });
 
     onCleanup(async () => {
-      child.stdin.end();
-      child.kill();
-      await child.exited;
+      try {
+        await child.stdin.end();
+      } finally {
+        child.kill();
+        await child.exited;
+      }
     });
 
     const stdout = await new Response(child.stdout).text();
@@ -97,15 +100,9 @@ test("invalid piped secret input never appears in command output", async () => {
   ] as const;
 
   for (const [input, error] of invalid) {
-    const child = spawnCli({ cwd, home: cwd }, ["secret", "set", "TOKEN", "--stdin"], "pipe");
-    child.stdin.write(input);
-    child.stdin.end();
-
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const { stdout, stderr, code } = await capture(
+      spawnCli({ cwd, home: cwd }, ["secret", "set", "TOKEN", "--stdin"], input),
+    );
 
     expect(code).toBe(1);
     expect(stdout).toBe("");
@@ -134,25 +131,26 @@ test("CLI stdin entry and name-only listing do not disclose values", async () =>
 
     return readDaemonFile(home);
   });
-  const child = spawnCli(place, ["secret", "set", "orbit-cookie", "--stdin"], "pipe");
-  child.stdin.write("sensitive-marker\n");
-  child.stdin.end();
-  expect(await child.exited).toBe(0);
-  expect(await new Response(child.stdout).text()).not.toContain("sensitive-marker");
-  expect(await new Response(child.stderr).text()).not.toContain("sensitive-marker");
+
+  const result = await capture(
+    spawnCli(
+      place,
+      ["secret", "set", "orbit-cookie", "--stdin"],
+      Buffer.from("sensitive-marker\n"),
+    ),
+  );
+
+  expect(result.code).toBe(0);
+  expect(result.stdout).not.toContain("sensitive-marker");
+  expect(result.stderr).not.toContain("sensitive-marker");
   expect(await Effect.runPromise(secretStore.values(["orbit-cookie"]))).toEqual({
     "orbit-cookie": "sensitive-marker",
   });
 
-  const add = async (value: string) => {
-    const adding = spawnCli(place, ["secret", "add", "openai-key", "--stdin"], "pipe");
-    adding.stdin.write(value);
-    adding.stdin.end();
+  const add = (value: string) =>
+    capture(spawnCli(place, ["secret", "add", "openai-key", "--stdin"], Buffer.from(value)));
 
-    return { code: await adding.exited, stderr: await new Response(adding.stderr).text() };
-  };
-
-  expect(await add("first-fixture-key")).toEqual({ code: 0, stderr: "" });
+  expect(await add("first-fixture-key")).toMatchObject({ code: 0, stderr: "" });
   expect(await add("second-fixture-key")).toMatchObject({
     code: 1,
     stderr: expect.stringContaining("Replace it with loopy secret set openai-key."),
@@ -208,7 +206,6 @@ test("env-file import is atomic, preserves literal values and only replaces on r
 
   const imported = await cli(place, "secret", "import", "fixture.env", "--replace");
   expect(imported).toMatchObject({ code: 0, stderr: "" });
-  expect(imported.stderr).toBe("");
   expect(JSON.parse(imported.stdout)).toEqual({ names: ["COOKIE", "API_TOKEN"] });
   expect(await Effect.runPromise(secretStore.snapshot())).toEqual({
     COOKIE: cookie,

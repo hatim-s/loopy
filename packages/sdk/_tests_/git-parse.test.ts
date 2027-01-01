@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { ParserInput } from "../src";
 import {
   parseBranch,
   parseDiff,
@@ -13,11 +12,7 @@ import {
   parseTag,
   parseWorktreeList,
 } from "../src/shell/parse/git";
-import { fixture } from "./fixtures/shell-parse";
-
-function result(stdout: string): ParserInput {
-  return { stdout, stderr: "", exitCode: 0 };
-}
+import { fixture, result } from "./fixtures/shell-parse";
 
 test("status parses changes, conflicts and tracking", async () => {
   const parsed = parseStatus(result(await fixture("git", "status")));
@@ -49,11 +44,17 @@ test("status parses changes, conflicts and tracking", async () => {
   });
 });
 
-test("status retains literal newlines and tabs in paths", async () => {
+test("status validates field boundaries and retains literal whitespace in paths", async () => {
   expect(parseStatus(result(await fixture("git", "status-paths"))).staged).toEqual([
     { path: "line\nbreak.txt", status: "added" },
     { path: "tab\té.txt", status: "added" },
   ]);
+  const sha = "a".repeat(40);
+  const line = `1 .M N... 100644 100644 100644 ${sha} ${sha}   two  spaces\0`;
+  expect(parseStatus(result(line)).unstaged).toEqual([
+    { path: "  two  spaces", status: "modified" },
+  ]);
+  expect(() => parseStatus(result(line.replace("100644", "100948")))).toThrow("100948");
 });
 
 test("log preserves multiline bodies and separator bytes", async () => {
@@ -84,6 +85,8 @@ test("diff and diffNames retain renames and binary counts", async () => {
     { path: "rename new.txt", from: "rename old.txt", status: "R100" },
     { path: "staged.txt", status: "M" },
   ]);
+  expect(() => parseDiff(result("0\t0\t\0old.txt\0"))).toThrow("old.txt");
+  expect(() => parseDiff(result("0\t0\t\0\0new.txt\0"))).toThrow("new.txt");
 });
 
 test("branch and worktree records retain optional state", async () => {

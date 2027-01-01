@@ -1,12 +1,12 @@
 import { inputValidationIssue } from "../input";
 import type { Diagnostic, Graph } from ".";
-import { ancestors, binding, bodyEntries, refs, sameBody, scopeReaches, values } from "./context";
+import { ancestors, binding, bindingIds, bodyEntry, sameBody, scopeReaches } from "./context";
 import { nodeNames } from "./names";
 import type { Node } from "./nodes";
 import { checkPredicate, hasSize } from "./predicate";
-import { isRef } from "./ref";
+import { isRef, refs, values } from "./ref";
 import { type ValidationContext as Context, diagnostic, structureRules } from "./structure";
-import { graphTypeResolver } from "./type";
+import { typeContext } from "./type";
 import { INPUT_REF, isReservedGraphName, isScalarType, type Ref, type RefLookup } from "./values";
 
 function visible(context: Context, producer: Node, consumer: Node): boolean {
@@ -69,11 +69,9 @@ function refError(context: Context, ref: Ref, consumer: Node | null): Diagnostic
   const handler =
     owner?.kind !== "rescue" ||
     (consumer &&
-      [consumer, ...ancestors(consumer, context.nodes)].some((node) => {
-        const entries = bodyEntries(context, node);
-
-        return node.scope === owner.id && entries.length === 1 && entries[0] === owner.handler;
-      }));
+      [consumer, ...ancestors(consumer, context.nodes)].some(
+        (node) => node.scope === owner.id && bodyEntry(context, node) === owner.handler,
+      ));
 
   const allowed = owner
     ? local && handler
@@ -104,7 +102,7 @@ function references(context: Context): Diagnostic[] {
 function predicates(context: Context): Diagnostic[] {
   return context.graph.nodes.flatMap((node) =>
     node.kind === "branch"
-      ? checkPredicate(node.predicate, (ref) => context.resolveType(ref)).map((error) =>
+      ? checkPredicate(node.predicate, context.resolveType).map((error) =>
           diagnostic(error.code, node.id, error.message),
         )
       : values(node).some(hasSize)
@@ -128,10 +126,7 @@ function bindings({ graph }: Context): Diagnostic[] {
   const seen = new Set<string>([INPUT_REF, ...graph.nodes.map((node) => node.id)]);
 
   return graph.nodes.flatMap((node) => {
-    const ids =
-      node.kind === "map" ? [node.item, node.index] : node.kind === "rescue" ? [node.error] : [];
-
-    return ids.flatMap((id) => {
+    return bindingIds(node).flatMap((id) => {
       const duplicate = seen.has(id);
       seen.add(id);
 
@@ -171,13 +166,7 @@ function inputValidation({ graph }: Context): Diagnostic[] {
 }
 
 export function validateGraph(graph: Graph): Diagnostic[] {
-  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
-
-  const context: Context = {
-    graph,
-    nodes,
-    resolveType: graphTypeResolver(graph, nodes),
-  };
+  const context = typeContext(graph);
 
   return [
     inputValidation,

@@ -1,87 +1,63 @@
-function unsupported(character: string): never {
-  throw new Error(
-    `Unsupported shell character '${character}'. Pass stdin or use separate commands instead.`,
-  );
+function checkOperator(line: string, index: number) {
+  const char = line.charAt(index);
+
+  if ("|><;&`".includes(char) || line.startsWith("$(", index)) {
+    throw new Error(
+      `Unsupported shell character '${char === "$" ? "$(" : char}'. Pass stdin or use separate commands instead.`,
+    );
+  }
 }
 
-function quotedCharacter(line: string, index: number, quote: string) {
-  const character = line.charAt(index);
-
-  if (quote === '"' && character === "\\" && ['"', "\\"].includes(line.charAt(index + 1))) {
-    return { text: line.charAt(index + 1), consumed: 2 };
+function escapes(quote: string, next: string): boolean {
+  if (!quote && !next) {
+    throw new Error(
+      "Trailing backslash in command. Add an escaped character or remove the backslash.",
+    );
   }
 
-  return { text: character, consumed: 1 };
-}
-
-function unquotedCharacter(line: string, index: number) {
-  const character = line.charAt(index);
-
-  if (character === "\\") {
-    if (index + 1 === line.length) {
-      throw new Error(
-        "Trailing backslash in command. Add an escaped character or remove the backslash.",
-      );
-    }
-
-    return { text: line.charAt(index + 1), consumed: 2 };
-  }
-
-  if ("|><;&`".includes(character) || line.slice(index, index + 2) === "$(") {
-    unsupported(character === "$" ? "$(" : character);
-  }
-
-  return { text: character, consumed: 1 };
+  return !quote || (quote === '"' && (next === '"' || next === "\\"));
 }
 
 export function parseArgv(line: string): string[] {
   const words: string[] = [];
-  let word = "";
-  let started = false;
+  let word: string | undefined;
   let quote = "";
 
   for (let index = 0; index < line.length; index++) {
-    const character = line.charAt(index);
+    const char = line.charAt(index);
 
-    if (quote) {
-      if (character === quote) {
-        quote = "";
-        continue;
-      }
-
-      const part = quotedCharacter(line, index, quote);
-      word += part.text;
-      index += part.consumed - 1;
-      continue;
-    }
-
-    if (/\s/u.test(character)) {
-      if (started) {
+    if (!quote && /\s/u.test(char)) {
+      if (word !== undefined) {
         words.push(word);
-        word = "";
-        started = false;
+        word = undefined;
       }
 
       continue;
     }
 
-    started = true;
+    // Opening a quote starts a word even when the quoted argument is empty.
+    word ??= "";
 
-    if (character === "'" || character === '"') {
-      quote = character;
-      continue;
+    if (char === quote) {
+      quote = "";
+    } else if (!quote && (char === "'" || char === '"')) {
+      quote = char;
+    } else if (char === "\\" && escapes(quote, line.charAt(index + 1))) {
+      word += line.charAt(++index);
+    } else {
+      if (!quote) {
+        checkOperator(line, index);
+      }
+
+      word += char;
     }
-
-    const part = unquotedCharacter(line, index);
-    word += part.text;
-    index += part.consumed - 1;
   }
 
   if (quote) {
     throw new Error(`Unterminated ${quote} quote. Close the quote before running the command.`);
   }
 
-  if (started) {
+  if (word !== undefined) {
     words.push(word);
   }
 

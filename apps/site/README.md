@@ -1,6 +1,6 @@
 # Loopy site
 
-The landing page, as a Vite + React app. It is one screen: two ink koi swim a figure-eight behind the headline, a light breeze ruffles the water and a tap sends out rings.
+Vite serves one static page. Two ink koi swim a figure-eight behind the headline, a light breeze ruffles the water and a tap sends out rings.
 
 ```sh
 bun run --filter @loopy/site dev
@@ -10,7 +10,7 @@ Then open http://127.0.0.1:4280/. `bun run --filter @loopy/site build` writes `d
 
 Layout:
 
-- `src/app.tsx` is the page: the bar, the words, the install command and the line at the foot.
+- `index.html` holds the page. `src/main.ts` copies the install command and mounts the pond.
 - `src/lib/pond/` draws the pond in WebGL2. `loop.ts` traces the figure-eight, `swim.ts` bends each fish's mesh along it from the clock alone, `shaders.ts` holds the fish and water passes, `gl.ts` the WebGL setup and `pond.ts` ties them to the page.
 - `src/assets/` holds the ink koi. Each picture is ink on white, and the page tints it with the palette tokens. The matte hides the pale fish wherever the dark one swims over it.
 - `src/styles/site.css` holds every style. The palette is at the top, in the dashboard's token names.

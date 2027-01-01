@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { aborted, KILL_GRACE_MS, spawnPeer } from "../os";
 import {
   decodeReply,
+  executionError,
   type ForwardBatch,
   type WorkerMessage,
   type WorkerReply,
@@ -15,8 +16,6 @@ type Pending = {
   log?: ForwardBatch;
   finish: (failure?: ExecutorError) => void;
 };
-
-const failed = (cause: unknown) => new ExecutorError({ operation: "execute", cause });
 
 // Limit how many author processes one supervisor can have in flight and how long it retains
 // allocations from a burst. A paused or completed activation closes all its workers immediately.
@@ -66,7 +65,7 @@ export class WorkerClient {
       clearTimeout(this.kill);
 
       for (const pending of this.pending.values()) {
-        pending.finish(failed(new Error("Worker stopped before confirming its receipt.")));
+        pending.finish(executionError(new Error("Worker stopped before confirming its receipt.")));
       }
 
       this.pending.clear();
@@ -171,7 +170,7 @@ export class WorkerClient {
         return;
       }
 
-      interrupted = failed(cause);
+      interrupted = executionError(cause);
       this.send({ kind: "abort", id, cancel: isCancelRequest(signal) });
       // The deadline includes the author's own termination grace. Only a stuck
       // supervisor escalates to a process-wide kill.

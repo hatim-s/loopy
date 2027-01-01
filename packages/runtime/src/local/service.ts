@@ -1,8 +1,14 @@
 import type { DashboardReader } from "@loopy/contract";
 import type { Store } from "@loopy/core";
 import { Effect } from "effect";
-import { canonicalPath, SecretStore, workspaceRefusal } from "../os";
-import { GenerationError, makeService, ServiceError, WorkspaceError } from "../service";
+import { canonicalPath, checkedWorkspace, SecretStore } from "../os";
+import {
+  GenerationError,
+  makeService,
+  type Service,
+  ServiceError,
+  WorkspaceError,
+} from "../service";
 import { Registry } from "./registry";
 import { generateCommand } from "./typegen/generate";
 
@@ -11,22 +17,14 @@ export function makeLocalService(options: {
   store: Store & DashboardReader;
   registry?: Registry;
   secretStore?: SecretStore;
-}) {
+}): Service {
   let cached = options.registry;
   const secrets = options.secretStore ?? new SecretStore(options.home);
 
-  const registry = Effect.suspend(() => {
-    if (cached !== undefined) {
-      return Effect.succeed(cached);
-    }
+  const registry = Effect.gen(function* () {
+    cached ??= yield* Registry.make(options.home, secrets);
 
-    return Registry.make(options.home, secrets).pipe(
-      Effect.tap((opened) =>
-        Effect.sync(() => {
-          cached = opened;
-        }),
-      ),
-    );
+    return cached;
   });
 
   return makeService({
@@ -39,10 +37,7 @@ export function makeLocalService(options: {
       }),
     runWorkspace: (workspace, mode) =>
       Effect.try({
-        try: () => ({
-          canonical: canonicalPath(workspace),
-          refusal: workspaceRefusal(workspace, { mode, loopyHome: options.home }),
-        }),
+        try: () => checkedWorkspace(workspace, { mode, loopyHome: options.home }),
         catch: (cause) => new WorkspaceError({ cause }),
       }).pipe(
         Effect.flatMap(({ canonical, refusal }) =>
@@ -60,4 +55,4 @@ export function makeLocalService(options: {
   });
 }
 
-export type LocalService = ReturnType<typeof makeLocalService>;
+export type { Service as LocalService };

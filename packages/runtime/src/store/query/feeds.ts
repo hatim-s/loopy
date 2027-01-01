@@ -6,190 +6,140 @@ import type {
   LogPageQuery,
   LogSummaryView,
 } from "@loopy/contract";
-import type { RunStatus } from "@loopy/core";
 import type { SqlContext } from "../context";
 import type { SqlValue } from "../driver";
-import { FEED_SCAN_LIMIT, scanPage } from "./scan";
+import { StoredDataError } from "../operation";
 
-type FeedRow = {
-  runId: string | null;
-  slug: string | null;
-  workspace: string | null;
-  status: RunStatus | null;
-  at: string;
-  nodeId: string | null;
+const SCAN_LIMIT = 2000;
+
+const STREAM_TEXT = `CASE WHEN f.message IN ('stdout','stderr') AND json_valid(f.record)
+  THEN CASE WHEN json_type(f.record,'$.data')='text' THEN json_extract(f.record,'$.data') END END`;
+
+const LOG_COLUMNS = `f.id,f.run_id AS runId,r.slug,f.seq,f.at,
+  f.node_id AS nodeId,f.execution_key AS executionKey,f.attempt,f.level,
+  substr(f.message,1,1024) AS message,substr(${STREAM_TEXT},1,1024) AS textPreview,
+  f.data_bytes AS dataBytes`;
+
+const EVENT_COLUMNS = `f.sequence,f.at,f.txn,f.run_id AS runId,COALESCE(r.slug,f.slug) AS slug,
+  f.node_id AS nodeId,f.entity,f.kind`;
+
+type FeedRows = {
+  logs: Omit<LogSummaryView, "textPreview"> & { textPreview: string | null };
+  events: EventSummaryView;
 };
 
-function commonMatch(row: FeedRow, query: LogPageQuery | EventPageQuery) {
-  return (
-    (query.runId === undefined || row.runId === query.runId) &&
-    (query.slug === undefined || row.slug === query.slug) &&
-    (query.workspace === undefined || row.workspace === query.workspace) &&
-    (query.status === undefined || row.status === query.status) &&
-    (query.nodeId === undefined || row.nodeId === query.nodeId) &&
-    (query.from === undefined || row.at >= query.from) &&
-    (query.to === undefined || row.at < query.to)
-  );
+type FeedProgress = Pick<
+  GlobalLogsPage,
+  "scanned" | "next" | "oldest" | "newest" | "oldestAt" | "newestAt" | "scannedToAt"
+>;
+
+function feedFilters(
+  query: LogPageQuery | EventPageQuery,
+  logs: boolean,
+): [string, string | undefined][] {
+  return [
+    [logs ? "r.slug=?" : "COALESCE(r.slug,f.slug)=?", query.slug],
+    [logs ? "r.workspace=?" : "COALESCE(r.workspace,f.workspace)=?", query.workspace],
+    ["r.status=?", query.status],
+    ["f.node_id=?", query.nodeId],
+    ["f.at>=?", query.from],
+    ["f.at<?", query.to],
+  ];
 }
 
-function feedBounds(ctx: SqlContext, table: "logs" | "events", key: "id" | "sequence") {
-  const bound = (order: "ASC" | "DESC") =>
-    ctx.db
-      .query<{ key: number; at: string }, []>(
-        `SELECT ${key} AS key,at FROM ${table} ORDER BY ${key} ${order} LIMIT 1`,
-      )
-      .get();
+function readFeed<Table extends keyof FeedRows>(
+  ctx: SqlContext,
+  query: LogPageQuery | EventPageQuery,
+  table: Table,
+  filters: [string, string | undefined][],
+) {
+  const logs = table === "logs";
+  const key = logs ? "id" : "sequence";
 
-  const oldest = bound("ASC");
-  const newest = bound("DESC");
+  const { order, bound, direction, fence, end } =
+    query.after === undefined
+      ? { order: "DESC", bound: "MIN", direction: "<", fence: ">=", end: 0 }
+      : { order: "ASC", bound: "MAX", direction: ">", fence: "<=", end: Number.MAX_SAFE_INTEGER };
 
-  return {
-    oldest: oldest?.key ?? null,
-    newest: newest?.key ?? null,
-    oldestAt: oldest?.at ?? null,
-    newestAt: newest?.at ?? null,
-  };
-}
+  const cursor = query.after ?? query.before ?? Number.MAX_SAFE_INTEGER;
+  const scope = query.runId === undefined ? "" : "AND f.run_id=?2";
+  const start = `f.${key}${direction}?1 ${scope}`;
+  const base: SqlValue[] = query.runId === undefined ? [cursor] : [cursor, query.runId];
+  const values = [...base];
+  const tests: string[] = [];
 
-function feedCursor(query: LogPageQuery | EventPageQuery, column: string) {
-  const ascending = query.after !== undefined;
-  const clauses = [`${column}${ascending ? ">" : "<"}?`];
-  const values: SqlValue[] = [query.after ?? query.before ?? Number.MAX_SAFE_INTEGER];
-
-  return { ascending, clauses, values };
-}
-
-// A run filter is already in SQL. Only filters evaluated by scanPage need a wider window.
-function candidateLimit(query: LogPageQuery | EventPageQuery, filtered: boolean) {
-  const scan =
-    filtered ||
-    query.slug !== undefined ||
-    query.workspace !== undefined ||
-    query.status !== undefined ||
-    query.nodeId !== undefined ||
-    query.from !== undefined ||
-    query.to !== undefined;
-
-  return (scan ? FEED_SCAN_LIMIT : Math.min(query.limit, FEED_SCAN_LIMIT)) + 1;
-}
-
-const STREAM_TEXT = `CASE WHEN l.message IN ('stdout','stderr') AND json_type(l.record,'$.data')='text'
-  THEN json_extract(l.record,'$.data') END`;
-
-const LOG_PROJECTION = `l.id,l.run_id AS runId,r.slug,r.workspace,r.status,l.seq,l.at,
-  l.node_id AS nodeId,l.execution_key AS executionKey,l.attempt,l.level,
-  substr(l.message,1,1024) AS message,substr(${STREAM_TEXT},1,1024) AS textPreview,
-  l.data_bytes AS dataBytes,
-  CASE WHEN ?1='' THEN 1 ELSE
-    instr(lower(l.message),lower(?1))>0 OR instr(lower(COALESCE(${STREAM_TEXT},'')),lower(?1))>0 END AS textMatches`;
-
-const EVENT_PROJECTION =
-  "e.sequence,e.at,e.txn,e.run_id AS runId,COALESCE(r.slug,e.slug) AS slug,COALESCE(r.workspace,e.workspace) AS workspace,r.status,e.node_id AS nodeId,e.entity,e.kind";
-
-export function readLogPage(ctx: SqlContext, query: LogPageQuery): GlobalLogsPage {
-  const { ascending, clauses, values } = feedCursor(query, "l.id");
-
-  if (query.runId !== undefined) {
-    clauses.push("l.run_id=?");
-    values.push(query.runId);
+  for (const [condition, value] of [...feedFilters(query, logs), ...filters]) {
+    if (value !== undefined) {
+      values.push(value);
+      tests.push(condition.replaceAll("?", `?${values.length}`));
+    }
   }
 
-  type LogRow = Omit<LogSummaryView, "textPreview"> &
-    FeedRow & { textPreview: string | null; textMatches: number };
+  // Bound the search by key first. Only matches need their previews read.
+  const cap = Math.min(SCAN_LIMIT, query.limit);
 
-  const rows = ctx.db
-    .query<LogRow, SqlValue[]>(
-      `SELECT ${LOG_PROJECTION} FROM logs l JOIN runs r ON r.id=l.run_id WHERE ${clauses.join(" AND ")} ORDER BY l.id ${ascending ? "ASC" : "DESC"} LIMIT ?`,
+  const boundKey = `(SELECT ${key} FROM ${table} f WHERE ${start}
+    ORDER BY ${key} ${order} LIMIT 1 OFFSET ${SCAN_LIMIT - 1})`;
+
+  if (tests.length) {
+    tests.push(`f.${key}${fence}COALESCE(${boundKey},${end})`);
+  }
+
+  const items = ctx.db
+    .query<FeedRows[Table], SqlValue[]>(
+      `SELECT ${logs ? LOG_COLUMNS : EVENT_COLUMNS} FROM ${table} f
+       ${logs ? "" : "LEFT"} JOIN runs r ON r.id=f.run_id
+       WHERE ${[start, ...tests].join(" AND ")} ORDER BY f.${key} ${order} LIMIT ?`,
     )
-    .all(
-      query.text ?? "",
-      ...values,
-      candidateLimit(
-        query,
-        query.level !== undefined || query.executionKey !== undefined || query.text !== undefined,
-      ),
-    );
+    .all(...values, cap);
 
-  const bounds = feedBounds(ctx, "logs", "id");
+  const last = items.length === cap ? items.at(-1) : undefined;
+  const tail = last && ("id" in last ? last.id : last.sequence);
+  const full = tail !== undefined;
+  const stop = full ? `AND f.${key}${fence}?` : "";
 
-  const page = scanPage({
-    candidates: rows,
-    limit: query.limit,
-    key: (row) => row.id,
-    matches: (row) =>
-      commonMatch(row, query) &&
-      (query.level === undefined || row.level === query.level) &&
-      (query.executionKey === undefined || row.executionKey === query.executionKey) &&
-      (query.text === undefined || row.textMatches === 1),
-  });
+  const progress = ctx.db
+    .query<FeedProgress, SqlValue[]>(
+      `WITH scanned AS (
+         SELECT COUNT(*) AS scanned, ${bound}(${key}) AS tail
+         FROM (SELECT ${key} FROM ${table} f WHERE ${start} ${stop}
+           ORDER BY ${key} ${order} LIMIT ${SCAN_LIMIT})
+       ), bounds AS (
+         SELECT (SELECT MIN(${key}) FROM ${table}) AS oldest, (SELECT MAX(${key}) FROM ${table}) AS newest
+       )
+       SELECT oldest, newest, scanned,
+         (SELECT at FROM ${table} WHERE ${key}=oldest) AS oldestAt,
+         (SELECT at FROM ${table} WHERE ${key}=newest) AS newestAt,
+         (SELECT at FROM ${table} WHERE ${key}=tail) AS scannedToAt,
+         CASE WHEN EXISTS(SELECT 1 FROM ${table} f WHERE f.${key}${direction}tail ${scope}) THEN tail END AS next
+       FROM scanned, bounds`,
+    )
+    .get(...base, ...(full ? [tail] : []));
+
+  if (!progress) {
+    throw new StoredDataError("Cannot read the feed cursor. Check storage.");
+  }
+
+  return { items, ...progress, hasMore: progress.next !== null };
+}
+
+export function readLogPage(ctx: SqlContext, query: LogPageQuery): GlobalLogsPage {
+  const page = readFeed(ctx, query, "logs", [
+    ["f.level=?", query.level],
+    ["f.execution_key=?", query.executionKey],
+    [`(instr(lower(f.message),lower(?))>0 OR instr(lower(${STREAM_TEXT}),lower(?))>0)`, query.text],
+  ]);
 
   return {
     ...page,
-    ...bounds,
-    scannedToAt: page.scanned > 0 ? (rows[page.scanned - 1]?.at ?? null) : null,
-    items: page.items.map((row) => ({
-      id: row.id,
-      runId: row.runId,
-      slug: row.slug,
-      seq: row.seq,
-      at: row.at,
-      nodeId: row.nodeId,
-      executionKey: row.executionKey,
-      attempt: row.attempt,
-      level: row.level,
-      message: row.message,
-      textPreview: row.textPreview ?? undefined,
-      dataBytes: row.dataBytes,
-    })),
+    items: page.items.map((row) => ({ ...row, textPreview: row.textPreview ?? undefined })),
   };
 }
 
 export function readEventPage(ctx: SqlContext, query: EventPageQuery): EventHistoryPage {
-  const { ascending, clauses, values } = feedCursor(query, "e.sequence");
-
-  if (query.runId !== undefined) {
-    clauses.push("e.run_id=?");
-    values.push(query.runId);
-  }
-
-  const rows = ctx.db
-    .query<EventSummaryView & FeedRow, SqlValue[]>(
-      `SELECT ${EVENT_PROJECTION} FROM events e LEFT JOIN runs r ON r.id=e.run_id WHERE ${clauses.join(" AND ")} ORDER BY e.sequence ${ascending ? "ASC" : "DESC"} LIMIT ?`,
-    )
-    .all(
-      ...values,
-      candidateLimit(
-        query,
-        query.entity !== undefined || query.kind !== undefined || query.txn !== undefined,
-      ),
-    );
-
-  const bounds = feedBounds(ctx, "events", "sequence");
-
-  const page = scanPage({
-    candidates: rows,
-    limit: query.limit,
-    key: (row) => row.sequence,
-    matches: (row) =>
-      commonMatch(row, query) &&
-      (query.entity === undefined || row.entity === query.entity) &&
-      (query.kind === undefined || row.kind === query.kind) &&
-      (query.txn === undefined || row.txn === query.txn),
-  });
-
-  return {
-    ...page,
-    ...bounds,
-    scannedToAt: page.scanned > 0 ? (rows[page.scanned - 1]?.at ?? null) : null,
-    items: page.items.map((row) => ({
-      sequence: row.sequence,
-      at: row.at,
-      txn: row.txn,
-      runId: row.runId,
-      slug: row.slug,
-      nodeId: row.nodeId,
-      entity: row.entity,
-      kind: row.kind,
-    })),
-  };
+  return readFeed(ctx, query, "events", [
+    ["f.entity=?", query.entity],
+    ["f.kind=?", query.kind],
+    ["f.txn=?", query.txn],
+  ]);
 }

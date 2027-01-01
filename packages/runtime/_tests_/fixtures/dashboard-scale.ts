@@ -1,21 +1,16 @@
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type NodeRun, type StoreEffect } from "@loopy/core";
 import { code, loopy, map } from "@loopy/sdk";
-import { Effect, Scope } from "effect";
-import { makeLocalService, Registry } from "../../src/local";
+import { Effect } from "effect";
+import { makeLocalService } from "../../src/local";
 import { openRunStore } from "../../src/store";
 import { runAt } from "./clock";
-import { builtBody } from "./compiled";
-
-// The dashboard-scale test seeds these datasets, so the caller owns the root and the scope.
-const openStore = (home: string, scope: Scope.Scope) =>
-  Effect.runPromise(openRunStore(home).pipe(Effect.provideService(Scope.Scope, scope)));
+import { builtBody, compiledBody } from "./compiled";
+import { runScoped } from "./test-scope";
 
 /** Seeds one finished 10,000-item map run in `root`, which must hold a registry marker. */
-export async function largeMapFixture(root: string, scope: Scope.Scope) {
+export async function largeMapFixture(root: string) {
   const home = join(root, "home");
-  mkdirSync(home, { recursive: true });
   const source = join(root, "reindex-docs.loopy.ts");
 
   const compiled = await builtBody(
@@ -38,16 +33,16 @@ export async function largeMapFixture(root: string, scope: Scope.Scope) {
     'export default loopy("reindex-docs", ...);\n',
   );
 
-  const registry = await Effect.runPromise(Registry.make(home));
-  let now = Date.parse("2026-10-22T06:00:00.000Z");
-  const store = await openStore(home, scope);
+  const at = "2026-10-22T06:00:00.000Z";
+  const endedAt = "2026-10-22T06:01:00.000Z";
+  let now = Date.parse(at);
+  const store = await runScoped(openRunStore(home));
   const onClock = runAt(() => now);
 
   const service = makeLocalService({ store, home });
 
-  await Effect.runPromise(service.putLoopy("reindex-docs", compiled));
+  await Effect.runPromise(service.saveRevision("reindex-docs", compiled));
   const runId = "synthetic-map-10000";
-  const at = "2026-10-22T06:00:00.000Z";
 
   const items = Array.from(
     Array(10000).keys(),
@@ -74,7 +69,6 @@ export async function largeMapFixture(root: string, scope: Scope.Scope) {
     }),
   );
   await onClock(store.claim(runId, "synthetic-owner"));
-  const started = performance.now();
 
   for (let base = 0; base < items.length; base += 500) {
     const effects: StoreEffect[] = items.slice(base, base + 500).flatMap((path, offset) => {
@@ -85,7 +79,7 @@ export async function largeMapFixture(root: string, scope: Scope.Scope) {
         attempt: 1,
         maxAttempts: 3,
         startedAt: at,
-        endedAt: "2026-10-22T06:01:00.000Z",
+        endedAt,
         receipt: "finished",
         status: "succeeded",
         output: { path },
@@ -116,14 +110,14 @@ export async function largeMapFixture(root: string, scope: Scope.Scope) {
         attempt: 1,
         maxAttempts: 1,
         startedAt: at,
-        endedAt: "2026-10-22T06:01:00.000Z",
+        endedAt,
         receipt: "none",
         status: "succeeded",
         output: items,
       },
     }));
 
-  now = Date.parse("2026-10-22T06:01:00.000Z");
+  now = Date.parse(endedAt);
   await onClock(
     store.apply({
       runId,
@@ -133,51 +127,34 @@ export async function largeMapFixture(root: string, scope: Scope.Scope) {
         {
           kind: "finish_run",
           outcome: { status: "succeeded", output: items },
-          at: "2026-10-22T06:01:00.000Z",
+          at: endedAt,
         },
       ],
     }),
   );
   await onClock(store.release(runId, "synthetic-owner"));
 
-  return {
-    root,
-    home,
-    store,
-    service,
-    registry,
-    runId,
-    mapNodeId: mapNode.id,
-    nodeId: work.id,
-    ingestMs: performance.now() - started,
-  };
+  return { store, service, runId, mapNodeId: mapNode.id };
 }
 
 /** Seeds 10,000 terminal runs of one loopy in `root`, which must hold a registry marker. */
-export async function manyRunsFixture(root: string, scope: Scope.Scope) {
+export async function manyRunsFixture(root: string) {
   const home = join(root, "home");
-  const store = await openStore(home, scope);
+  const store = await runScoped(openRunStore(home));
 
-  const service = makeLocalService({
-    store,
-    home: home,
-  });
+  const service = makeLocalService({ store, home });
 
-  const compiled = await builtBody(loopy("queue-drain", { input: {}, run: () => null }), {
-    path: join(root, "queue-drain.loopy.ts"),
-    workspace: root,
-  });
+  const compiled = await compiledBody("queue-drain", join(root, "queue-drain.loopy.ts"));
 
-  await Effect.runPromise(service.putLoopy("queue-drain", compiled));
-  const started = performance.now();
+  await Effect.runPromise(service.saveRevision("queue-drain", compiled));
 
-  for (let index = 0; index < 10000; index++) {
-    const at = new Date(
-      Date.parse("2026-10-15T00:00:00.000Z") + Math.floor(index / 2) * 60000,
-    ).toISOString();
+  const start = Date.parse("2026-10-15T00:00:00.000Z");
 
-    await Effect.runPromise(
-      store.createRun({
+  const seed = Effect.gen(function* () {
+    for (let index = 0; index < 10000; index++) {
+      const at = new Date(start + Math.floor(index / 2) * 60000).toISOString();
+
+      yield* store.createRun({
         id: `run-${String(index).padStart(5, "0")}`,
         slug: "queue-drain",
         workspace: root,
@@ -188,9 +165,11 @@ export async function manyRunsFixture(root: string, scope: Scope.Scope) {
           : { status: "succeeded", output: null }),
         createdAt: at,
         updatedAt: at,
-      }),
-    );
-  }
+      });
+    }
+  });
 
-  return { root, home, store, service, ingestMs: performance.now() - started };
+  await Effect.runPromise(seed);
+
+  return { root, store, service };
 }

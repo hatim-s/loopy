@@ -36,6 +36,10 @@ function cancel(reader: ReadableStreamDefaultReader<Uint8Array>) {
 }
 
 function concat(chunks: Uint8Array[], size: number): Uint8Array {
+  if (chunks.length === 1 && chunks[0]) {
+    return chunks[0];
+  }
+
   const bytes = new Uint8Array(size);
   let offset = 0;
 
@@ -100,4 +104,22 @@ export function bearerMatches(authorization: string | null, token: string): bool
   }
 
   return difference === 0;
+}
+
+export function acceptsGzip(request: Request) {
+  return request.headers
+    .get("accept-encoding")
+    ?.split(",")
+    .some((part) => {
+      const [encoding, quality = "1"] = part
+        .trim()
+        .toLowerCase()
+        .split(/\s*;\s*q\s*=\s*/);
+
+      return encoding === "gzip" && Number(quality) > 0 && Number(quality) <= 1;
+    });
+}
+
+export function gzipStream(body: Blob) {
+  return body.stream().pipeThrough(new CompressionStream("gzip"));
 }

@@ -4,47 +4,43 @@ import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { newRun } from "../../core/_tests_/fixtures/run";
 import { withHeartbeat } from "../src/host/heartbeat";
+import { runWithClock } from "./fixtures/service-runtime";
 import { MemorySqlStore } from "./fixtures/stores";
 
 type HeartbeatStore = Pick<Store, "heartbeat" | "leaseMs">;
 
-// Each renewal runs the heartbeat Effect again, so the fake decides its result when it runs.
-function heartbeatStore(beat: () => ReturnType<Store["heartbeat"]>): HeartbeatStore {
-  return { leaseMs: 1000, heartbeat: () => Effect.suspend(beat) };
-}
+const heartbeatStore = (heartbeat: Store["heartbeat"]): HeartbeatStore => ({
+  leaseMs: 1000,
+  heartbeat,
+});
+
+const outage = (cause: string) =>
+  new StorageError({ operation: "heartbeat", reason: "unavailable", cause });
 
 test("heartbeat renews ownership using Effect time", async () => {
-  await Effect.runPromise(
+  await runWithClock(
     Effect.gen(function* () {
-      const renewed = yield* Deferred.make<void>();
-
-      class RecordingStore extends MemorySqlStore {
-        override heartbeat(id: string, token: string) {
-          return super
-            .heartbeat(id, token)
-            .pipe(Effect.tap(() => Deferred.succeed(renewed, undefined)));
-        }
-      }
-
-      const store = new RecordingStore({ leaseMs: 2000 });
+      const store = new MemorySqlStore({ leaseMs: 2000 });
       yield* store.createRun(newRun());
       yield* store.claim("run", "owner");
 
       const fiber = yield* Effect.forkChild(
-        withHeartbeat(store, "run", "owner", Deferred.await(renewed).pipe(Effect.as(42))),
+        withHeartbeat(store, "run", "owner", Effect.delay(Effect.succeed(42), 501)),
       );
 
       yield* TestClock.adjust(500);
+      expect((yield* store.getRun("run"))?.owner?.heartbeatAt).toBe(new Date(500).toISOString());
+      yield* TestClock.adjust(1);
       expect(yield* Fiber.join(fiber)).toBe(42);
       yield* store.release("run", "owner");
       expect((yield* store.getRun("run"))?.owner).toBeUndefined();
-    }).pipe(Effect.provide(TestClock.layer())),
+    }),
   );
 });
 
 for (const recovery of ["recover", "expire"] as const) {
   test(`heartbeat storage outage ${recovery} respects the last renewed lease`, async () => {
-    await Effect.runPromise(
+    await runWithClock(
       Effect.gen(function* () {
         let calls = 0;
         let stopped = false;
@@ -54,13 +50,7 @@ for (const recovery of ["recover", "expire"] as const) {
 
           return recovery === "recover" && calls > 1
             ? Effect.succeed(true)
-            : Effect.fail(
-                new StorageError({
-                  operation: "heartbeat",
-                  reason: "unavailable",
-                  cause: "fixture",
-                }),
-              );
+            : Effect.fail(outage("fixture"));
         });
 
         const fiber = yield* Effect.forkChild(
@@ -95,13 +85,13 @@ for (const recovery of ["recover", "expire"] as const) {
         } else {
           yield* Fiber.interrupt(fiber);
         }
-      }).pipe(Effect.provide(TestClock.layer())),
+      }),
     );
   });
 }
 
 test("heartbeat stays alive until interrupted driver cleanup is joined", async () => {
-  await Effect.runPromise(
+  await runWithClock(
     Effect.gen(function* () {
       const began = yield* Deferred.make<void>();
       const cleaning = yield* Deferred.make<void>();
@@ -134,20 +124,15 @@ test("heartbeat stays alive until interrupted driver cleanup is joined", async (
       const count = calls;
       yield* TestClock.adjust(1000);
       expect(calls).toBe(count);
-    }).pipe(Effect.provide(TestClock.layer())),
+    }),
   );
 });
 
 for (const mixed of ["interrupt", "defect"] as const) {
   test(`heartbeat retry never discards a mixed storage/${mixed} Cause`, async () => {
-    await Effect.runPromise(
+    await runWithClock(
       Effect.gen(function* () {
-        const storage = new StorageError({
-          operation: "heartbeat",
-          reason: "unavailable",
-          cause: "fixture",
-        });
-
+        const storage = outage("fixture");
         const defect = new Error("heartbeat cleanup defect");
 
         const original = Cause.combine(
@@ -187,25 +172,16 @@ for (const mixed of ["interrupt", "defect"] as const) {
             ).toBe(true);
           }
         }
-      }).pipe(Effect.provide(TestClock.layer())),
+      }),
     );
   });
 }
 
 test("expired heartbeat retains every storage failure reason", async () => {
-  await Effect.runPromise(
+  await runWithClock(
     Effect.gen(function* () {
-      const first = new StorageError({
-        operation: "heartbeat",
-        reason: "unavailable",
-        cause: "first",
-      });
-
-      const second = new StorageError({
-        operation: "heartbeat",
-        reason: "unavailable",
-        cause: "second",
-      });
+      const first = outage("first");
+      const second = outage("second");
 
       const store = heartbeatStore(() =>
         Effect.failCause(Cause.combine(Cause.fail(first), Cause.fail(second))),
@@ -222,6 +198,6 @@ test("expired heartbeat retains every storage failure reason", async () => {
           [first, second],
         );
       }
-    }).pipe(Effect.provide(TestClock.layer())),
+    }),
   );
 });

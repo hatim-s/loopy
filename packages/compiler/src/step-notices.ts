@@ -1,7 +1,8 @@
 import { basename } from "node:path";
 import { type Graph, isString } from "@loopy/core";
 import { Effect } from "effect";
-import { type ModuleEffect, moduleEffects } from "./module-effects";
+import type { ModuleEffect } from "./effect-scan";
+import { type Inspected, moduleEffects } from "./module-effects";
 import { graphModulePath, moduleFile } from "./source-paths";
 
 /** Advice about work Loopy cannot retry or show on its own. It never fails a compile. */
@@ -10,6 +11,8 @@ export type StepNotice =
   | { kind: "script_step"; step: string; script: string };
 
 type Step = Extract<Graph["nodes"][number], { kind: "code" | "command" }>;
+
+type Command = Extract<Step, { kind: "command" }>;
 
 const SCRIPT = /\.(?:[cm]?[jt]sx?|py|rb|sh|bash|zsh)$/;
 
@@ -31,11 +34,7 @@ const RUNNERS = new Set([
 ]);
 
 /** The script file a command hands its work to, when the author wrote it as a literal. */
-function scriptOf(step: Step) {
-  if (step.kind !== "command") {
-    return undefined;
-  }
-
+function scriptOf(step: Command) {
   const [program, ...operands] = step.argv;
 
   if (!isString(program) || SCRIPT.test(program)) {
@@ -58,26 +57,29 @@ function scriptOf(step: Step) {
 const stepName = (step: Step) => step.label ?? step.id;
 
 export const stepNotices = Effect.fn(function* (graph: Graph, entry: string) {
-  const steps = graph.nodes.filter(
-    (node): node is Step => node.kind === "code" || node.kind === "command",
-  );
-
+  const inspected = new Map<string, Inspected>();
   const modules = new Map<string, Step[]>();
   const notices: StepNotice[] = [];
-  const acting: Step[] = steps.filter((step) => step.kind === "command");
+  let command: Command | undefined;
+  let actions = 0;
 
-  for (const step of steps) {
-    if (step.kind === "code") {
+  for (const step of graph.nodes) {
+    if (step.kind === "command") {
+      command = step;
+      actions++;
+    } else if (step.kind === "code") {
       const file = moduleFile(entry, step.module.path);
-      modules.set(file, [...(modules.get(file) ?? []), step]);
+      const users = modules.get(file) ?? [];
+      users.push(step);
+      modules.set(file, users);
     }
   }
 
   for (const [file, users] of modules) {
-    const effects = yield* moduleEffects(file);
+    const effects = yield* moduleEffects(file, inspected);
 
     if (effects.length > 0) {
-      acting.push(...users);
+      actions += users.length;
     }
 
     if (effects.length > 1 || effects.some((effect) => effect.loop)) {
@@ -94,11 +96,10 @@ export const stepNotices = Effect.fn(function* (graph: Graph, entry: string) {
 
   // Several steps that call one script with different arguments are already split. A script is
   // the whole loopy when no other step acts, even if pure code steps prepare or read its data.
-  const [only] = acting.length === 1 ? acting : [];
-  const script = only && scriptOf(only);
+  const script = actions === 1 && command && scriptOf(command);
 
-  if (only && script) {
-    notices.push({ kind: "script_step", step: stepName(only), script });
+  if (command && script) {
+    notices.push({ kind: "script_step", step: stepName(command), script });
   }
 
   return notices;

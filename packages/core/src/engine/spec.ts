@@ -1,16 +1,26 @@
 import { durationMs } from "../duration";
 import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS, type ExecutionSpec } from "../executor";
 import type { Node } from "../graph/nodes";
+import type { Value } from "../graph/values";
+import type { Json } from "../json";
 import { bundleHash, carriesBundle } from "../revision";
 import { isStringArray } from "../validation";
-import { type ResolutionContext, ROOT_CONTEXT, resolve, resolveValues } from "./resolve";
-import type { EngineState } from "./state";
+import { type ResolutionContext, resolve, resolveValues } from "./resolve";
 
 type CommandNode = Extract<Node, { kind: "command" }>;
 
-function commandArgv(node: CommandNode, state: EngineState, context: ResolutionContext) {
+// An executor may mutate its input, and two inputs can share one object in an older snapshot.
+// Give it the independent values it would read back from storage.
+function detachedValues(
+  values: Record<string, Value>,
+  context: ResolutionContext,
+): Record<string, Json> {
+  return JSON.parse(JSON.stringify(resolveValues(values, context)));
+}
+
+function commandArgv(node: CommandNode, context: ResolutionContext) {
   const [program, ...operands] = node.argv.flatMap((value) => {
-    const argument = resolve(value, state, context);
+    const argument = resolve(value, context);
 
     if (Array.isArray(argument)) {
       if (!isStringArray(argument)) {
@@ -32,15 +42,13 @@ function commandArgv(node: CommandNode, state: EngineState, context: ResolutionC
 
 export function executionSpec(
   node: Extract<Node, { kind: "code" | "command" }>,
-  state: EngineState,
-  context = ROOT_CONTEXT,
+  context: ResolutionContext,
 ): ExecutionSpec {
   if (node.kind === "code") {
     return {
       kind: "code",
       bundleHash: bundleHash(node),
-      // The executor may mutate its input. Keep references into older snapshots private.
-      input: structuredClone(resolveValues(node.in, state, context)),
+      input: detachedValues(node.in, context),
       timeoutMs: node.timeout === null ? DEFAULT_TIMEOUT_MS : durationMs(node.timeout),
     };
   }
@@ -50,18 +58,15 @@ export function executionSpec(
   return {
     kind: "command",
     key: node.key,
-    argv: commandArgv(node, state, context),
-    flags: structuredClone(resolveValues(node.flags, state, context)),
+    argv: commandArgv(node, context),
+    flags: detachedValues(node.flags, context),
     flagSpec: node.flagSpec,
     variants: node.variants,
-    cwd: options.cwd === null ? null : String(resolve(options.cwd, state, context)),
+    cwd: options.cwd === null ? null : String(resolve(options.cwd, context)),
     env: Object.fromEntries(
-      Object.entries(resolveValues(options.env, state, context)).map(([key, value]) => [
-        key,
-        String(value),
-      ]),
+      Object.entries(options.env).map(([key, value]) => [key, String(resolve(value, context))]),
     ),
-    stdin: options.stdin === null ? null : String(resolve(options.stdin, state, context)),
+    stdin: options.stdin === null ? null : String(resolve(options.stdin, context)),
     timeoutMs: options.timeout === null ? DEFAULT_TIMEOUT_MS : durationMs(options.timeout),
     maxOutputBytes: options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
     okExitCodes: [...node.okExitCodes],

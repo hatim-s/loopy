@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   cursorViewSchema,
+  type DashboardReader,
   daemonViewSchema,
   decodeBoundary,
   decodeEventBatch,
@@ -20,7 +21,7 @@ import { Effect } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
 import { readDaemonFile, ServiceError } from "../src/local";
 import { serveHttp } from "./fixtures/http-server";
-import { fixture, object, runFixture, save } from "./fixtures/project";
+import { fixture, runFixture, save } from "./fixtures/project";
 import { serviceFixture, startTestDaemon } from "./fixtures/server";
 import { fixtureStore } from "./fixtures/service-runtime";
 
@@ -39,21 +40,35 @@ test("API returns run records, step traces and cursor logs", async () => {
 
   await save(f);
   const run = await runFixture(f);
-  const { url, token } = await startTestDaemon(f);
+  const { url, token, store } = await startTestDaemon(f);
   const headers = { Authorization: `Bearer ${token}` };
   const request = (path: string) => fetch(`${url.origin}/api${path}`, { headers });
-  expect(await (await request(`/runs/${run.id}`)).json()).toMatchObject({
-    nodeRuns: [{ status: "succeeded" }, { status: "succeeded" }, { status: "succeeded" }],
+  const path = `/runs/${run.id}`;
+  const read = async (suffix: string) => (await request(path + suffix)).json();
+  const full = decodeBoundary(runSnapshotViewSchema)(await read(""));
+  expect(full.nodeRuns.map((node) => node.status)).toEqual(["succeeded", "succeeded", "succeeded"]);
+  const { cursor, epoch, hasUncertainExecutions } = full;
+  expect(await read("/summary")).toEqual({ run: full.run, cursor, epoch, hasUncertainExecutions });
+  expect(await read("/summary?payload=omit")).toMatchObject({
+    run: { input: null, output: null, truncatedFields: { input: 2, output: 1 } },
   });
-  expect(await (await request(`/runs/${run.id}/logs`)).json()).toMatchObject([
-    { message: "first" },
-    { message: "second" },
-  ]);
-  expect(await (await request(`/runs/${run.id}/logs?after=1`)).json()).toMatchObject([
-    { message: "second" },
-  ]);
-  expect((await request(`/runs/${run.id}/logs?after=-1`)).status).toBe(400);
-  expect((await request("/runs/missing/logs")).status).toBe(404);
+  expect(await read("/output")).toEqual({ output: 2 });
+  expect(await read("/logs")).toMatchObject([{ message: "first" }, { message: "second" }]);
+  expect(await read("/logs?after=1")).toMatchObject([{ message: "second" }]);
+  expect(await read("/logs?after=2")).toEqual([]);
+  const tail = await read("/logs?order=desc&limit=1");
+  expect(tail).toMatchObject([{ message: "second" }]);
+  const reader: DashboardReader = store;
+  reader.recentLogs = undefined;
+  expect(await read("/logs?order=desc&limit=1")).toEqual(tail);
+
+  expect((await request(`${path}?unknown=true`)).status).toBe(400);
+  expect((await request(`${path}/logs?after=-1`)).status).toBe(400);
+
+  for (const suffix of ["", "/logs", "/summary", "/output"]) {
+    expect((await request(`/runs/missing${suffix}`)).status).toBe(404);
+  }
+
   expect(await (await request("/runs")).json()).toMatchObject({
     runs: [{ id: run.id }],
     next: null,
@@ -64,7 +79,9 @@ test("the daemon server requires its token and origin, serves pinned assets and 
   const f = fixture(loopy("dashboard", { input: {}, run: () => 1 }));
   await save(f);
   const assets = join(f.cwd, "assets");
-  mkdirSync(assets);
+  mkdirSync(join(assets, "assets"), { recursive: true });
+  const script = "console.log('dashboard');".repeat(100);
+  writeFileSync(join(assets, "assets", "main-1234abcd.js"), script);
   writeFileSync(join(assets, "index.html"), "original dashboard");
   const { url, token } = await startTestDaemon({ ...f, assets });
   const headers = { Authorization: `Bearer ${token}` };
@@ -97,6 +114,34 @@ test("the daemon server requires its token and origin, serves pinned assets and 
   const page = await fetch(url.origin);
   expect(await page.text()).toBe("original dashboard");
   expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  const { origin } = url;
+  expect(page.headers.get("cache-control")).toBe("no-cache");
+  const asset = `${origin}/assets/main-1234abcd.js`;
+  const headersGzip = { "Accept-Encoding": "br, gzip;q=0.8" };
+  const js = await fetch(asset, { method: "HEAD", headers: headersGzip });
+  expect(js.headers.get("cache-control")).toContain("immutable");
+  expect(await js.text()).toBe("");
+  expect(js.headers.get("vary")).toBe("Accept-Encoding");
+  expect(js.headers.get("content-encoding")).toBe("gzip");
+  const compressed = await fetch(asset, { headers: headersGzip, decompress: false });
+  const zipped = await compressed.bytes();
+  expect(zipped.byteLength).toBeLessThan(script.length);
+  expect(new TextDecoder().decode(Bun.gunzipSync(zipped))).toBe(script);
+
+  const plain = await fetch(asset, {
+    headers: { "Accept-Encoding": "gzip;q=0, identity" },
+    decompress: false,
+  });
+
+  expect(plain.headers.has("content-encoding")).toBe(false);
+  expect(await plain.text()).toBe(script);
+  expect(await (await fetch(`${origin}/runs/some-run`)).text()).toBe("original dashboard");
+  expect((await fetch(`${origin}/missing.js`)).status).toBe(404);
+  expect((await fetch(`${origin}/api/missing`)).status).toBe(401);
+  const bare = await fetch(`${origin}/api`, { headers });
+  expect(bare.status).toBe(404);
+  expect(decodeBoundary(errorBodySchema)(await bare.json()).error.code).toBe("not_found");
+  expect((await fetch(`${origin}/`, { headers: { Host: "evil.example" } })).status).toBe(403);
 });
 
 test("API distinguishes invalid cursors from registry failures", async () => {
@@ -117,32 +162,6 @@ test("API distinguishes invalid cursors from registry failures", async () => {
   expect(failed.status).toBe(500);
   expect(decodeBoundary(errorBodySchema)(await failed.json()).error.code).toBe("internal");
   expect((await fetch(`${url.origin}/api/config`, { headers })).status).toBe(404);
-});
-
-test("API returns the contract snapshot, rejects unknown query keys and keeps cursor log reads", async () => {
-  const f = fixture(
-    loopy("summary", {
-      input: {},
-      run: () => {
-        log("hello");
-
-        return 1;
-      },
-    }),
-  );
-
-  await save(f);
-  const run = await runFixture(f);
-  const { url, token } = await startTestDaemon(f);
-  const headers = { Authorization: `Bearer ${token}` };
-  const path = `${url.origin}/api/runs/${run.id}`;
-  const full = object(await (await fetch(path, { headers })).text());
-  expect(full.nodeRuns).toHaveLength(2);
-  expect(await (await fetch(`${path}/logs?after=0`, { headers })).json()).toMatchObject([
-    { message: "hello" },
-  ]);
-  expect(await (await fetch(`${path}/logs?after=1`, { headers })).json()).toEqual([]);
-  expect((await fetch(`${url.origin}/api/runs/missing`, { headers })).status).toBe(404);
 });
 
 test("contract routes start, snapshot, resume and cancel without exposing owner tokens", async () => {
@@ -204,24 +223,6 @@ test("contract routes start, snapshot, resume and cancel without exposing owner 
   } finally {
     await Effect.runPromise(store.close());
   }
-});
-
-test("SPA routes fall back to pinned index but missing files stay 404", async () => {
-  const f = fixture(loopy("spa", { input: {}, run: () => 1 }));
-  await save(f);
-  const assets = join(f.cwd, "assets");
-  mkdirSync(assets);
-  writeFileSync(join(assets, "index.html"), "SPA");
-  const { url } = await startTestDaemon({ ...f, assets });
-  const origin = url.origin;
-  expect(await (await fetch(`${origin}/runs/some-run`)).text()).toBe("SPA");
-  expect((await fetch(`${origin}/missing.js`)).status).toBe(404);
-  expect((await fetch(`${origin}/api/missing`)).status).toBe(401);
-  const headers = { Authorization: `Bearer ${readDaemonFile(f.home)!.token}` };
-  const bare = await fetch(`${origin}/api`, { headers });
-  expect(bare.status).toBe(404);
-  expect(decodeBoundary(errorBodySchema)(await bare.json()).error.code).toBe("not_found");
-  expect((await fetch(`${origin}/`, { headers: { Host: "evil.example" } })).status).toBe(403);
 });
 
 test("native definition routes return 404 for absence and 500 for corrupt saved data", async () => {

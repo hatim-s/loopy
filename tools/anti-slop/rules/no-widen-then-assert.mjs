@@ -1,10 +1,6 @@
-const functionBoundaryTypes = new Set([
-  "ArrowFunctionExpression",
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "TSDeclareFunction",
-  "TSEmptyBodyFunctionExpression"
-]);
+import { enclosingFunction } from "../shared/function-parameters.mjs";
+import { constDeclarator, resolveVariable } from "../shared/scope.mjs";
+import { typeReferenceName } from "../shared/type-alias-resolution.mjs";
 function unwrapExpressionParentheses(expression) {
   let current = expression;
   while (current.type === "ParenthesizedExpression")
@@ -16,9 +12,6 @@ function unwrapTypeParentheses(type) {
   while (current.type === "TSParenthesizedType")
     current = current.typeAnnotation;
   return current;
-}
-function typeReferenceName(type) {
-  return type.typeName.type === "Identifier" ? type.typeName.name : null;
 }
 function isUnknownOrAnyType(type) {
   const unwrapped = unwrapTypeParentheses(type);
@@ -108,32 +101,7 @@ function isDefinitelyNarrowerRecordType(type) {
   const parameters = unwrapped.typeArguments?.params ?? [];
   return parameters.length === 2 && parameters[1] !== undefined && !isUnknownOrAnyType(parameters[1]);
 }
-function functionBoundary(node) {
-  let current = node.parent;
-  while (current !== null && current.type !== "Program") {
-    if (functionBoundaryTypes.has(current.type))
-      return current;
-    current = current.parent;
-  }
-  return null;
-}
-function resolvedVariableForIdentifier(scopes, identifier) {
-  for (const scope of scopes) {
-    const reference = scope.references.find((candidate) => candidate.identifier.range[0] === identifier.range[0] && candidate.identifier.range[1] === identifier.range[1]);
-    if (reference !== undefined)
-      return reference.resolved;
-  }
-  return null;
-}
-function variableDeclarator(variable) {
-  for (const definition of variable.defs) {
-    if (definition.type === "Variable" && definition.node.type === "VariableDeclarator") {
-      return definition.node;
-    }
-  }
-  return null;
-}
-function knownValueEvidence(expression, scopes, boundary, visitedVariables) {
+function knownValueEvidence(expression, sourceCode, boundary, visitedVariables) {
   const unwrapped = unwrapExpressionParentheses(expression);
   if (unwrapped.type === "TSAsExpression" || unwrapped.type === "TSTypeAssertion") {
     if (broadTypeKind(unwrapped.typeAnnotation) !== null)
@@ -148,29 +116,30 @@ function knownValueEvidence(expression, scopes, boundary, visitedVariables) {
   }
   if (unwrapped.type !== "Identifier")
     return null;
-  const variable = resolvedVariableForIdentifier(scopes, unwrapped);
+  const variable = resolveVariable(sourceCode, unwrapped);
   if (variable === null || visitedVariables.has(variable))
     return null;
   const annotatedIdentifier = variable.identifiers.find((identifier) => identifier.typeAnnotation !== null && identifier.typeAnnotation !== undefined);
   const annotation = annotatedIdentifier?.typeAnnotation?.typeAnnotation;
   if (annotation !== undefined && annotatedIdentifier !== undefined) {
-    if (functionBoundary(annotatedIdentifier) !== boundary || broadTypeKind(annotation) !== null) {
+    if (enclosingFunction(annotatedIdentifier) !== boundary || broadTypeKind(annotation) !== null) {
       return null;
     }
     return { type: annotation };
   }
-  const declarator = variableDeclarator(variable);
-  if (declarator === null || declarator.parent.type !== "VariableDeclaration" || declarator.parent.kind !== "const" || declarator.init === null || variable.references.some((reference) => reference.isWrite() && !reference.init) || functionBoundary(declarator) !== boundary) {
+  const declarator = constDeclarator(variable);
+  if (!declarator || enclosingFunction(declarator) !== boundary) {
     return null;
   }
-  return knownValueEvidence(declarator.init, scopes, boundary, new Set([...visitedVariables, variable]));
+  visitedVariables.add(variable);
+  return knownValueEvidence(declarator.init, sourceCode, boundary, visitedVariables);
 }
-function widenedBinding(variable, scopes) {
-  const declarator = variableDeclarator(variable);
-  if (declarator === null || declarator.parent.type !== "VariableDeclaration" || declarator.parent.kind !== "const" || declarator.id.type !== "Identifier" || declarator.init === null || variable.references.some((reference) => reference.isWrite() && !reference.init)) {
+function widenedBinding(variable, sourceCode) {
+  const declarator = constDeclarator(variable);
+  if (declarator?.id.type !== "Identifier") {
     return null;
   }
-  const boundary = functionBoundary(declarator);
+  const boundary = enclosingFunction(declarator);
   const declaredType = declarator.id.typeAnnotation?.typeAnnotation;
   const initializerAssertion = assertionFromExpression(declarator.init);
   const initializerBroadKind = initializerAssertion === null ? null : broadTypeKind(initializerAssertion.typeAnnotation);
@@ -179,7 +148,7 @@ function widenedBinding(variable, scopes) {
   if (broadKind === null)
     return null;
   const originalExpression = initializerAssertion !== null && initializerBroadKind !== null ? assertedExpression(initializerAssertion) : declarator.init;
-  const evidence = knownValueEvidence(originalExpression, scopes, boundary, new Set([variable]));
+  const evidence = knownValueEvidence(originalExpression, sourceCode, boundary, new Set([variable]));
   return evidence === null ? null : { broadKind, evidence, declaredAt: declarator.range[1], boundary };
 }
 function assertionIsNarrower(sourceText, broadKind, evidence, assertedType) {
@@ -204,16 +173,16 @@ export const noWidenThenAssertRule = {
     }
   },
   create(context) {
-    let scopes = [];
+    const { sourceCode } = context;
     const checkAssertion = (node) => {
       const expression = assertedExpression(node);
       if (expression.type !== "Identifier")
         return;
-      const variable = resolvedVariableForIdentifier(scopes, expression);
+      const variable = resolveVariable(sourceCode, expression);
       if (variable === null)
         return;
-      const widened = widenedBinding(variable, scopes);
-      if (widened === null || node.range[0] <= widened.declaredAt || functionBoundary(node) !== widened.boundary || !assertionIsNarrower(context.sourceCode.text, widened.broadKind, widened.evidence, node.typeAnnotation)) {
+      const widened = widenedBinding(variable, sourceCode);
+      if (widened === null || node.range[0] <= widened.declaredAt || enclosingFunction(node) !== widened.boundary || !assertionIsNarrower(context.sourceCode.text, widened.broadKind, widened.evidence, node.typeAnnotation)) {
         return;
       }
       context.report({
@@ -223,9 +192,6 @@ export const noWidenThenAssertRule = {
       });
     };
     return {
-      Program() {
-        scopes = context.sourceCode.scopeManager.scopes;
-      },
       TSAsExpression: checkAssertion,
       TSTypeAssertion: checkAssertion
     };

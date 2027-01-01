@@ -3,22 +3,17 @@ import { homedir, userInfo } from "node:os";
 import { isAbsolute } from "node:path";
 import { errorMessage } from "@loopy/core";
 import { Effect } from "effect";
-import { readDaemonFile } from "./file";
 import {
   awaitDiscoveredDaemon,
-  awaitPublishedOrFree,
   awaitRelease,
+  discoverDaemon,
   stopDiscoveredDaemon,
 } from "./handover";
 import { DaemonControlError, daemonOperations } from "./install-files";
 import { openDaemonLog } from "./log";
 import { launchdManager, type ServiceManager, type ServiceSpec, systemdManager } from "./managers";
 
-type InstallOptions = {
-  home: string;
-  /** The complete service argv; the first entry is the absolute executable. */
-  command: readonly [string, ...string[]];
-};
+type InstallOptions = Omit<ServiceSpec, "path">;
 
 function platformManager(): ServiceManager | undefined {
   const userHome = homedir();
@@ -52,26 +47,19 @@ const serviceManager = Effect.suspend(() => {
 /** The service definition's values, refused before anything is written when a manager could misread them. */
 export const serviceSpec = Effect.fn(function* (options: InstallOptions, path: string) {
   if (!isAbsolute(options.home) || !isAbsolute(options.command[0])) {
-    return yield* Effect.fail(
-      new DaemonControlError({
-        message:
-          "Daemon paths must be absolute. Resolve the home and executable before installing.",
-      }),
-    );
+    return yield* new DaemonControlError({
+      message: "Daemon paths must be absolute. Resolve the home and executable before installing.",
+    });
   }
 
   if ([options.home, ...options.command, path].some((value) => /[\0\r\n]/.test(value))) {
-    return yield* Effect.fail(
-      new DaemonControlError({
-        message:
-          "Service values cannot contain NUL or line breaks. Use paths and arguments without these characters.",
-      }),
-    );
+    return yield* new DaemonControlError({
+      message:
+        "Service values cannot contain NUL or line breaks. Use paths and arguments without these characters.",
+    });
   }
 
-  const spec: ServiceSpec = { home: options.home, command: options.command, path };
-
-  return spec;
+  return { home: options.home, command: options.command, path };
 });
 
 // Without lingering, systemd stops user services at logout and starts them only at login.
@@ -143,14 +131,7 @@ export const stopDaemon = (home: string, retry: string) =>
   Effect.gen(function* () {
     const service = yield* serviceFor(home);
 
-    const running = yield* Effect.try({
-      try: () => readDaemonFile(home),
-      catch: (cause) =>
-        new DaemonControlError({
-          message: `Cannot read daemon discovery: ${errorMessage(cause)} Inspect ${home}/daemon.json and retry.`,
-          cause,
-        }),
-    });
+    const running = yield* discoverDaemon(home);
 
     if (service !== undefined) {
       yield* service.stop;
@@ -159,7 +140,7 @@ export const stopDaemon = (home: string, retry: string) =>
     let signalled = yield* stopDiscoveredDaemon(home, { retry });
 
     // A daemon can hold the lock before it publishes. Stop it once it does, or once it exits.
-    if (signalled === undefined && (yield* awaitPublishedOrFree(home, { retry })) !== undefined) {
+    if (signalled === undefined && (yield* awaitRelease(home, { retry }))) {
       signalled = yield* stopDiscoveredDaemon(home, { retry });
     }
 

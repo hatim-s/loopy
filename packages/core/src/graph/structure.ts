@@ -4,9 +4,8 @@ import {
   continuationTargets,
   type Context as GraphContext,
   isBodyTail,
-  reaches,
+  isScopeJoin,
   sameBody,
-  successors,
   targets,
 } from "./context";
 import type { ResolveType } from "./predicate";
@@ -64,13 +63,15 @@ function endpoints({ graph, nodes }: Context): Diagnostic[] {
 }
 
 function scopes({ graph, nodes }: Context): Diagnostic[] {
+  const owners = new Set([...nodes.values()].filter((node) => targets(node).length > 0));
+
   return graph.nodes.flatMap((node) => {
     const parent = node.scope === null ? undefined : nodes.get(node.scope);
 
     const badParent =
       node.scope !== null &&
       (!parent ||
-        targets(parent).length === 0 ||
+        !owners.has(parent) ||
         parent.id === node.id ||
         ancestors(parent, nodes).some((ancestor) => ancestor.id === node.id));
 
@@ -134,47 +135,66 @@ function continuations(context: Context): Diagnostic[] {
 }
 
 function connectivity(context: Context): Diagnostic[] {
-  if (!context.nodes.has(context.graph.entry)) {
-    return [];
+  const { graph, nodes } = context;
+  const next = new Map(graph.nodes.map((node) => [node.id, targets(node)]));
+
+  for (const edge of graph.edges) {
+    if (!isScopeJoin(context, edge)) {
+      const children = next.get(edge.from) ?? [];
+      children.push(edge.to);
+      next.set(edge.from, children);
+    }
   }
 
-  return context.graph.nodes.flatMap((node) =>
-    reaches(context, context.graph.entry, node.id)
-      ? []
-      : [
+  const visited = new Set<NodeId>();
+  const active = new Set<NodeId>();
+  let cyclic = false;
+
+  function visit(id: NodeId) {
+    if (visited.has(id)) {
+      cyclic ||= active.has(id);
+
+      return;
+    }
+
+    visited.add(id);
+    active.add(id);
+
+    for (const child of next.get(id) ?? []) {
+      visit(child);
+    }
+
+    active.delete(id);
+  }
+
+  const errors: Diagnostic[] = [];
+
+  if (nodes.has(graph.entry)) {
+    visit(graph.entry);
+
+    for (const node of graph.nodes) {
+      if (!visited.has(node.id)) {
+        errors.push(
           diagnostic(
             "invalid_scope",
             node.id,
             "Every node must be reachable from the graph entry.",
           ),
-        ],
-  );
-}
-
-function cycles(context: Context): Diagnostic[] {
-  const visited = new Set<string>();
-  const active = new Set<string>();
-
-  function visit(id: NodeId): boolean {
-    if (active.has(id)) {
-      return true;
+        );
+      }
     }
-
-    if (visited.has(id)) {
-      return false;
-    }
-
-    visited.add(id);
-    active.add(id);
-    const cyclic = successors(context, id).some(visit);
-    active.delete(id);
-
-    return cyclic;
   }
 
-  return context.graph.nodes.some((node) => visit(node.id))
-    ? [diagnostic("cycle", null, "Graphs must be acyclic except for scope joins.")]
-    : [];
+  // An unreachable component may itself contain a cycle.
+  for (const node of graph.nodes) {
+    visit(node.id);
+  }
+
+  if (cyclic) {
+    errors.push(diagnostic("cycle", null, "Graphs must be acyclic except for scope joins."));
+  }
+
+  return errors;
 }
 
 export const structureRules = [
@@ -184,5 +204,4 @@ export const structureRules = [
   scopeEdges,
   continuations,
   connectivity,
-  cycles,
 ];

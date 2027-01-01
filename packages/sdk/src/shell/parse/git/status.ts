@@ -49,10 +49,6 @@ function statusHeader(result: Status, line: string) {
     return;
   }
 
-  statusBranchHeader(result, line);
-}
-
-function statusBranchHeader(result: Status, line: string) {
   if (line.startsWith("# branch.oid ")) {
     const oid = line.slice(13);
 
@@ -86,37 +82,43 @@ function statusBranchHeader(result: Status, line: string) {
   result.behind = Number(ab[2]);
 }
 
+const MODE = /^[0-7]{6}$/;
+
+// Literal porcelain layouts let the bundler discard these patterns in other command parsers.
+const ORDINARY = [MODE, MODE, MODE, SHA, SHA];
+
+const RENAMED = [MODE, MODE, MODE, SHA, SHA, /^[RC]\d+$/];
+
+const UNMERGED = [MODE, MODE, MODE, MODE, SHA, SHA, SHA];
+
 function statusRecord(result: Status, line: string, from?: string) {
-  const match = /^(1|2|u) ([.AMDRCTU]{2}) (N\.\.\.|S[.C][.M][.U]) ([\s\S]*)$/.exec(line);
+  const match = /^([12u]) ([.AMDRCTU]{2}) (?:N\.\.\.|S[.C][.M][.U]) /.exec(line);
 
-  if (!match) {
+  if (!match || (match[1] === "2" && !from)) {
     unexpected("git status", line);
   }
 
-  const count = match[1] === "u" ? 7 : match[1] === "2" ? 6 : 5;
-  const fields = required(match[4], "git status", line).split(" ");
-  const metadata = fields.splice(0, count);
-  const path = required(fields.join(" "), "git status", line);
-  const modes = match[1] === "u" ? 4 : 3;
+  const fields = match[1] === "u" ? UNMERGED : match[1] === "2" ? RENAMED : ORDINARY;
+  let offset = match[0].length;
 
-  if (
-    metadata.length !== count ||
-    metadata.slice(0, modes).some((mode) => !/^[0-7]{6}$/.test(mode)) ||
-    metadata.slice(modes, modes + (match[1] === "u" ? 3 : 2)).some((sha) => !SHA.test(sha))
-  ) {
-    unexpected("git status", line);
+  // The rest of the line is a literal path, including any leading or repeated spaces.
+  for (const pattern of fields) {
+    const end = line.indexOf(" ", offset);
+
+    if (end < 0 || !pattern.test(line.slice(offset, end))) {
+      unexpected("git status", line);
+    }
+
+    offset = end + 1;
   }
 
+  const path = required(line.slice(offset), "git status", line);
   const xy = required(match[2], "git status", line);
 
   if (match[1] === "u") {
     result.conflicts.push({ path, status: xy });
 
     return;
-  }
-
-  if (match[1] === "2" && (!from || !/^[RC]\d+$/.test(metadata[5] ?? ""))) {
-    unexpected("git status", line);
   }
 
   addChange(result.staged, xy.charAt(0), path, from);

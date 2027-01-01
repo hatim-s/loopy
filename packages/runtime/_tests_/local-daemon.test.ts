@@ -8,6 +8,7 @@ import { tryFileLock } from "../src/os/file-lock";
 import { publishDaemonFile } from "./fixtures/daemon-file";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
 import { openTestDaemon } from "./fixtures/server";
+import { runScoped } from "./fixtures/test-scope";
 
 const directory = () => qualityTestRoot("local-daemon");
 
@@ -22,60 +23,56 @@ test("failed discovery publication closes its listener and permanently rejects r
   await probe.stop(true);
   // A directory where discovery belongs fails publication after the listener binds.
   mkdirSync(join(home, "daemon.json"), { recursive: true });
-  await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const daemon = yield* daemonIn(home, cwd, port);
-        const first = yield* Effect.flip(daemon.start);
-        expect(first.message).toContain("Cannot start daemon");
-        rmSync(join(home, "daemon.json"), { recursive: true });
-        const second = yield* Effect.flip(daemon.start);
-        expect(second.message).toContain("This daemon has stopped");
-        expect(readDaemonFile(home)).toBeUndefined();
+  await runScoped(
+    Effect.gen(function* () {
+      const daemon = yield* daemonIn(home, cwd, port);
+      const first = yield* Effect.flip(daemon.start);
+      expect(first.message).toContain("Cannot start daemon");
+      rmSync(join(home, "daemon.json"), { recursive: true });
+      const second = yield* Effect.flip(daemon.start);
+      expect(second.message).toContain("This daemon has stopped");
+      expect(readDaemonFile(home)).toBeUndefined();
 
-        const rebound = Bun.serve({
-          hostname: "127.0.0.1",
-          port,
-          fetch: () => new Response("rebound"),
-        });
+      const rebound = Bun.serve({
+        hostname: "127.0.0.1",
+        port,
+        fetch: () => new Response("rebound"),
+      });
 
-        yield* Effect.promise(() => rebound.stop(true));
-        // The failed start released the home, so another daemon can take it.
-        const next = yield* daemonIn(home, cwd);
-        yield* next.start;
-      }),
-    ),
+      yield* Effect.promise(() => rebound.stop(true));
+      // The failed start released the home, so another daemon can take it.
+      const next = yield* daemonIn(home, cwd);
+      yield* next.start;
+    }),
   );
 });
 
 test("one daemon owns a home until it stops, and starting it again returns its address", async () => {
   const home = directory();
   const cwd = directory();
-  await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const daemon = yield* daemonIn(home, cwd);
-        const url = yield* daemon.start;
-        expect(yield* daemon.start).toBe(url);
-        const record = readDaemonFile(home);
+  await runScoped(
+    Effect.gen(function* () {
+      const daemon = yield* daemonIn(home, cwd);
+      const url = yield* daemon.start;
+      expect(yield* daemon.start).toBe(url);
+      const record = readDaemonFile(home);
 
-        const response = yield* Effect.promise(() =>
-          fetch(`http://127.0.0.1:${record?.port}/api/daemon`, {
-            headers: { Authorization: `Bearer ${record?.token}` },
-          }),
-        );
+      const response = yield* Effect.promise(() =>
+        fetch(`http://127.0.0.1:${record?.port}/api/daemon`, {
+          headers: { Authorization: `Bearer ${record?.token}` },
+        }),
+      );
 
-        expect(response.status).toBe(200);
-        const rival = yield* daemonIn(home, cwd);
-        expect((yield* Effect.flip(rival.start)).message).toContain(
-          "A daemon is already running for this home",
-        );
-        yield* daemon.stop;
-        expect(readDaemonFile(home)).toBeUndefined();
-        const successor = yield* daemonIn(home, cwd);
-        expect(yield* successor.start).not.toBe(url);
-      }),
-    ),
+      expect(response.status).toBe(200);
+      const rival = yield* daemonIn(home, cwd);
+      expect((yield* Effect.flip(rival.start)).message).toContain(
+        "A daemon is already running for this home",
+      );
+      yield* daemon.stop;
+      expect(readDaemonFile(home)).toBeUndefined();
+      const successor = yield* daemonIn(home, cwd);
+      expect(yield* successor.start).not.toBe(url);
+    }),
   );
 });
 
@@ -93,22 +90,20 @@ const checkHomeLock = (home: string) => {
 test("a starting daemon waits out a brief lock check and gives up on one that never ends", async () => {
   const home = directory();
   const cwd = directory();
-  await Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const daemon = yield* daemonIn(home, cwd);
-        const endless = checkHomeLock(home);
-        expect((yield* Effect.flip(daemon.start)).message).toContain(
-          "Another daemon is starting for this home",
-        );
-        endless();
+  await runScoped(
+    Effect.gen(function* () {
+      const daemon = yield* daemonIn(home, cwd);
+      const endless = checkHomeLock(home);
+      expect((yield* Effect.flip(daemon.start)).message).toContain(
+        "Another daemon is starting for this home",
+      );
+      endless();
 
-        const brief = checkHomeLock(home);
-        setTimeout(brief, 200);
-        yield* daemon.start;
-        expect(readDaemonFile(home)?.pid).toBe(process.pid);
-      }),
-    ),
+      const brief = checkHomeLock(home);
+      setTimeout(brief, 200);
+      yield* daemon.start;
+      expect(readDaemonFile(home)?.pid).toBe(process.pid);
+    }),
   );
 });
 

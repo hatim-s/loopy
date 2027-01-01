@@ -6,7 +6,6 @@ import {
   fsyncSync,
   linkSync,
   lstatSync,
-  mkdtempSync,
   openSync,
   readFileSync,
   readlinkSync,
@@ -55,8 +54,10 @@ export function syncDirectory(directory: string): void {
   }
 }
 
-/** Creates a new file with complete, synced bytes. Fails with EEXIST when the path exists. */
-function writeExclusive(path: string, contents: string | Uint8Array, mode: number): void {
+/** Stage complete, synced bytes beside the destination. Only the creator may clean up the file. */
+function stageFile(file: string, contents: string | Uint8Array, mode: number) {
+  const path = join(dirname(file), `.${crypto.randomUUID()}.tmp`);
+
   const fd = openSync(
     path,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -64,11 +65,18 @@ function writeExclusive(path: string, contents: string | Uint8Array, mode: numbe
   );
 
   try {
-    writeFileSync(fd, contents);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    try {
+      writeFileSync(fd, contents);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    rmSync(path, { force: true });
+    throw error;
   }
+
+  return path;
 }
 
 /** Replaces a file through a sibling temp file, so a reader sees the old or the new content. */
@@ -77,16 +85,17 @@ export function writeFileAtomically(
   contents: string | Uint8Array,
   mode: number,
 ): void {
-  const temporary = join(dirname(file), `.${basename(file)}.${crypto.randomUUID()}.tmp`);
+  const temporary = stageFile(file, contents, mode);
 
   try {
-    writeExclusive(temporary, contents, mode);
     renameSync(temporary, file);
-    chmodSync(file, mode);
-    syncDirectory(dirname(file));
-  } finally {
+  } catch (cause) {
     rmSync(temporary, { force: true });
+    throw cause;
   }
+
+  chmodSync(file, mode);
+  syncDirectory(dirname(file));
 }
 
 /**
@@ -98,32 +107,32 @@ export function publishExclusive(
   contents: string | Uint8Array,
   mode: number,
 ): boolean {
-  const directory = mkdtempSync(`${path}.publish-`);
+  // Skip staging an existing pin. The link still decides concurrent races.
+  if (lstatSync(path, { throwIfNoEntry: false })) {
+    return false;
+  }
+
+  const temporary = stageFile(path, contents, mode);
 
   try {
-    const temporary = join(directory, basename(path));
-    writeExclusive(temporary, contents, mode);
-
-    try {
-      linkSync(temporary, path);
-    } catch (error) {
-      if (errnoCode(error) === "EEXIST") {
-        return false;
-      }
-
-      throw error;
+    linkSync(temporary, path);
+  } catch (error) {
+    if (errnoCode(error) === "EEXIST") {
+      return false;
     }
 
-    syncDirectory(dirname(path));
-
-    return true;
+    throw error;
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(temporary, { force: true });
   }
+
+  syncDirectory(dirname(path));
+
+  return true;
 }
 
 /** Reads a regular file of at most `limit` bytes without following a symlink. Missing is null. */
-export function readRegularFile(path: string, limit: number): Buffer | null {
+export function readRegularFile(path: string, limit: number) {
   let fd: number;
 
   try {

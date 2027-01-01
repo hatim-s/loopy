@@ -1,14 +1,11 @@
 import { executionKeyString, type NodeRun, type ScopeCountsView } from "@loopy/contract";
 import type { ReactNode } from "react";
-import { scopeKey } from "../../lib/format";
 import type { GraphNodeModel } from "../../lib/graph";
 import { nodeFacts } from "../../lib/node-facts";
-import { useExecutions } from "../../lib/pages";
-import type { ScopeTuple } from "../../lib/view-models";
+import type { ExecutionSelection } from "../../lib/view-models";
 import { KindGlyph } from "../graph/kind-glyph";
-import { Icon } from "../ui/icon";
+import { Icon, IconButton } from "../ui/icon";
 import { Load } from "../ui/load";
-import { PagerFoot } from "../ui/pager";
 import { StatusPill } from "../ui/status";
 import { ExecutionCard } from "./execution-card";
 import { type ItemPicker, ItemStrip, MapItems } from "./map-items";
@@ -21,40 +18,6 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       </div>
       {children}
     </section>
-  );
-}
-
-function Executions(props: {
-  runId: string;
-  nodeId: string;
-  scope: ScopeTuple;
-  now: number;
-  control: boolean;
-}) {
-  const { runId, nodeId, scope, now, control } = props;
-  const pager = useExecutions(runId, { scope, nodeId });
-
-  return (
-    <Load value={pager} pending={<p className="text-xs text-muted">Loading executions.</p>}>
-      {(page) =>
-        page.rows.length === 0 ? (
-          <p className="text-xs text-muted">No execution recorded for this node here.</p>
-        ) : (
-          <div className="grid gap-2">
-            {page.rows.map((row) => (
-              <ExecutionCard
-                key={executionKeyString(row.execution.key)}
-                runId={runId}
-                row={row}
-                now={now}
-                openOutput={!control}
-              />
-            ))}
-            {(page.hasNext || page.hasPrevious) && <PagerFoot pager={pager} noun="executions" />}
-          </div>
-        )
-      }
-    </Load>
   );
 }
 
@@ -126,15 +89,13 @@ function Header({
         </p>
       </div>
       {status && <StatusPill status={status} small />}
-      <button
-        type="button"
-        className="icon-btn -mt-0.5 -mr-1.5"
+      <IconButton
+        icon="close"
+        className="-mt-0.5 -mr-1.5"
         aria-label="Close node details"
         title="Close (Esc)"
         onClick={onClose}
-      >
-        <Icon name="close" />
-      </button>
+      />
     </header>
   );
 }
@@ -150,14 +111,10 @@ export function NodeDetails({ node, onClose }: { node: GraphNodeModel; onClose: 
   );
 }
 
-/**
- * A run's node. `scope` is where its execution lives: the run's top level, an open map item, or
- * null when the node runs per item and no item is open.
- */
 export function RunNodePanel(props: {
   runId: string;
   node: GraphNodeModel;
-  scope: ScopeTuple | null;
+  selection: ExecutionSelection | null;
   place: MapPlace;
   openItem: number | null;
   onOpenItem: (index: number) => void;
@@ -165,8 +122,8 @@ export function RunNodePanel(props: {
   onClose: () => void;
   now: number;
 }) {
-  const { runId, node, scope, place, openItem, onOpenItem, onSelectMap, onClose, now } = props;
-  const status = node.state.kind === "ran" && scope !== null ? node.state.status : null;
+  const { runId, node, selection, place, openItem, onOpenItem, onSelectMap, onClose, now } = props;
+  const status = node.state.kind === "ran" && selection !== null ? node.state.status : null;
   const inside = place.kind === "inside" ? place : null;
 
   const listing =
@@ -208,18 +165,32 @@ export function RunNodePanel(props: {
             </p>
           </Section>
         )}
-        {scope !== null && (
+        {selection && (
           <Section
-            title={scope.length > 0 ? `Execution in item #${scope.at(-1)?.index}` : "Execution"}
+            title={
+              selection.scope.length > 0
+                ? `Execution in item #${selection.scope.at(-1)?.index}`
+                : "Execution"
+            }
           >
-            <Executions
-              key={scopeKey(scope)}
-              runId={runId}
-              nodeId={node.id}
-              scope={scope}
-              now={now}
-              control={node.role === "control"}
-            />
+            <Load
+              value={selection.row}
+              pending={<p className="text-xs text-muted">Loading execution.</p>}
+            >
+              {(row) =>
+                row ? (
+                  <ExecutionCard
+                    key={executionKeyString(row.execution.key)}
+                    runId={runId}
+                    row={row}
+                    now={now}
+                    openOutput={node.role !== "control"}
+                  />
+                ) : (
+                  <p className="text-xs text-muted">No execution recorded for this node here.</p>
+                )
+              }
+            </Load>
           </Section>
         )}
         <Definition node={node} open={false} />

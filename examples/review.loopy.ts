@@ -6,19 +6,17 @@ export default loopy("review", {
   mode: "full",
   input: { "instructions?": "string" },
   run: ({ input }) => {
-    const changes = git.diff({}, { label: "changes" });
+    const diff = git.diff.raw({}, { label: "diff" }).get("stdout");
 
-    return branch(lte(size(changes), 0), {
+    return branch(lte(size(diff), 0), {
       yes: () => {
         log("No unstaged changes to tracked files.");
 
         return { outcome: "clean", review: null };
       },
       no: () => {
-        const diff = git.diff.raw({}, { label: "diff" });
-
         const prompt = code("review-prompt", {
-          in: { diff: diff.get("stdout"), input },
+          in: { diff, input },
           out: { kind: "value", type: "string" },
           module: "./review-prompt.ts",
         });
