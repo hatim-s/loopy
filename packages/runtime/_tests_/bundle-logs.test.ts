@@ -6,7 +6,6 @@ import { Effect, Fiber } from "effect";
 import { newRun } from "../../core/_tests_/fixtures/run";
 import { LocalExecutor } from "../src/executor";
 import { bundleLogs, bundleResult, runnerSource } from "../src/executor/protocol";
-import { boundedForward } from "../src/executor/worker-protocol";
 import { activate } from "../src/host";
 import { secretRedactor } from "../src/os";
 import { withBundles } from "./fixtures/compiled";
@@ -51,10 +50,46 @@ test("live delivery stops before the first log the receipt would truncate or dro
     const large = { message: "progress", data: "x".repeat(size) };
     const published: AttemptLog[] = [];
     const logs = [first, large, last];
-    logs.forEach(boundedForward((log) => published.push(log)));
+
+    const stream = bundleLogs(
+      (text) => text,
+      (log) => published.push(log),
+    );
+
+    const stderr = logs.map((log) => JSON.stringify(log)).join("\n");
+    stream.capture("stderr", Buffer.from(stderr));
+
+    const result = bundleResult(
+      { stdout: "null", stderr, exitCode: 0 },
+      (text) => text,
+      undefined,
+      stream,
+    );
+
+    expect(result.logs).toEqual(limitLogs(logs));
     expect(published).toEqual(size === MAX_LOG_BYTES ? [first] : [first, large]);
     expect(limitLogs(logs).slice(0, published.length)).toEqual(published);
   }
+});
+
+test("a full receipt keeps its prefix while the failure diagnostic reports the redacted tail", () => {
+  const redact = secretRedactor(["private\ntoken"]);
+  const first = { message: "progress", data: "x".repeat(MAX_LOG_BYTES) };
+  const partial = `${JSON.stringify(first)}\nmore\nprivate`;
+  const stderr = `${partial}\ntoken\nlast line`;
+  const live: AttemptLog[] = [];
+  const stream = bundleLogs(redact, (log) => live.push(log));
+
+  stream.capture("stderr", Buffer.from(partial));
+  stream.capture("stderr", Buffer.from(stderr.slice(partial.length)));
+  const result = bundleResult({ stdout: "", stderr, exitCode: 1 }, redact, undefined, stream);
+
+  expect(live).toEqual([]);
+  expect(result.logs).toEqual(limitLogs([first]));
+  expect(result).toMatchObject({
+    kind: "failed",
+    error: { message: expect.stringContaining("more\n[redacted]\nlast line") },
+  });
 });
 
 for (const kind of ["code", "parser"] as const) {

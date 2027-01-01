@@ -1,86 +1,91 @@
-import { dirname } from "node:path";
-import type { AttemptLog, PublishAttemptLogs } from "@loopy/core";
+import {
+  type AttemptLog,
+  type ExecutionMode,
+  ExecutorError,
+  type PublishAttemptLogs,
+} from "@loopy/core";
 import { type Cause, Effect, Fiber, Queue } from "effect";
-import { type CaptureOutput, KILL_GRACE_MS, spawnCaptured } from "../os";
-import { MAX_WORKER_OUTPUT_BYTES, type WorkerRequest, workerLog } from "./worker-protocol";
+import { aborted } from "../os";
+import { WorkerClient, type WorkerLimits } from "./worker-client";
+import type { ForwardBatch, WorkerRequest } from "./worker-protocol";
+import { LIVE_WORKER } from "./worker-snapshot";
 
-type WorkerLimits = { signal: AbortSignal; timeoutMs: number };
+/** Owned by a single run activation. It never holds a worker open between activations. */
+export class WorkerPool {
+  private readonly workers = new Set<WorkerClient>();
 
-export function launchWorker(
-  worker: string,
-  request: WorkerRequest,
-  limits: WorkerLimits,
-  onOutput?: CaptureOutput,
-) {
-  return spawnCaptured(
-    {
-      program: process.execPath,
-      args: ["--no-env-file", worker],
-      cwd: dirname(worker),
-      env: request.options.mode === "full" ? process.env : { PATH: process.env.PATH },
-      stdin: JSON.stringify(request),
-    },
-    {
-      ...limits,
-      maxOutputBytes: MAX_WORKER_OUTPUT_BYTES,
-      // Let the worker escalate its own process group and persist its receipt first.
-      killGraceMs: KILL_GRACE_MS * 2,
-      onOutput,
-    },
-  ).pipe(
-    Effect.map((output) => ({ kind: "output" as const, output })),
-    Effect.catchTag("CommandExecutionError", (cause) =>
-      Effect.succeed({ kind: "failure" as const, cause, output: cause.output }),
-    ),
-  );
-}
+  constructor(
+    private readonly entry: string,
+    private readonly mode: ExecutionMode,
+  ) {}
 
-function readWorkerLogs(offer: (log: AttemptLog) => void): CaptureOutput {
-  const decoder = new TextDecoder("utf-8");
-  let pending = "";
-  let stopped = false;
+  close() {
+    return Effect.promise(() => Promise.all([...this.workers].map((worker) => worker.close())));
+  }
 
-  return (stream, bytes) => {
-    if (stream !== "stdout" || stopped) {
-      return;
+  private acquire(runId: string) {
+    for (const worker of this.workers) {
+      if (worker.runId === runId && worker.available) {
+        return worker;
+      }
     }
 
-    const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
+    const worker = new WorkerClient(this.entry, this.mode, runId);
+    this.workers.add(worker);
+    void worker.closed.then(() => this.workers.delete(worker));
 
-    pending = lines.pop() ?? "";
+    return worker;
+  }
 
-    for (const line of lines) {
-      const log = workerLog(line);
-
-      // A terminal error frame or invalid record ends live delivery. The receipt fills any gap.
-      if (!log) {
-        stopped = true;
-        pending = "";
+  launch(request: WorkerRequest, limits: WorkerLimits, log?: ForwardBatch) {
+    return Effect.callback<ExecutorError | undefined>((resume) => {
+      if (limits.signal.aborted) {
+        resume(
+          Effect.succeed(
+            new ExecutorError({ operation: "execute", cause: aborted(limits.signal) }),
+          ),
+        );
 
         return;
       }
 
-      offer(log);
-    }
-  };
+      try {
+        return this.acquire(request.key.runId).request(request, limits, log, (error) =>
+          resume(Effect.succeed(error)),
+        );
+      } catch (cause) {
+        resume(Effect.succeed(new ExecutorError({ operation: "execute", cause })));
+      }
+    });
+  }
 }
 
-export function streamWorker(
-  worker: string,
+export const openWorkerPool = (entry: string, mode: ExecutionMode) =>
+  Effect.acquireRelease(
+    Effect.sync(() => new WorkerPool(entry, mode)),
+    (pool) => pool.close(),
+  );
+
+export function runWorker(
+  worker: WorkerPool | undefined,
   request: WorkerRequest,
   limits: WorkerLimits,
-  publish: PublishAttemptLogs,
+  publish?: PublishAttemptLogs,
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
-      // The capture limit bounds queued records while the store is slower than the worker pipe.
-      const queue = yield* Queue.unbounded<AttemptLog, Cause.Done>();
-      const read = readWorkerLogs((log) => Queue.offerUnsafe(queue, log));
+      const pool = worker ?? (yield* openWorkerPool(LIVE_WORKER, request.options.mode));
 
-      const child = yield* launchWorker(worker, request, limits, read).pipe(
-        Effect.ensuring(Queue.end(queue)),
-        Effect.forkScoped,
-      );
+      if (!publish) {
+        return yield* pool.launch(request, limits);
+      }
+
+      // The worker's log budget bounds this queue even if the store is slower than IPC.
+      const queue = yield* Queue.unbounded<AttemptLog, Cause.Done>();
+
+      const child = yield* pool
+        .launch(request, limits, (logs) => Queue.offerAllUnsafe(queue, logs))
+        .pipe(Effect.ensuring(Queue.end(queue)), Effect.forkScoped);
 
       let index = 0;
 

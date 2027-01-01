@@ -1,53 +1,95 @@
-import { decodeBoundary } from "@loopy/contract";
+import { type AttemptLog, ExecutionCancelled } from "@loopy/core";
 import { Effect } from "effect";
 import { ExecutionWorker } from "./execution";
-import { encodeWorkerFailure, encodeWorkerLog, workerRequestSchema } from "./worker-protocol";
+import {
+  decodeMessage,
+  type WorkerReply,
+  type WorkerRequest,
+  workerFailure,
+} from "./worker-protocol";
 
-const request = await Bun.stdin
-  .json()
-  .then(decodeBoundary(workerRequestSchema))
-  .catch(() => {
-    throw new Error("Invalid executor request.");
-  });
+const active = new Map<number, AbortController>();
 
-const controller = new AbortController();
+let stopping = false;
 
-let reportAvailable = true;
-
-process.on("SIGTERM", () => controller.abort());
-
-process.on("SIGINT", () => controller.abort());
-
-process.stdout.on("error", () => {
-  reportAvailable = false;
-});
-
-function report(frame: string) {
-  if (reportAvailable) {
+function report(reply: WorkerReply) {
+  if (process.connected) {
     try {
-      process.stdout.write(frame);
+      process.send?.(reply);
     } catch {
-      reportAvailable = false;
+      // The caller can die during a write. The receipt is still authoritative.
     }
   }
 }
 
-const execute = new ExecutionWorker(request.options).execute(
-  request.key,
-  request.attempt,
-  request.spec,
-  controller.signal,
-  request.streamLogs ? (log) => report(encodeWorkerLog(log)) : undefined,
-);
+function stop() {
+  stopping = true;
 
-await Effect.runPromise(
-  execute.pipe(
-    Effect.catchTag("ExecutorError", (error) =>
-      Effect.sync(() => {
-        // Transport private diagnostics only. Never put Causes or secret values in a domain receipt.
-        report(encodeWorkerFailure(error));
-        process.exitCode = 1;
-      }),
-    ),
-  ),
-);
+  for (const controller of active.values()) {
+    controller.abort();
+  }
+
+  if (process.connected) {
+    process.disconnect?.();
+  }
+}
+
+async function run(id: number, request: WorkerRequest, signal: AbortSignal) {
+  // Flush a burst as one IPC frame, without waiting for the next chunk or for exit.
+  // The attempt budget caps both this batch and the sum of every batch for this id.
+  let logs: AttemptLog[] = [];
+
+  function flush() {
+    if (logs.length > 0) {
+      report({ kind: "logs", id, logs });
+      logs = [];
+    }
+  }
+
+  function forward(log: AttemptLog) {
+    if (logs.push(log) === 1) {
+      queueMicrotask(flush);
+    }
+  }
+
+  const execute = new ExecutionWorker(request.options).execute(
+    request.key,
+    request.attempt,
+    request.spec,
+    signal,
+    request.streamLogs ? forward : undefined,
+  );
+
+  const result = await Effect.runPromise(Effect.result(execute));
+  flush();
+  active.delete(id);
+  report(result._tag === "Failure" ? workerFailure(id, result.failure) : { kind: "finished", id });
+}
+
+process.on("SIGTERM", stop);
+
+process.on("SIGINT", stop);
+
+// Losing the daemon closes IPC. Let every admitted attempt finish and publish its own receipt.
+process.on("message", (input) => {
+  if (stopping) {
+    return;
+  }
+
+  const message = decodeMessage(input);
+  const { id } = message;
+
+  if (message.kind === "abort") {
+    active.get(id)?.abort(message.cancel ? new ExecutionCancelled() : undefined);
+
+    return;
+  }
+
+  if (active.has(id)) {
+    throw new Error("Duplicate worker request.");
+  }
+
+  const controller = new AbortController();
+  active.set(id, controller);
+  void run(id, message.request, controller.signal).catch(stop);
+});

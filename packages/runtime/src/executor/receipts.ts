@@ -1,12 +1,11 @@
-import { watch } from "node:fs";
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstatSync, mkdirSync, realpathSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   decodeJson,
   executionKeySchema,
   executionResultSchema,
   LOCAL_MAX_REQUEST_BYTES,
-} from "@loopy/contract";
+} from "@loopy/contract/worker";
 import {
   type ExecutionError,
   type ExecutionKey,
@@ -48,12 +47,6 @@ type FinishedLocalReceipt = Extract<LocalReceipt, { kind: "finished" }>;
 // A worker that dies before publishing leaves no file event, so liveness is rechecked on a timer.
 const LIVENESS_CHECK_MS = 1000;
 
-const io = <A>(body: () => PromiseLike<A>) =>
-  Effect.tryPromise({
-    try: body,
-    catch: (cause) => new ExecutorError({ operation: "receipt", cause }),
-  });
-
 const sync = <A>(body: () => A) =>
   Effect.try({ try: body, catch: (cause) => new ExecutorError({ operation: "receipt", cause }) });
 
@@ -63,33 +56,42 @@ const rejected = (message: string) =>
 // Run ids may contain dots, which must not form "." or ".." path segments.
 const runSegment = (runId: string) => encodeURIComponent(runId).replaceAll(".", "%2E");
 
-export const receiptPath = Effect.fn(function* (home: string, key: ExecutionKey, attempt: number) {
-  yield* io(() => mkdir(home, { recursive: true, mode: 0o700 }));
-  let directory = yield* io(() => realpath(home));
+// Recheck the path on each access. Existing directories are the usual case and
+// need only lstat, even when several attempts share one run directory.
+function ensureDirectory(path: string) {
+  const existing = lstatSync(path, { throwIfNoEntry: false });
 
-  for (const segment of [
-    "receipts",
-    runSegment(key.runId),
-    encodeURIComponent(executionKeyString(key)),
-  ]) {
-    directory = join(directory, segment);
-    const path = directory;
-    yield* io(() => mkdir(path, { mode: 0o700 })).pipe(
-      Effect.catchIf(
-        (error) => errnoCode(error.cause) === "EEXIST",
-        () => Effect.void,
-      ),
-    );
-
-    if (!(yield* io(() => lstat(path))).isDirectory()) {
-      return yield* rejected(
-        "Receipt directories must be real directories inside the daemon home.",
-      );
+  if (existing === undefined) {
+    try {
+      mkdirSync(path, { mode: 0o700 });
+    } catch (error) {
+      if (errnoCode(error) !== "EEXIST") {
+        throw error;
+      }
     }
   }
 
-  return join(directory, `${attempt}.json`);
-});
+  if (!(existing ?? lstatSync(path)).isDirectory()) {
+    throw new Error("Receipt directories must be real directories inside the daemon home.");
+  }
+}
+
+export const receiptPath = (home: string, key: ExecutionKey, attempt: number) =>
+  sync(() => {
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    let directory = realpathSync(home);
+
+    for (const segment of [
+      "receipts",
+      runSegment(key.runId),
+      encodeURIComponent(executionKeyString(key)),
+    ]) {
+      directory = join(directory, segment);
+      ensureDirectory(directory);
+    }
+
+    return join(directory, `${attempt}.json`);
+  });
 
 function receiptChange(directory: string) {
   return Effect.callback<void, ExecutorError>((resume) => {
@@ -113,6 +115,12 @@ function receiptChange(directory: string) {
     });
   });
 }
+
+export const CANCELLED_WHILE_RUNNING = {
+  code: "uncertain",
+  message:
+    "Cancelled while running. The step may have had side effects. Inspect the workspace before running it again.",
+} as const;
 
 /** Only the claiming child finishes live work. A parent confirms death and rereads first. */
 const WORKER_LOST: ExecutionError = {

@@ -1,4 +1,4 @@
-import { type AttemptLog, MAX_LOG_BYTES, outputBytes } from "@loopy/core";
+import { LogBuffer, MAX_LOG_BYTES } from "@loopy/core";
 import type { CapturedStream, CaptureOutput, secretRedactor } from "../os";
 import type { ForwardLog } from "./worker-protocol";
 
@@ -6,9 +6,7 @@ type Redact = ReturnType<typeof secretRedactor>;
 
 const CHUNK_CHARS = 1024;
 
-export function commandLogs(redact: Redact, forward?: ForwardLog) {
-  const logs: AttemptLog[] = [];
-  let bytes = 0;
+export function commandLogs(redact: Redact, forward?: ForwardLog, logs = new LogBuffer()) {
   let full = false;
 
   const open = () => ({
@@ -30,16 +28,13 @@ export function commandLogs(redact: Redact, forward?: ForwardLog) {
       }
 
       let log = { message, data: text.slice(start, end) };
-      const size = outputBytes(log);
 
-      // Reserve room for the final marker so limitLogs keeps the already published prefix.
-      if (bytes + size > MAX_LOG_BYTES - 64) {
+      if (!logs.tryAppend(log, 64)) {
         log = { message, data: " [truncated]" };
+        logs.append(log);
         full = true;
       }
 
-      logs.push(log);
-      bytes += full ? outputBytes(log) : size;
       forward?.(log);
       start = end;
     }
@@ -65,7 +60,7 @@ export function commandLogs(redact: Redact, forward?: ForwardLog) {
       append(name, last + stream.redact.finish(partial));
     }
 
-    return logs;
+    return logs.records;
   }
 
   return { capture, finish };

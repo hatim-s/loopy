@@ -24,7 +24,6 @@ export type CaptureOutput = (stream: CapturedStream, bytes: Uint8Array) => void;
 export type SpawnOptions = {
   timeoutMs: number;
   maxOutputBytes: number;
-  killGraceMs?: number;
   signal?: AbortSignal;
   onOutput?: CaptureOutput;
 };
@@ -85,7 +84,11 @@ function ignoreStdinError(): void {
  * rather than adding a replacement character that obscures a secret prefix.
  */
 function decodeCaptured(chunks: Buffer[], partial: boolean): string {
-  const buffer = Buffer.concat(chunks);
+  if (chunks.length === 0) {
+    return "";
+  }
+
+  const buffer = chunks.length === 1 && chunks[0] ? chunks[0] : Buffer.concat(chunks);
 
   return partial
     ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(buffer, { stream: true })
@@ -168,10 +171,7 @@ export function spawnCaptured(
       killTree(child, "SIGTERM");
 
       if (!exited) {
-        killTimer = setTimeout(
-          () => killTree(child, "SIGKILL"),
-          limits.killGraceMs ?? KILL_GRACE_MS,
-        );
+        killTimer = setTimeout(() => killTree(child, "SIGKILL"), KILL_GRACE_MS);
         killTimer.unref();
       }
     };

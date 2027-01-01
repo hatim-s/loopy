@@ -23,7 +23,7 @@ export function snapshotAssets(directory: string): Map<string, Asset> {
         visit(filename, `${key}/`);
       } else if (entry.isFile()) {
         files.set(key, {
-          body: new Blob([new Uint8Array(readFileSync(filename))]),
+          body: new Blob([readFileSync(filename)]),
           type: Bun.file(filename).type,
         });
       }

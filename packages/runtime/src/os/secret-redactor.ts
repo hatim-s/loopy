@@ -55,11 +55,7 @@ function safeCut(text: string, cut: number, pattern: RegExp | undefined): number
   return cut;
 }
 
-/**
- * Masks every secret at any JSON escape depth. Truncated output also masks a secret prefix at the
- * stream boundary, since a killed process can stop mid-write.
- */
-export function secretRedactor(values: string[]) {
+function makeRedactor(values: string[]) {
   const secrets = [...new Set(values)]
     .filter(Boolean)
     .sort((a, b) => b.length - a.length)
@@ -95,6 +91,10 @@ export function secretRedactor(values: string[]) {
             return "";
           }
 
+          if (!pattern) {
+            return text;
+          }
+
           pending += text;
           const tail = Math.min(offset + pending.length, ...tails.map((scan) => scan(text)));
           const cut = safeCut(pending, tail - offset, pattern);
@@ -125,7 +125,23 @@ export function secretRedactor(values: string[]) {
   });
 }
 
+// Only the matcher is shared. Each call to stream still owns its decoder state.
+const plain = makeRedactor([]);
+
+/**
+ * Masks every secret at any JSON escape depth. Truncated output also masks a secret prefix at the
+ * stream boundary, since a killed process can stop mid-write.
+ */
+export function secretRedactor(values: string[]) {
+  return values.length === 0 ? plain : makeRedactor(values);
+}
+
 export function redactValue(input: Json, redact: (text: string) => string): Json {
+  // The decoder just built this tree. Avoid copying every object when there is nothing to mask.
+  if (redact === plain) {
+    return input;
+  }
+
   if (isString(input)) {
     return redact(input);
   }
