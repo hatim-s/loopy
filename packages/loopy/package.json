@@ -1,6 +1,6 @@
 {
   "name": "@hatimcodes/loopy",
-  "version": "0.4.0",
+  "version": "0.1.0",
   "type": "module",
   "description": "Replayable TypeScript workflows with durable runs, a local daemon and a live dashboard.",
   "license": "Apache-2.0",
