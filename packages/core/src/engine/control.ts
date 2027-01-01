@@ -6,6 +6,39 @@ import { predicate } from "./predicate";
 import { type ResolutionContext, resolve } from "./resolve";
 import { sequence, type Traversal, type TraversalResult } from "./traversal";
 
+function startedItems(
+  traversal: Traversal,
+  node: Extract<Node, { kind: "map" }>,
+  context: ResolutionContext,
+  length: number,
+) {
+  const started = new Set<number>();
+
+  for (const { key } of traversal.transition.state.nodeRuns) {
+    const item = key.scope[context.scope.length];
+
+    if (
+      item?.nodeId === node.id &&
+      item.index < length &&
+      scopeHasPrefix(key.scope, context.scope)
+    ) {
+      started.add(item.index);
+    }
+  }
+
+  return started;
+}
+
+function* mapOrder(started: Set<number>, length: number) {
+  yield* [...started].sort((left, right) => left - right);
+
+  for (let index = 0; index < length; index++) {
+    if (!started.has(index)) {
+      yield index;
+    }
+  }
+}
+
 function mapped(
   traversal: Traversal,
   node: Extract<Node, { kind: "map" }>,
@@ -17,26 +50,16 @@ function mapped(
     throw new Error("map requires an array.");
   }
 
-  const outputs = new Map<number, Json>();
-  const indices = Array.from(items.keys());
-
-  const started = new Set(
-    indices.flatMap((index) => {
-      const scope = [...context.scope, { nodeId: node.id, index }];
-
-      return traversal.transition.state.nodeRuns.some((run) => scopeHasPrefix(run.key.scope, scope))
-        ? [index]
-        : [];
-    }),
-  );
-
+  const outputs: Json[] = [];
+  const started = startedItems(traversal, node, context, items.length);
   let pending = 0;
   let failure: Extract<TraversalResult, { kind: "failed" | "cancelled" }> | undefined;
-  const order = [...started, ...indices.filter((index) => !started.has(index))];
+  // Resume every admitted item in index order before considering new work.
+  const order = mapOrder(started, items.length);
 
   for (const index of order) {
     if (!started.has(index) && (failure || pending >= node.concurrency || traversal.cancelling)) {
-      continue;
+      break;
     }
 
     const item = items[index] ?? null;
@@ -59,15 +82,13 @@ function mapped(
         if (node.onError === "fail") {
           failure ??= result;
         } else {
-          outputs.set(index, { ok: false, error: result.error });
+          outputs[index] = { ok: false, error: result.error };
         }
 
         break;
       case "succeeded":
-        outputs.set(
-          index,
-          node.onError === "collect" ? { ok: true, value: result.output } : result.output,
-        );
+        outputs[index] =
+          node.onError === "collect" ? { ok: true, value: result.output } : result.output;
         break;
     }
   }
@@ -84,7 +105,10 @@ function mapped(
     return { kind: "cancelled" };
   }
 
-  return { kind: "succeeded", output: indices.map((index) => outputs.get(index) ?? null) };
+  return {
+    kind: "succeeded",
+    output: outputs,
+  };
 }
 
 function parallel(

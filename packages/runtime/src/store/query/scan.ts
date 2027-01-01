@@ -10,7 +10,11 @@ export function scanPage<T>(options: {
   let scanned = 0;
   let last: number | null = null;
 
-  for (const row of options.candidates.slice(0, FEED_SCAN_LIMIT)) {
+  for (const row of options.candidates) {
+    if (scanned === FEED_SCAN_LIMIT) {
+      break;
+    }
+
     scanned++;
     last = options.key(row);
 

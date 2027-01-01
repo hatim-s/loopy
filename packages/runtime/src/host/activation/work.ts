@@ -96,7 +96,7 @@ export const makeActivationWork = (options: WorkOptions) =>
     const cancels = new Map<string, AbortController>();
     let wakeQueued = false;
 
-    // The next turn reads a pause or cancel request from the run's status.
+    // A wake sends the next turn through the store's pause and cancellation fence.
     yield* subscribeStore(options.store, (events) => {
       if (
         !wakeQueued &&

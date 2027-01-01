@@ -52,18 +52,28 @@ export function initialState(
 }
 
 export function nextDeadline(nodeRuns: readonly NodeRun[]): string | null {
-  const deadlines = nodeRuns.flatMap((run) => {
+  let earliest: string | null = null;
+
+  for (const run of nodeRuns) {
+    let deadline: string | null;
+
     switch (run.status) {
       case "retrying":
       case "rate_limited":
-        return [run.nextRetryAt];
+        deadline = run.nextRetryAt;
+        break;
       case "waiting":
       case "sleeping":
-        return run.wakeAt === null ? [] : [run.wakeAt];
+        deadline = run.wakeAt;
+        break;
       default:
-        return [];
+        continue;
     }
-  });
 
-  return deadlines.sort()[0] ?? null;
+    if (deadline !== null && (earliest === null || deadline < earliest)) {
+      earliest = deadline;
+    }
+  }
+
+  return earliest;
 }

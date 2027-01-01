@@ -1,8 +1,9 @@
-import { type ExecutionKey, scopeHasPrefix } from "../graph/key";
+import type { ExecutionKey } from "../graph/key";
 import { isRef, projectValue } from "../graph/ref";
 import { INPUT_REF, type Ref, type Value } from "../graph/values";
 import type { Json } from "../json";
 import { isRecord } from "../validation";
+import { findNodeRun } from "./node-run";
 import type { EngineState } from "./state";
 
 export type ResolutionContext = {
@@ -28,12 +29,7 @@ export function reference(
   for (let length = context.scope.length; length >= 0; length--) {
     const scope = context.scope.slice(0, length);
 
-    const run = state.nodeRuns.find(
-      (run) =>
-        String(run.key.nodeId) === value.ref &&
-        run.key.scope.length === scope.length &&
-        scopeHasPrefix(run.key.scope, scope),
-    );
+    const run = findNodeRun(state, { runId: state.runId, nodeId: value.ref, scope });
 
     if (run?.status === "succeeded") {
       return projectValue(run.output, value.path);

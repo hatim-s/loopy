@@ -132,6 +132,44 @@ test("nested maps persist ordered scopes and reconstruct item/index and ancestor
   ).toHaveLength(4);
 });
 
+test("a large recovered map preserves order and fences completions with a different scope", () => {
+  const graph = loopy("large-map", {
+    input: { items: "string[]" },
+    run: ({ input }) =>
+      map(input.get("items"), (item) => sh(["echo", item]).get("stdout"), {
+        concurrency: 80,
+        onError: "fail",
+      }),
+  });
+
+  const items = Array.from(Array(80).keys(), String);
+  const first = start(graph, { items });
+  const work = dispatches(first.effects);
+  expect(work).toHaveLength(items.length);
+  const key = work[0]?.executionKey;
+
+  if (!key) {
+    throw new Error("Expected a scoped dispatch.");
+  }
+
+  const stale = { ...key, scope: [{ nodeId: key.nodeId, index: 0 }] };
+  const ignored = complete(graph, first.state, stale, "wrong scope");
+  expect(ignored.effects).toEqual([]);
+  expect(ignored.state).toEqual(first.state);
+  let state = initialState("run", { items }, first.state.nodeRuns);
+
+  for (const { executionKey } of work.reverse()) {
+    state = complete(graph, state, executionKey, String(executionKey.scope[0]?.index)).state;
+  }
+
+  expect(state.phase).toEqual({
+    kind: "finished",
+    outcome: { status: "succeeded", output: items },
+  });
+  expect(first.state.nodeRuns.every((node) => node.status === "running")).toBe(true);
+  expect(state).not.toHaveProperty("positions");
+});
+
 test("map bounds concurrency, fences scoped retries and collects failures in input order", () => {
   const graph = loopy("collect", {
     input: { items: "string[]" },

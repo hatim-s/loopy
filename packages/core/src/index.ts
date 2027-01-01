@@ -45,7 +45,7 @@ export {
 
 export { LeaseReleaseFailed, LeaseReleaseUnknown, withLease } from "./lease";
 
-export { limitLogs } from "./logs";
+export { LogBuffer, limitLogs } from "./logs";
 
 export * from "./model";
 
@@ -61,7 +61,7 @@ export * from "./rate-limit";
 
 export {
   checkOutSchema,
-  exceedsInlineLimit,
+  encodeInlineOutput,
   fieldKey,
   outSchemaMessage,
   parseFieldText,

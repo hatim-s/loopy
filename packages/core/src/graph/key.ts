@@ -10,7 +10,10 @@ export const executionKeySchema = struct({
 
 export type ExecutionKey = Schema.Schema.Type<typeof executionKeySchema>;
 
-export function executionKeyString(key: ExecutionKey): string {
+// A reference names the node with a RefId. It addresses the same tuple as a NodeId.
+export type ExecutionAddress = Pick<ExecutionKey, "runId" | "scope"> & { nodeId: string };
+
+export function executionKeyString(key: ExecutionAddress): string {
   // Quoting keeps ids unambiguous so stores and wire consumers share one execution identity.
   return [
     JSON.stringify(key.runId),
@@ -25,6 +28,11 @@ export function scopeHasPrefix(scope: ExecutionKey["scope"], prefix: ExecutionKe
   );
 }
 
-export function sameExecution(left: ExecutionKey, right: ExecutionKey) {
-  return executionKeyString(left) === executionKeyString(right);
+export function sameExecution(left: ExecutionKey, right: ExecutionAddress) {
+  return (
+    left.runId === right.runId &&
+    left.nodeId === right.nodeId &&
+    left.scope.length === right.scope.length &&
+    scopeHasPrefix(left.scope, right.scope)
+  );
 }

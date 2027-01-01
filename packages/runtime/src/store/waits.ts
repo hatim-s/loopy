@@ -27,24 +27,29 @@ function publicHook(wait: WaitRecord): HookRecord {
 function registerWait(
   effect: Extract<StoreEffect, { kind: "register_wait" }>,
   node: NodeRun | undefined,
-  waits: WaitRecord[],
+  write: SqlWrite,
+  key: string,
 ): WaitRecord | undefined {
   if (!node || node.status !== "waiting") {
     throw new StoreInvariantError("Register a wait only after persisting its waiting node.");
   }
 
-  if (
-    waits.some((wait) => executionKeyString(wait.executionKey) === executionKeyString(node.key))
-  ) {
+  if (nodeWait(write, node.key.runId, key)) {
     return undefined;
   }
+
+  const last = write.db
+    .query<{ record: string }, [string]>(
+      "SELECT record FROM waits WHERE run_id=? ORDER BY rowid DESC LIMIT 1",
+    )
+    .get(node.key.runId);
 
   return {
     token: crypto.randomUUID(),
     executionKey: node.key,
     schema: effect.payload,
     runId: node.key.runId,
-    seq: waits.reduce((max, wait) => Math.max(max, wait.seq), 0) + 1,
+    seq: last ? decodeWait(last.record).seq + 1 : 1,
     name: effect.name,
     createdAt: utc(effect.at),
   };
@@ -122,13 +127,21 @@ export function expireWaits(write: SqlWrite, runId: string, at: string): void {
   }
 }
 
-export function expireNodeWait(write: SqlWrite, node: NodeRun): void {
-  const key = executionKeyString(node.key);
+function nodeWait(ctx: SqlContext, runId: string, key: string): WaitRecord | undefined {
+  const row = ctx.db
+    .query<{ record: string }, [string, string]>(
+      "SELECT record FROM waits WHERE run_id=? AND execution_key=?",
+    )
+    .get(runId, key);
 
-  for (const wait of readWaits(write, node.key.runId)) {
-    if (executionKeyString(wait.executionKey) === key) {
-      expireWait(write, wait, "endedAt" in node ? node.endedAt : write.at);
-    }
+  return row ? decodeWait(row.record) : undefined;
+}
+
+export function expireNodeWait(write: SqlWrite, node: NodeRun): void {
+  const wait = nodeWait(write, node.key.runId, executionKeyString(node.key));
+
+  if (wait) {
+    expireWait(write, wait, "endedAt" in node ? node.endedAt : write.at);
   }
 }
 
@@ -138,7 +151,7 @@ export function insertWait(
   effect: Extract<StoreEffect, { kind: "register_wait" }>,
 ): void {
   const key = executionKeyString(effect.executionKey);
-  const wait = registerWait(effect, readNode(write, runId, key), readWaits(write, runId));
+  const wait = registerWait(effect, readNode(write, runId, key), write, key);
 
   if (wait) {
     write.db

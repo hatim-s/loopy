@@ -6,7 +6,8 @@ import {
   type StoreEffect,
 } from "@loopy/core";
 import type { SqlWrite } from "./context";
-import { readNode, writeLog, writeNodeRun } from "./nodes";
+import { LogBatch } from "./logs";
+import { writeNodeRun } from "./nodes";
 import { StoreInvariantError, StoreRejectedError } from "./operation";
 import { finishRun, requireOwner, suspendRun } from "./runs";
 import { earliestWakeAt } from "./timestamps";
@@ -24,7 +25,12 @@ function effectKey(effect: StoreEffect): ExecutionKey | null {
   }
 }
 
-function applyEffect(write: SqlWrite, runId: string, token: string, effect: StoreEffect): void {
+function applyEffect(
+  write: SqlWrite,
+  runId: string,
+  token: string,
+  effect: Exclude<StoreEffect, { kind: "write_log" }>,
+): void {
   switch (effect.kind) {
     case "write_node_run": {
       writeNodeRun(write, runId, effect.nodeRun);
@@ -32,12 +38,6 @@ function applyEffect(write: SqlWrite, runId: string, token: string, effect: Stor
       if (effect.nodeRun.status !== "waiting") {
         expireNodeWait(write, effect.nodeRun);
       }
-
-      return;
-    }
-
-    case "write_log": {
-      writeLog(write, effect);
 
       return;
     }
@@ -110,7 +110,14 @@ export function applyBatch(
     throw new StoreInvariantError("A batch effect belongs to another run.");
   }
 
+  const logs = new LogBatch(write, runId);
+
   for (const effect of selected) {
+    if (effect.kind === "write_log") {
+      logs.append(effect);
+      continue;
+    }
+
     applyEffect(
       write,
       runId,
@@ -120,6 +127,8 @@ export function applyBatch(
         : effect,
     );
   }
+
+  logs.flush();
 
   return fenced ?? "applied";
 }
@@ -131,17 +140,25 @@ export function appendAttemptLogs(
   const runId = executionKey.runId;
   const row = requireOwner(write, runId, token);
   const key = executionKeyString(executionKey);
-  const node = readNode(write, runId, key);
+
+  const running = write.db
+    .query<{ attempt: number }, [string, string]>(
+      "SELECT attempt FROM node_runs WHERE run_id=? AND execution_key=? AND status='running'",
+    )
+    .get(runId, key);
 
   if (
     (row.status !== "running" && row.status !== "pausing" && row.status !== "cancelling") ||
-    node?.status !== "running" ||
-    node.attempt !== attempt
+    running?.attempt !== attempt
   ) {
     throw new StoreRejectedError(`Attempt ${attempt} of ${key} is no longer running.`);
   }
 
+  const batch = new LogBatch(write, runId);
+
   for (const [offset, log] of logs.entries()) {
-    writeLog(write, { kind: "write_log", executionKey, attempt, index: index + offset, log, at });
+    batch.append({ kind: "write_log", executionKey, attempt, index: index + offset, log, at });
   }
+
+  batch.flush();
 }

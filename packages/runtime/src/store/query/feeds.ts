@@ -59,6 +59,20 @@ function feedCursor(query: LogPageQuery | EventPageQuery, column: string) {
   return { ascending, clauses, values };
 }
 
+// A run filter is already in SQL. Only filters evaluated by scanPage need a wider window.
+function candidateLimit(query: LogPageQuery | EventPageQuery, filtered: boolean) {
+  const scan =
+    filtered ||
+    query.slug !== undefined ||
+    query.workspace !== undefined ||
+    query.status !== undefined ||
+    query.nodeId !== undefined ||
+    query.from !== undefined ||
+    query.to !== undefined;
+
+  return (scan ? FEED_SCAN_LIMIT : Math.min(query.limit, FEED_SCAN_LIMIT)) + 1;
+}
+
 const STREAM_TEXT = `CASE WHEN l.message IN ('stdout','stderr') AND json_type(l.record,'$.data')='text'
   THEN json_extract(l.record,'$.data') END`;
 
@@ -66,7 +80,8 @@ const LOG_PROJECTION = `l.id,l.run_id AS runId,r.slug,r.workspace,r.status,l.seq
   l.node_id AS nodeId,l.execution_key AS executionKey,l.attempt,l.level,
   substr(l.message,1,1024) AS message,substr(${STREAM_TEXT},1,1024) AS textPreview,
   l.data_bytes AS dataBytes,
-  (instr(lower(l.message),lower(?1))>0 OR instr(lower(COALESCE(${STREAM_TEXT},'')),lower(?1))>0) AS textMatches`;
+  CASE WHEN ?1='' THEN 1 ELSE
+    instr(lower(l.message),lower(?1))>0 OR instr(lower(COALESCE(${STREAM_TEXT},'')),lower(?1))>0 END AS textMatches`;
 
 const EVENT_PROJECTION =
   "e.sequence,e.at,e.txn,e.run_id AS runId,COALESCE(r.slug,e.slug) AS slug,COALESCE(r.workspace,e.workspace) AS workspace,r.status,e.node_id AS nodeId,e.entity,e.kind";
@@ -84,9 +99,16 @@ export function readLogPage(ctx: SqlContext, query: LogPageQuery): GlobalLogsPag
 
   const rows = ctx.db
     .query<LogRow, SqlValue[]>(
-      `SELECT ${LOG_PROJECTION} FROM logs l JOIN runs r ON r.id=l.run_id WHERE ${clauses.join(" AND ")} ORDER BY l.id ${ascending ? "ASC" : "DESC"} LIMIT ${FEED_SCAN_LIMIT + 1}`,
+      `SELECT ${LOG_PROJECTION} FROM logs l JOIN runs r ON r.id=l.run_id WHERE ${clauses.join(" AND ")} ORDER BY l.id ${ascending ? "ASC" : "DESC"} LIMIT ?`,
     )
-    .all(query.text ?? "", ...values);
+    .all(
+      query.text ?? "",
+      ...values,
+      candidateLimit(
+        query,
+        query.level !== undefined || query.executionKey !== undefined || query.text !== undefined,
+      ),
+    );
 
   const bounds = feedBounds(ctx, "logs", "id");
 
@@ -132,9 +154,15 @@ export function readEventPage(ctx: SqlContext, query: EventPageQuery): EventHist
 
   const rows = ctx.db
     .query<EventSummaryView & FeedRow, SqlValue[]>(
-      `SELECT ${EVENT_PROJECTION} FROM events e LEFT JOIN runs r ON r.id=e.run_id WHERE ${clauses.join(" AND ")} ORDER BY e.sequence ${ascending ? "ASC" : "DESC"} LIMIT ${FEED_SCAN_LIMIT + 1}`,
+      `SELECT ${EVENT_PROJECTION} FROM events e LEFT JOIN runs r ON r.id=e.run_id WHERE ${clauses.join(" AND ")} ORDER BY e.sequence ${ascending ? "ASC" : "DESC"} LIMIT ?`,
     )
-    .all(...values);
+    .all(
+      ...values,
+      candidateLimit(
+        query,
+        query.entity !== undefined || query.kind !== undefined || query.txn !== undefined,
+      ),
+    );
 
   const bounds = feedBounds(ctx, "events", "sequence");
 

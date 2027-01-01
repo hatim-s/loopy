@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Graph, graphSchema, type Json, nodeRunSchema, outputBytes } from "../src";
+import { type Graph, graphSchema, isRecord, type Json, nodeRunSchema, outputBytes } from "../src";
 import { type EngineState, initialState, step } from "../src/engine";
 import { decode } from "./fixtures/decode";
 import { at, dispatches, failed, start } from "./fixtures/engine-control";
@@ -54,6 +54,14 @@ test("code records resolved inputs before dispatch and keeps its own snapshot", 
   expect(result.effects[0]).toEqual({ kind: "write_node_run", nodeRun: recorded });
   expect(result.effects[1]).toBe(dispatch);
 
+  const subject = dispatch.spec.input.subject;
+
+  if (!isRecord(subject)) {
+    throw new Error("Expected a nested subject in the execution input.");
+  }
+
+  Object.assign(subject, { nested: ["executor mutation"] });
+  expect(input.subject).toEqual({ nested: ["first"] });
   dispatch.spec.input.subject = "executor mutation";
   expect(recorded?.inputView).toEqual({ state: "available", value: { subject: input.subject } });
   const done = succeed(graph, result.state);

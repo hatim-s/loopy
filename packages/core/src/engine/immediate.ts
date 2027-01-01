@@ -1,6 +1,6 @@
 import type { AttemptLog } from "../executor";
 import type { Json } from "../json";
-import { exceedsInlineLimit } from "../record-spec";
+import { encodeInlineOutput } from "../record-spec";
 import { failNode, outputError } from "./failure";
 import { type Execution, runBase, type Transition, write } from "./node-run";
 import type { TraversalResult } from "./traversal";
@@ -12,7 +12,7 @@ export function immediate(
 ): Extract<TraversalResult, { kind: "succeeded" | "failed" }> {
   const { output, log, at } = options;
 
-  if (exceedsInlineLimit(output)) {
+  if (encodeInlineOutput(output) === undefined) {
     const error = outputError("output_limit");
     failNode(transition, execution, { error, at });
 

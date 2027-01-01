@@ -6,6 +6,6 @@ export const subscribeStore = (
   listener: (events: RuntimeEvent[]) => void,
 ) =>
   Effect.acquireRelease(
-    Effect.sync(() => store.subscribe(listener)),
+    Effect.sync(() => store.subscribe(listener, "control")),
     (unsubscribe) => Effect.sync(unsubscribe),
   ).pipe(Effect.asVoid);

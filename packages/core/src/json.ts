@@ -27,8 +27,19 @@ export function utf8Bytes(text: string): Uint8Array<ArrayBuffer> {
   return UTF8.encode(text);
 }
 
+// Reuse one small buffer for log entries and previews. A UTF-16 code unit needs
+// at most three UTF-8 bytes, including a replacement for an unpaired surrogate.
+const scratch = new Uint8Array(4096);
+
 export function utf8ByteLength(text: string): number {
-  return UTF8.encode(text).byteLength;
+  if (text.length * 3 > scratch.length) {
+    return UTF8.encode(text).byteLength;
+  }
+
+  const { written } = UTF8.encodeInto(text, scratch);
+  scratch.fill(0, 0, written);
+
+  return written;
 }
 
 export function outputBytes(output: Json): number {

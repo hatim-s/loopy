@@ -4,7 +4,7 @@ import { nodeRunBase } from "../graph/node-run";
 import { isExecutable } from "../graph/nodes";
 import { checkOutSchema } from "../record-spec";
 import { outputError } from "./failure";
-import { addMs, findNodeRun, finish, type Transition, write } from "./node-run";
+import { addMs, findNodeRun, finish, type Transition, turnState, write } from "./node-run";
 import { resolve } from "./resolve";
 import { retryDelayMs, shouldRetry } from "./retry";
 import { type EngineEvent, type EngineState, nextDeadline, type Sample } from "./state";
@@ -15,7 +15,7 @@ function completion(
   transition: Transition,
   event: Extract<EngineEvent, { kind: "execution_completed" | "execution_failed" }>,
 ) {
-  const previous = findNodeRun(transition.state.nodeRuns, event.executionKey);
+  const previous = findNodeRun(transition.state, event.executionKey);
 
   if (previous?.status !== "running" || previous.attempt !== event.attempt) {
     return false;
@@ -28,16 +28,17 @@ function completion(
   }
 
   const logs = event.kind === "execution_completed" ? event.result.logs : event.logs;
-  transition.effects.push(
-    ...logs.map((log, index) => ({
-      kind: "write_log" as const,
+
+  for (const [index, log] of logs.entries()) {
+    transition.effects.push({
+      kind: "write_log",
       executionKey: previous.key,
       attempt: previous.attempt,
       index,
       log,
       at: event.at,
-    })),
-  );
+    });
+  }
 
   const issue =
     event.kind === "execution_completed" ? checkOutSchema(event.result.output, node.out) : null;
@@ -77,7 +78,7 @@ function sampled(
   transition: Transition,
   event: Extract<EngineEvent, { kind: "value_sampled" }>,
 ) {
-  const previous = findNodeRun(transition.state.nodeRuns, event.executionKey);
+  const previous = findNodeRun(transition.state, event.executionKey);
 
   const node = graph.nodes.find((node) => node.id === previous?.key.nodeId);
 
@@ -140,7 +141,7 @@ function suspend(transition: Transition) {
 function settle(graph: Graph, transition: Transition, event: EngineEvent): boolean {
   switch (event.kind) {
     case "rate_limited": {
-      const previous = findNodeRun(transition.state.nodeRuns, event.executionKey);
+      const previous = findNodeRun(transition.state, event.executionKey);
 
       if (previous?.status === "running" && previous.attempt === event.attempt) {
         write(transition, {
@@ -169,11 +170,18 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent) {
     return { state, effects: [], settledEffectCount: 0 };
   }
 
-  const transition: Transition & { settledEffectCount: number } = {
-    state: structuredClone(state),
-    effects: [],
-    settledEffectCount: 0,
-  };
+  const transition: Transition = { state: turnState(state), effects: [] };
+  let settledEffectCount = 0;
+
+  function snapshot() {
+    const { nodeRuns, phase, cancelling } = transition.state;
+
+    return {
+      state: { ...state, nodeRuns, phase, cancelling },
+      effects: transition.effects,
+      settledEffectCount,
+    };
+  }
 
   if (event.kind === "cancel_requested") {
     transition.state.cancelling = true;
@@ -181,10 +189,10 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent) {
 
   try {
     const advance = settle(graph, transition, event);
-    transition.settledEffectCount = transition.effects.length;
+    settledEffectCount = transition.effects.length;
 
     if (!advance) {
-      return transition;
+      return snapshot();
     }
 
     const result = sequence(
@@ -227,5 +235,5 @@ export function step(graph: Graph, state: EngineState, event: EngineEvent) {
     finish(transition, { status: "failed", error: errorMessage(cause) }, event.at);
   }
 
-  return transition;
+  return snapshot();
 }

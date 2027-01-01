@@ -1,59 +1,28 @@
-import { PAGE_LIMIT } from "@loopy/contract";
 import {
-  canonicalJson,
-  exceedsInlineLimit,
+  encodeInlineOutput,
   executionKeyString,
-  type LogRecord,
-  MAX_LOG_BYTES,
   type NodeRun,
-  outputBytes,
   outSchemaMessage,
-  type StoreEffect,
 } from "@loopy/core";
 import type { SqlContext, SqlWrite } from "./context";
-import { emit, emitLog } from "./events";
+import { emit } from "./events";
 import { StoreRejectedError } from "./operation";
-import { decodeLog, decodeNodeRun } from "./rows";
-import { normalizeNode, utc } from "./timestamps";
+import { decodeNodeRun } from "./rows";
+import { normalizeNode } from "./timestamps";
 
 // The store is a public port, so it holds the inline cap even for writers other than the reducer.
-function checkNodeWrite(node: NodeRun) {
-  if (node.status === "succeeded" && exceedsInlineLimit(node.output)) {
+function nodeOutput(node: NodeRun) {
+  if (node.status !== "succeeded") {
+    return null;
+  }
+
+  const output = encodeInlineOutput(node.output);
+
+  if (output === undefined) {
     throw new StoreRejectedError(outSchemaMessage("Node output", "output_limit"));
   }
-}
 
-function logBytes(log: Pick<LogRecord, "message" | "data">): number {
-  return outputBytes({ message: log.message, data: log.data ?? null });
-}
-
-function checkLogBytes(previousBytes: number, log: LogRecord): number {
-  const bytes = previousBytes + logBytes(log);
-
-  if (bytes > MAX_LOG_BYTES) {
-    throw new StoreRejectedError(`Attempt logs exceed the ${MAX_LOG_BYTES / 1024} KiB limit.`);
-  }
-
-  return bytes;
-}
-
-function logRecord(
-  position: { seq: number; index: number },
-  effect: Extract<StoreEffect, { kind: "write_log" }>,
-) {
-  return {
-    ...effect.log,
-    runId: effect.executionKey.runId,
-    seq: position.seq,
-    position: {
-      kind: "node" as const,
-      executionKey: executionKeyString(effect.executionKey),
-      attempt: effect.attempt,
-      index: position.index,
-    },
-    level: "info" as const,
-    at: utc(effect.at),
-  };
+  return output;
 }
 
 export function readNodes(ctx: SqlContext, runId: string): NodeRun[] {
@@ -78,9 +47,8 @@ export function readNode(ctx: SqlContext, runId: string, key: string): NodeRun |
 export function writeNodeRun(write: SqlWrite, runId: string, nodeRun: NodeRun): void {
   const node = normalizeNode(nodeRun);
   const key = executionKeyString(node.key);
+  const output = nodeOutput(node);
   const record = JSON.stringify(node);
-
-  checkNodeWrite(node);
 
   if (node.status === "running") {
     write.db.query("UPDATE runs SET wake_at=NULL WHERE id=?").run(runId);
@@ -97,7 +65,7 @@ export function writeNodeRun(write: SqlWrite, runId: string, nodeRun: NodeRun): 
       node.status,
       node.startedAt,
       "endedAt" in node ? node.endedAt : null,
-      node.status === "succeeded" ? JSON.stringify(node.output) : null,
+      output,
       "error" in node ? JSON.stringify(node.error) : null,
       node.receipt,
       record,
@@ -125,104 +93,5 @@ export function writeNodeRun(write: SqlWrite, runId: string, nodeRun: NodeRun): 
       );
   }
 
-  emit(write, { entity: "node", kind: node.status, runId, record: node });
-}
-
-export function writeLog(write: SqlWrite, effect: Extract<StoreEffect, { kind: "write_log" }>) {
-  const runId = effect.executionKey.runId;
-  const key = executionKeyString(effect.executionKey);
-
-  const next =
-    write.db
-      .query<{ idx: number }, [string, number]>(
-        "SELECT COALESCE(MAX(log_index),-1)+1 AS idx FROM logs WHERE execution_key=? AND attempt=?",
-      )
-      .get(key, effect.attempt)?.idx ?? 0;
-
-  const index = effect.index ?? next;
-
-  if (!Number.isSafeInteger(index) || index < 0 || index > next) {
-    throw new StoreRejectedError(`Attempt log index ${index} is outside the published prefix.`);
-  }
-
-  if (index < next) {
-    const row = write.db
-      .query<{ record: string }, [string, number, number]>(
-        "SELECT record FROM logs WHERE execution_key=? AND attempt=? AND log_index=?",
-      )
-      .get(key, effect.attempt, index);
-
-    const saved = row && decodeLog(row.record);
-
-    if (
-      !saved ||
-      saved.message !== effect.log.message ||
-      canonicalJson(saved.data ?? null) !== canonicalJson(effect.log.data)
-    ) {
-      throw new StoreRejectedError(`Attempt log index ${index} differs from the published log.`);
-    }
-
-    return;
-  }
-
-  const seq =
-    write.db
-      .query<{ seq: number }, [string]>(
-        "SELECT COALESCE(MAX(seq),0)+1 AS seq FROM logs WHERE run_id=?",
-      )
-      .get(runId)?.seq ?? 1;
-
-  const previousBytes =
-    write.db
-      .query<{ bytes: number }, [string, number]>(
-        "SELECT bytes FROM log_attempt_usage WHERE execution_key=? AND attempt=?",
-      )
-      .get(key, effect.attempt)?.bytes ?? 0;
-
-  const record = logRecord({ seq, index }, effect);
-  const bytes = checkLogBytes(previousBytes, record);
-  write.db
-    .query(
-      "INSERT INTO log_attempt_usage VALUES (?,?,?) ON CONFLICT(execution_key,attempt) DO UPDATE SET bytes=excluded.bytes",
-    )
-    .run(key, effect.attempt, bytes);
-  write.db
-    .query(
-      "INSERT INTO logs(run_id,execution_key,attempt,log_index,seq,record,node_id,at,level,message,data_bytes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-    )
-    .run(
-      runId,
-      key,
-      effect.attempt,
-      index,
-      seq,
-      JSON.stringify(record),
-      effect.executionKey.nodeId,
-      record.at,
-      record.level,
-      record.message,
-      record.data === undefined ? 0 : outputBytes(record.data),
-    );
-  emitLog(write, record, effect.executionKey.nodeId);
-}
-
-export function readLogs(ctx: SqlContext, runId: string, after: number, limit: number) {
-  if (!Number.isSafeInteger(limit) || limit < 1) {
-    throw new StoreRejectedError(`Log page limit ${limit} must be a positive integer.`);
-  }
-
-  return ctx.db
-    .query<{ record: string }, [string, number, number]>(
-      "SELECT record FROM logs WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?",
-    )
-    .all(runId, after, Math.min(limit, PAGE_LIMIT))
-    .map((row) => decodeLog(row.record));
-}
-
-export function readLog(ctx: SqlContext, id: number) {
-  const row = ctx.db
-    .query<{ record: string }, [number]>("SELECT record FROM logs WHERE id=?")
-    .get(id);
-
-  return row ? { id, log: decodeLog(row.record) } : undefined;
+  emit(write, { entity: "node", kind: node.status, runId, record: node }, record);
 }

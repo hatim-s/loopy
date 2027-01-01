@@ -30,7 +30,8 @@ import {
   readOldestEventSequence,
   readTransactionEvents,
 } from "./events";
-import { readLog, readLogs, readNode, readNodes } from "./nodes";
+import { readLog, readLogs } from "./logs";
+import { readNode, readNodes } from "./nodes";
 import { ownedStorageOperation, storageOperation } from "./operation";
 import type { SqlStoreOptions } from "./owner-policy";
 import { readEventPage, readLogPage } from "./query/feeds";
@@ -111,6 +112,7 @@ export class SqlRunStore implements Store, DashboardReader {
       now,
       at: utc(now),
       events: [],
+      listeners: this.listeners,
     };
 
     const result = this.ctx.db.transaction(() => body(write), "immediate");
@@ -132,8 +134,8 @@ export class SqlRunStore implements Store, DashboardReader {
     );
   }
 
-  subscribe(listener: (events: RuntimeEvent[]) => void): () => void {
-    return this.listeners.subscribe(listener);
+  subscribe(listener: (events: RuntimeEvent[]) => void, scope?: "control"): () => void {
+    return this.listeners.subscribe(listener, scope);
   }
 
   close() {

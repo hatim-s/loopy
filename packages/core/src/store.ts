@@ -74,9 +74,10 @@ export interface Store {
   pruneEvents(now: string): Effect.Effect<number, StorageError>;
   /**
    * Delivers each non-empty batch after it commits through this store instance. Writes from
-   * another connection are not observed; the daemon is the only writer of a local home.
+   * another connection are not observed. Control subscribers need only run, hook and schedule
+   * events. A store may still send them the full batch.
    */
-  subscribe(listener: (events: RuntimeEvent[]) => void): () => void;
+  subscribe(listener: (events: RuntimeEvent[]) => void, scope?: "control"): () => void;
   acquireRateLimit(
     key: string,
     count: number,
