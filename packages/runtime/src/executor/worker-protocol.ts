@@ -26,7 +26,7 @@ const workerOptionsSchema = Schema.Struct({
 export type WorkerOptions = typeof workerOptionsSchema.Type;
 
 /** The daemon sends resolved artifacts and credentials over a private channel. */
-export const workerRequestSchema = Schema.Struct({
+const workerRequestSchema = Schema.Struct({
   options: workerOptionsSchema,
   key: executionKeySchema,
   attempt: positiveInt,

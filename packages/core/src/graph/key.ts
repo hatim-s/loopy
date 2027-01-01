@@ -21,7 +21,7 @@ export function executionKeyString(key: ExecutionKey): string {
   return id;
 }
 
-export function scopeHasPrefix(scope: ExecutionKey["scope"], prefix: ExecutionKey["scope"]) {
+function scopeHasPrefix(scope: ExecutionKey["scope"], prefix: ExecutionKey["scope"]) {
   return prefix.every(
     (part, depth) => scope[depth]?.nodeId === part.nodeId && scope[depth]?.index === part.index,
   );

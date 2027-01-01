@@ -1,6 +1,7 @@
 import { errorMessage } from "../errors";
 import type { ExecutionError } from "../executor";
 import type { Graph } from "../graph";
+import type { Context } from "../graph/context";
 import { type NodeRun, nodeRunBase } from "../graph/node-run";
 import { type ExecutableNode, isExecutable } from "../graph/nodes";
 import type { Json } from "../json";
@@ -95,11 +96,7 @@ function suspend(transition: Transition) {
   }
 }
 
-function settle(
-  index: ReturnType<typeof indexGraph>,
-  transition: Transition,
-  event: EngineEvent,
-): boolean {
+function settle(index: Context, transition: Transition, event: EngineEvent): boolean {
   if (!("executionKey" in event)) {
     return true;
   }
@@ -155,10 +152,20 @@ function settle(
   return true;
 }
 
-function indexGraph(graph: Graph) {
-  return { graph, nodes: new Map(graph.nodes.map((node) => [node.id, node])) };
+const indexes = new WeakMap<Graph, Context>();
+
+function indexGraph(graph: Graph): Context {
+  const index = indexes.get(graph) ?? {
+    graph,
+    nodes: new Map(graph.nodes.map((node) => [node.id, node])),
+  };
+
+  indexes.set(graph, index);
+
+  return index;
 }
 
+/** Advances a run by one event. A run pins its graph, so never edit one between steps. */
 export function step(graph: Graph, state: EngineState, event: EngineEvent) {
   if (state.phase.kind === "finished") {
     return { state, effects: [], settledEffectCount: 0 };
