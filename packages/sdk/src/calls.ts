@@ -42,6 +42,7 @@ export const CALL_SYNTAX = {
   switch_: { options: 1, callbacks: "options" },
   parallel: { options: "all", callbacks: "options" },
   map: { options: 2, callbacks: "arguments" },
+  repeatUntil: { options: 1, keys: { step: "callback" } },
   finally_: { callbacks: "arguments" },
   rescue: { callbacks: "arguments" },
   fail: plain,

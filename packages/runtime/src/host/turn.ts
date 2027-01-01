@@ -4,6 +4,7 @@ import {
   executionKeyString,
   type Graph,
   type Json,
+  type NodeRun,
   type RunOutcome,
   type Store,
   type StoreEffect,
@@ -37,17 +38,19 @@ export type TurnOptions = {
   input: Json;
 };
 
-export function commitTurn(options: TurnOptions, event: EngineEvent) {
+export type TurnSnapshot = { cancelling: boolean; nodes?: WeakRef<NodeRun[]> };
+
+export function commitTurn(options: TurnOptions, event: EngineEvent, previous: TurnSnapshot) {
   return Effect.gen(function* () {
     const { store, graph, runId, token, input } = options;
 
-    const run = yield* store.getRun(runId);
+    // The claim supplies the initial cancel flag. A later request fences apply below
+    // before any new work can start, even if the request races this transition.
+    const prior = previous.nodes?.deref() ?? (yield* store.getNodeRuns(runId));
 
     const transition = step(
       graph,
-      initialState(runId, input, yield* store.getNodeRuns(runId), {
-        cancelling: run?.status === "cancelling",
-      }),
+      initialState(runId, input, prior, { cancelling: previous.cancelling }),
       event,
     );
 
@@ -73,9 +76,9 @@ export function commitTurn(options: TurnOptions, event: EngineEvent) {
     if (applied !== "applied") {
       return {
         disposition: { kind: applied },
+        snapshot: { cancelling: applied === "cancelling" },
         work: [],
         deadline: null,
-        cancelling: false,
       } as const;
     }
 
@@ -86,11 +89,21 @@ export function commitTurn(options: TurnOptions, event: EngineEvent) {
           ? { kind: "suspended" }
           : { kind: "active" };
 
+    // Only hook resolution can change a node outside this owner. Reload while a hook
+    // can fire, after a fenced turn, or when the collector reclaimed an idle snapshot.
+    const nodes = transition.state.nodeRuns;
+
+    const reusable =
+      disposition.kind === "active" && !nodes.some((node) => node.status === "waiting");
+
     return {
       disposition,
+      snapshot: {
+        nodes: reusable ? new WeakRef(nodes) : undefined,
+        cancelling: transition.state.cancelling,
+      },
       work,
-      deadline: nextDeadline(transition.state.nodeRuns),
-      cancelling: transition.state.cancelling,
+      deadline: nextDeadline(nodes),
     };
   });
 }

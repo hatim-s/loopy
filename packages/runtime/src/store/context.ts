@@ -1,5 +1,6 @@
 import type { RuntimeEvent } from "@loopy/core";
 import type { SqlDriver } from "./driver";
+import type { EventListeners } from "./event-outbox";
 import type { SqlOwnerPolicy } from "./owner-policy";
 
 export type SqlContext = {
@@ -14,4 +15,5 @@ export type SqlWrite = SqlContext & {
   readonly now: number;
   readonly at: string;
   readonly events: RuntimeEvent[];
+  readonly listeners: EventListeners;
 };

@@ -182,6 +182,11 @@ test("execution identity escapes delimiters and distinguishes runs and iteration
   ];
 
   expect(new Set(keys.map(executionKeyString)).size).toBe(keys.length);
+
+  for (const key of keys) {
+    const copy = structuredClone(key);
+    expect(keys.filter((candidate) => core.sameExecution(candidate, copy))).toEqual([key]);
+  }
 });
 
 test("strict value boundaries reject malformed refs instead of accepting them as literals", () => {

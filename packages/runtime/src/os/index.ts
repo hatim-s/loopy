@@ -11,6 +11,8 @@ export {
   writeFileAtomically,
 } from "./fs";
 
+export { spawnPeer } from "./peer";
+
 export { probePidLock, tryPidLock } from "./pid-lock";
 
 export { executeLocalCommand } from "./process";

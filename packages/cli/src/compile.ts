@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
-import { type CompilerDiagnostic, compile } from "@loopy/compiler";
+import type { CompilerDiagnostic } from "@loopy/compiler";
 import { Effect } from "effect";
-import { CliError } from "./errors";
+import { CliError, cliIO } from "./errors";
 
 function diagnosticsError(diagnostics: readonly CompilerDiagnostic[]) {
   return new CliError({
@@ -15,6 +15,7 @@ function diagnosticsError(diagnostics: readonly CompilerDiagnostic[]) {
 
 export const compileFile = Effect.fn(function* (cwd: string, file: string) {
   const source = resolve(cwd, file);
+  const { compile } = yield* cliIO(() => import("@loopy/compiler"));
   const result = yield* compile(source);
 
   if (!result.ok) {

@@ -32,6 +32,8 @@ for (const result of [finished, uncertain]) {
     const store = openTestStore(file);
     const received: RuntimeEvent[] = [];
     onCleanup(store.subscribe((events) => received.push(...events)));
+    const control: RuntimeEvent[] = [];
+    onCleanup(store.subscribe((events) => control.push(...events), "control"));
 
     const prefix = await Effect.runPromise(
       Effect.gen(function* () {
@@ -61,6 +63,7 @@ for (const result of [finished, uncertain]) {
         expect(received.flatMap((event) => (event.entity === "log" ? [event.record] : []))).toEqual(
           logs,
         );
+        expect(control).toEqual(received.filter((event) => event.entity === "run"));
         yield* Fiber.interrupt(running);
 
         return logs;
@@ -165,4 +168,44 @@ test("log appends fence the owner and attempt and commit log usage atomically", 
   });
   expect(run(store.getLogs("run"))).toMatchObject([{ seq: 1, ...liveLog }]);
   expect(run(store.events(0, 100)).filter((event) => event.entity === "log")).toHaveLength(1);
+});
+
+test("interleaved attempt logs keep independent byte caps and one run sequence", () => {
+  const store = openTestStore(":memory:");
+  const run = Effect.runSync;
+  const at = newRun().createdAt;
+  const node = graph.nodes[0];
+
+  if (!node) {
+    throw new Error("Test graph requires a command node.");
+  }
+
+  const executionKey = { runId: "run", nodeId: node.id, scope: [] };
+
+  const log = (attempt: number, index: number, data: string) => ({
+    kind: "write_log" as const,
+    executionKey,
+    attempt,
+    index,
+    log: { message: "stdout", data },
+    at,
+  });
+
+  const apply = (...effects: ReturnType<typeof log>[]) =>
+    store.apply({ runId: "run", token: "owner", effects });
+
+  run(store.createRun(newRun()));
+  run(store.claim("run", "owner"));
+  const prefix = Array.from(Array(70).keys(), (index) => log(1, index, "x".repeat(800)));
+  const other = log(2, 0, "y".repeat(12000));
+  run(apply(...prefix, other, ...prefix, log(1, 70, "last")));
+  expect(run(store.getLogs("run")).slice(70)).toMatchObject([
+    { seq: 71, position: { attempt: 2, index: 0 } },
+    { seq: 72, position: { attempt: 1, index: 70 } },
+  ]);
+  expect(() => run(apply(log(2, 1, "rollback"), log(1, 71, other.log.data)))).toThrow(
+    "Attempt logs exceed",
+  );
+  expect(() => run(apply(...prefix, log(1, 70, "changed")))).toThrow("differs");
+  expect(run(store.getLogs("run"))).toHaveLength(72);
 });

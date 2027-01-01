@@ -7,12 +7,14 @@ import {
   type ExecutionSpec,
   ExecutorError,
   errorMessage,
+  isCancelRequest,
   type Json,
-  limitLogs,
+  LogBuffer,
   renderCommand,
 } from "@loopy/core";
 import { Cause, Effect, Exit } from "effect";
 import {
+  aborted,
   CommandExecutionError,
   executeLocalCommand,
   type ScratchCleanupError,
@@ -22,8 +24,8 @@ import {
 import { commandLogs } from "./command-logs";
 import { type PreparedExecution, prepareExecution } from "./prepare";
 import { bundleLogs, bundleResult, commandResult, stoppedCode, stoppedResult } from "./protocol";
-import { FilesystemReceipts } from "./receipts";
-import { boundedForward, type ForwardLog, type WorkerOptions } from "./worker-protocol";
+import { CANCELLED_WHILE_RUNNING, FilesystemReceipts } from "./receipts";
+import type { ForwardLog, WorkerOptions } from "./worker-protocol";
 
 const alreadyStarted = () =>
   Effect.fail(
@@ -100,6 +102,12 @@ export class ExecutionWorker {
 
     const environment = yield* prepareExecution(this.options, spec);
 
+    if (signal.aborted) {
+      return yield* Effect.fail(
+        new ExecutorError({ operation: "execute", cause: aborted(signal) }),
+      );
+    }
+
     return yield* Effect.gen({ self: this }, function* () {
       const claim = yield* this.receipts.claim({ executionKey: key, attempt });
 
@@ -107,16 +115,26 @@ export class ExecutionWorker {
         return claim.receipt.kind === "finished" ? claim.receipt.result : yield* alreadyStarted();
       }
 
-      const result = yield* this.perform(
-        spec,
-        signal,
-        environment,
-        forward && boundedForward(forward),
+      const buffer = new LogBuffer();
+
+      const result = yield* this.perform(spec, signal, environment, forward, buffer).pipe(
+        // A supervisor can still own sibling attempts. Seal this claim only after the
+        // cancelled author process and its cleanup have finished.
+        Effect.catchIf(
+          () => isCancelRequest(signal),
+          () =>
+            Effect.succeed({
+              kind: "failed" as const,
+              error: CANCELLED_WHILE_RUNNING,
+              exitCode: null,
+              logs: buffer.records,
+            }),
+        ),
       );
 
       const receipt = yield* this.receipts.finish({
         kind: "finished",
-        result: { ...result, logs: limitLogs(result.logs) },
+        result,
         executionKey: key,
         attempt,
       });
@@ -142,6 +160,7 @@ export class ExecutionWorker {
     signal: AbortSignal,
     { env, redact, home, workspace, bundles }: PreparedExecution,
     forward: ForwardLog | undefined,
+    buffer: LogBuffer,
   ) {
     const bundle = bundles[hash];
 
@@ -150,9 +169,9 @@ export class ExecutionWorker {
     }
 
     const cleanupLogs: AttemptLog[] = [];
-    const logs = bundleLogs(redact, forward);
+    const logs = bundleLogs(redact, forward, buffer);
 
-    return yield* withBundleSandbox(
+    const result = yield* withBundleSandbox(
       { bundle, workspace, network: this.options.mode === "full", home },
       ({ program, args }) =>
         spawnCaptured(
@@ -187,9 +206,14 @@ export class ExecutionWorker {
           ),
         ),
       ),
-      Effect.map((result) => ({ ...result, logs: [...result.logs, ...cleanupLogs] })),
       Effect.mapError((cause) => new ExecutorError({ operation: "execute", cause })),
     );
+
+    for (const log of cleanupLogs) {
+      buffer.append(log);
+    }
+
+    return result;
   });
 
   private perform = Effect.fn("ExecutionWorker.perform")(function* (
@@ -198,6 +222,7 @@ export class ExecutionWorker {
     signal: AbortSignal,
     environment: PreparedExecution,
     forward: ForwardLog | undefined,
+    buffer: LogBuffer,
   ): Effect.fn.Return<ExecutionResult, ExecutorError> {
     if (spec.kind === "code") {
       return yield* this.bundle(
@@ -207,6 +232,7 @@ export class ExecutionWorker {
         signal,
         environment,
         forward,
+        buffer,
       );
     }
 
@@ -224,7 +250,7 @@ export class ExecutionWorker {
 
     const [program, ...args] = rendered.argv;
     const cleanupLogs: AttemptLog[] = [];
-    const logs = commandLogs(redact, forward);
+    const logs = commandLogs(redact, forward, buffer);
 
     const step = yield* executeLocalCommand(
       {
@@ -256,23 +282,24 @@ export class ExecutionWorker {
       Effect.mapError((cause) => new ExecutorError({ operation: "execute", cause })),
     );
 
-    if (step.kind === "finished") {
-      return { ...step.result, logs: [...step.result.logs, ...cleanupLogs] };
-    }
-
     for (const log of cleanupLogs) {
-      forward?.(log);
+      if (buffer.append(log)) {
+        forward?.(log);
+      }
     }
 
-    const parsed = yield* this.bundle(
+    if (step.kind === "finished") {
+      return step.result;
+    }
+
+    return yield* this.bundle(
       step.bundleHash,
       step.result,
       step.timeoutMs,
       signal,
       environment,
       forward,
+      buffer,
     );
-
-    return { ...parsed, logs: [...step.logs, ...cleanupLogs, ...parsed.logs] };
   });
 }

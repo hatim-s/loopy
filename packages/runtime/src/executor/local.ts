@@ -12,18 +12,16 @@ import {
 } from "@loopy/core";
 import { Duration, Effect } from "effect";
 import { aborted, SecretStore, workspaceRefusal } from "../os";
-import { DIAGNOSTIC_TAIL_CHARS } from "./protocol";
-import { FilesystemReceipts } from "./receipts";
-import { launchWorker, streamWorker } from "./worker-launch";
-import { type WorkerOptions, type WorkerRequest, workerFailure } from "./worker-protocol";
-import { LIVE_WORKER } from "./worker-snapshot";
+import { CANCELLED_WHILE_RUNNING, FilesystemReceipts } from "./receipts";
+import { runWorker, type WorkerPool } from "./worker-launch";
+import type { WorkerOptions, WorkerRequest } from "./worker-protocol";
 
 type Options = Pick<WorkerOptions, "home" | "workspace" | "mode"> & {
   bundlePath: (hash: string) => string;
   secrets: readonly SecretDeclaration[];
   secretStore?: Pick<SecretStore, "values">;
-  /** The worker file to spawn. A daemon passes its startup snapshot; others run the live module. */
-  worker?: string;
+  /** A daemon shares its pinned worker pool for the lifetime of this activation. */
+  worker?: WorkerPool;
 };
 
 // Retrying cannot fix these, and a retried infrastructure error would hold the run silently.
@@ -43,12 +41,6 @@ function notStarted(): ExecutionResult {
     logs: [],
   };
 }
-
-const CANCELLED_WHILE_RUNNING = {
-  code: "uncertain",
-  message:
-    "Cancelled while running. The step may have had side effects. Inspect the workspace before running it again.",
-} as const;
 
 function waitForAbort(signal: AbortSignal) {
   return Effect.callback<never, ExecutorError>((resume) => {
@@ -186,13 +178,9 @@ export class LocalExecutor implements Executor {
       streamLogs: onLogs !== undefined,
     };
 
-    const worker = this.options.worker ?? LIVE_WORKER;
+    const failure = yield* runWorker(this.options.worker, request, { signal, timeoutMs }, onLogs);
 
-    const completed = yield* onLogs
-      ? streamWorker(worker, request, { signal, timeoutMs }, onLogs)
-      : launchWorker(worker, request, { signal, timeoutMs });
-
-    // The worker group was signalled and has exited. Its receipt says how far the step got.
+    // A cancelled attempt has joined its author process or lost its worker.
     if (isCancelRequest(signal)) {
       const receipt = yield* this.receipts.reconcile(identity, CANCELLED_WHILE_RUNNING);
 
@@ -211,19 +199,8 @@ export class LocalExecutor implements Executor {
       return receipt.receipt.result;
     }
 
-    const failure = workerFailure(completed.output.stdout);
-
-    // A trusted infrastructure report cannot reopen the reconciled attempt.
-    if (failure !== undefined) {
-      return yield* Effect.fail(
-        new ExecutorError({ operation: failure.operation, cause: new Error(failure.message) }),
-      );
-    }
-
-    if (completed.kind === "failure") {
-      return yield* Effect.fail(
-        new ExecutorError({ operation: "execute", cause: completed.cause }),
-      );
+    if (failure) {
+      return yield* Effect.fail(failure);
     }
 
     if (receipt.kind === "finished") {
@@ -233,9 +210,7 @@ export class LocalExecutor implements Executor {
     return yield* Effect.fail(
       new ExecutorError({
         operation: "execute",
-        cause: new Error(
-          `Executor exited without a completion receipt. ${completed.output.stderr.slice(-DIAGNOSTIC_TAIL_CHARS)}`,
-        ),
+        cause: new Error("Executor exited without a completion receipt."),
       }),
     );
   });

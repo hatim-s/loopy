@@ -140,6 +140,45 @@ try {
 
 await rewriteModules(packageDist, exports);
 
+async function bundle(
+  directory: string,
+  entries: string[],
+  { splitting = false, external = [] }: { splitting?: boolean; external?: string[] } = {},
+) {
+  const root = resolve(packageDist, directory);
+
+  const { outputs } = await Bun.build({
+    root,
+    entrypoints: entries.map((entry) => resolve(root, entry)),
+    target: "bun",
+    minify: true,
+    splitting,
+    external,
+    naming: { entry: "[dir]/[name].js", chunk: "chunk-[hash].js" },
+  });
+
+  if (outputs.length < entries.length || (!splitting && outputs.length !== entries.length)) {
+    throw new Error(`Unexpected bundle count in ${directory}.`);
+  }
+
+  for (const output of outputs) {
+    await Bun.write(resolve(root, output.path), output);
+  }
+}
+
+// Snapshotting needs one self-contained worker. The evaluator and author modules need one
+// shared graph builder, with the graph host still beside the built-in parser modules.
+await bundle("runtime/src/executor", ["worker.js"]);
+
+await bundle("sdk/src", ["graph/index.js", "graph-host.js"], { splitting: true });
+
+// Only commands that compile author source load the parser. Keep the graph host's own
+// import.meta so it can locate the evaluator and parser from an installed package.
+await bundle("cli/src", ["index.js"], {
+  splitting: true,
+  external: ["oxc-parser", "*/sdk/src/graph-host.js"],
+});
+
 await runBun(["run", "--cwd", "apps/dashboard", "build"], {
   errorMessage: "Dashboard build failed",
 });

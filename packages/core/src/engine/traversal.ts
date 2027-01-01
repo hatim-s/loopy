@@ -54,7 +54,7 @@ function run(traversal: Traversal, execution: Execution): InvokeResult {
 function evaluate(traversal: Traversal, node: Node, context: ResolutionContext): TraversalResult {
   const { transition, at } = traversal;
   const key = { runId: transition.state.runId, nodeId: node.id, scope: context.scope };
-  const previous = findNodeRun(transition.state.nodeRuns, key);
+  const previous = findNodeRun(transition.state, key);
   const execution = { node, key, previous, context };
 
   if (previous?.status === "succeeded") {

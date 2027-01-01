@@ -18,24 +18,42 @@ type EventParams = [
   string | null,
 ];
 
-function append(write: SqlWrite, change: RuntimeEventChange, nodeId: string | null): void {
+const INSERT =
+  "INSERT INTO events(at,txn,entity,kind,run_id,record,node_id,slug,workspace) VALUES (?,?,?,?,?,?,?,?,?)";
+
+function append(
+  write: SqlWrite,
+  change: RuntimeEventChange,
+  nodeId: string | null,
+  encoded = JSON.stringify(change.record),
+): void {
   const scoped = change.entity === "run" || change.entity === "schedule";
 
+  const values: EventParams = [
+    write.at,
+    write.txn,
+    change.entity,
+    change.kind,
+    change.runId,
+    encoded,
+    nodeId,
+    scoped ? change.record.slug : null,
+    scoped ? change.record.workspace : null,
+  ];
+
+  // Always append the durable event. Only materialize a notification when someone
+  // observes it, so daemon wakeups never require copies of node outputs and logs.
+  if (!write.listeners.wants(change.entity)) {
+    if (write.db.query(INSERT).run(...values).changes !== 1) {
+      throw new StoredDataError("Event was not appended. Restore storage.");
+    }
+
+    return;
+  }
+
   const row = write.db
-    .query<Pick<EventRow, "sequence">, EventParams>(
-      "INSERT INTO events(at,txn,entity,kind,run_id,record,node_id,slug,workspace) VALUES (?,?,?,?,?,?,?,?,?) RETURNING sequence",
-    )
-    .get(
-      write.at,
-      write.txn,
-      change.entity,
-      change.kind,
-      change.runId,
-      JSON.stringify(change.record),
-      nodeId,
-      scoped ? change.record.slug : null,
-      scoped ? change.record.workspace : null,
-    );
+    .query<Pick<EventRow, "sequence">, EventParams>(`${INSERT} RETURNING sequence`)
+    .get(...values);
 
   if (!row) {
     throw new StoredDataError("Event was not appended. Restore storage.");
@@ -54,12 +72,13 @@ function append(write: SqlWrite, change: RuntimeEventChange, nodeId: string | nu
 export function emit(
   write: SqlWrite,
   change: Exclude<RuntimeEventChange, { entity: "log" }>,
+  encoded?: string,
 ): void {
-  append(write, change, change.entity === "node" ? change.record.key.nodeId : null);
+  append(write, change, change.entity === "node" ? change.record.key.nodeId : null, encoded);
 }
 
-export function emitLog(write: SqlWrite, record: LogRecord, nodeId: string): void {
-  append(write, { entity: "log", kind: "written", runId: record.runId, record }, nodeId);
+export function emitLog(write: SqlWrite, record: LogRecord, nodeId: string, encoded: string): void {
+  append(write, { entity: "log", kind: "written", runId: record.runId, record }, nodeId, encoded);
 }
 
 export function readEvents(ctx: SqlContext, after: number, limit: number) {

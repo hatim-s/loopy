@@ -16,6 +16,8 @@ export { defineCommand, sh } from "./nodes/command";
 
 export { branch, fail, finally_, map, parallel, rescue, switch_ } from "./nodes/control";
 
+export { repeatUntil } from "./nodes/repeat";
+
 export { subgraph } from "./nodes/subgraph";
 
 export { format, log, now, random, uuid } from "./nodes/values";

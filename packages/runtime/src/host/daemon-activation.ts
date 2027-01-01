@@ -6,7 +6,7 @@ import {
   type Store,
   withLease,
 } from "@loopy/core";
-import { Cause, Data, Deferred, Effect } from "effect";
+import { Cause, Data, Deferred, Effect, type Scope } from "effect";
 import { type ActivationOptions, activate } from "./activation";
 import { causeOnlyInstanceOf, clockIso } from "./helpers";
 
@@ -14,7 +14,7 @@ export class PreparationError extends Data.TaggedError("PreparationError")<{ cau
 
 export type Prepare = (
   run: RunRecord,
-) => Effect.Effect<Pick<ActivationOptions, "graph" | "executor">, PreparationError>;
+) => Effect.Effect<Pick<ActivationOptions, "graph" | "executor">, PreparationError, Scope.Scope>;
 
 type Options = {
   store: Store;
@@ -77,6 +77,7 @@ export function activateRun(options: Options, run: RunRecord) {
 
     return true;
   }).pipe(
+    Effect.scoped,
     Effect.catchCause((cause) => {
       if (Cause.hasInterrupts(cause)) {
         return Cause.hasInterruptsOnly(cause)

@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import type { RunRecord } from "@loopy/core";
 import type { Cause } from "effect";
 import { Clock, Effect } from "effect";
-import { LocalExecutor, snapshotWorker } from "../../executor";
+import { LocalExecutor, openWorkerPool, snapshotWorker } from "../../executor";
 import { makeDaemon, PreparationError, ScheduleDefinitionError } from "../../host";
 import { SecretStore } from "../../os";
 import { requireDefinition, requireSecrets } from "../../service";
@@ -30,7 +30,7 @@ type DaemonOptions = {
 };
 
 const composeDaemon = (
-  options: DaemonOptions,
+  options: DaemonOptions & { afterActivation?: () => void },
   claimLock?: Effect.Effect<() => void, LocalDaemonError>,
 ) =>
   Effect.gen(function* () {
@@ -42,7 +42,7 @@ const composeDaemon = (
       ),
     );
 
-    // Every attempt spawns this copy, so upgrading the package on disk cannot change a running daemon.
+    // All workers in this daemon use the same copy across package upgrades.
     const worker = yield* snapshotWorker(options.home).pipe(
       Effect.mapError(
         (cause) => new LocalDaemonError({ operation: "start", reason: "failed", cause }),
@@ -81,6 +81,12 @@ const composeDaemon = (
         }).pipe(Effect.mapError((cause) => new ScheduleDefinitionError({ cause }))),
       prepare: (run) =>
         Effect.gen(function* () {
+          const { afterActivation } = options;
+
+          if (afterActivation) {
+            yield* Effect.addFinalizer(() => Effect.sync(afterActivation));
+          }
+
           const graph = yield* registry.revisionGraph(run.revision);
 
           return {
@@ -91,7 +97,7 @@ const composeDaemon = (
               mode: graph.meta.mode,
               secrets: graph.meta.secrets,
               secretStore,
-              worker,
+              worker: yield* openWorkerPool(worker, graph.meta.mode),
               bundlePath: (hash) => registry.bundlePath(hash),
             }),
           };
@@ -257,7 +263,23 @@ export const runLocalDaemon = (
         (release) => Effect.sync(release),
       );
       const store = yield* openRunStore(options.home, { leaseMs: options.leaseMs });
-      const daemon = yield* composeDaemon({ ...options, store });
+      // Closed IPC channels can hold native buffers long after the JS heap goes quiet.
+      // Collect between batches in the dedicated daemon only, never in an embedding app.
+      let completed = 0;
+
+      const daemon = yield* composeDaemon({
+        ...options,
+        store,
+        afterActivation: () => {
+          completed++;
+
+          if (completed === 16) {
+            completed = 0;
+            Bun.gc(true);
+          }
+        },
+      });
+
       onStarted(yield* daemon.start);
       yield* daemon.run;
     }),

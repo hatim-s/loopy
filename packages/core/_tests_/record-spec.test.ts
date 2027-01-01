@@ -1,12 +1,22 @@
 import { expect, test } from "bun:test";
 import {
   decodeJsonText,
+  encodeInlineOutput,
   FIELD_TYPES,
   type FieldType,
   type Json,
+  MAX_OUTPUT_BYTES,
   parseFieldText,
   recordFields,
 } from "../src";
+
+test("inline outputs count UTF-8 bytes including JSON quotes and escapes", () => {
+  const exact = "é".repeat((MAX_OUTPUT_BYTES - 2) / 2);
+  expect(encodeInlineOutput(exact)).toBe(JSON.stringify(exact));
+  expect(encodeInlineOutput(`${exact}x`)).toBeUndefined();
+  expect(encodeInlineOutput("\n".repeat(MAX_OUTPUT_BYTES / 2))).toBeUndefined();
+  expect(encodeInlineOutput(null)).toBe("null");
+});
 
 const samples: [FieldType, Json][] = [
   ["string", "hello"],

@@ -3,7 +3,7 @@ import type { EngineEvent } from "@loopy/core/engine";
 import { Deferred, Effect } from "effect";
 import { withHeartbeat } from "../heartbeat";
 import { clockIso } from "../helpers";
-import { commitTurn, type TurnOptions } from "../turn";
+import { commitTurn, type TurnOptions, type TurnSnapshot } from "../turn";
 import { makeActivationWork } from "./work";
 
 export type ActivationOptions = {
@@ -16,9 +16,8 @@ export type ActivationOptions = {
 };
 
 /**
- * The event to retry after a cancel fenced a turn; the retry reads the cancel from the run's
- * status. A fenced first turn retries as run_started, so it still dispatches its rehydrated
- * attempts for reconciliation.
+ * A fenced first turn retries as run_started so it still dispatches rehydrated
+ * attempts for reconciliation. The fence carries the new cancellation state.
  */
 function afterCancelFence(fenced: EngineEvent) {
   return Effect.map(
@@ -30,7 +29,7 @@ function afterCancelFence(fenced: EngineEvent) {
   );
 }
 
-function drive(options: ActivationOptions, turn: TurnOptions) {
+function drive(options: ActivationOptions, turn: TurnOptions, cancelling: boolean) {
   return Effect.scoped(
     Effect.gen(function* () {
       let event: EngineEvent = {
@@ -45,13 +44,17 @@ function drive(options: ActivationOptions, turn: TurnOptions) {
         () =>
           Effect.scoped(
             Effect.gen(function* () {
+              let previous: TurnSnapshot = { cancelling };
+
               while (true) {
                 const {
                   disposition,
                   work: next,
                   deadline,
-                  cancelling,
-                } = yield* commitTurn(turn, event);
+                  snapshot,
+                } = yield* commitTurn(turn, event, previous);
+
+                previous = snapshot;
 
                 if (disposition.kind === "finished") {
                   return disposition.outcome;
@@ -87,7 +90,7 @@ function drive(options: ActivationOptions, turn: TurnOptions) {
                 }
 
                 // A cancelling run never suspends, so it may wait here with nothing in flight.
-                event = yield* work.next(cancelling);
+                event = yield* work.next(snapshot.cancelling);
               }
             }),
           ),
@@ -105,7 +108,7 @@ export function activate(options: ActivationOptions) {
       store,
       runId,
       token,
-      drive(options, { store, graph, runId, token, input: run.input }),
+      drive(options, { store, graph, runId, token, input: run.input }, run.status === "cancelling"),
     ),
   );
 }

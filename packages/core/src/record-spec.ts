@@ -1,6 +1,6 @@
 import { Result, Schema } from "effect";
 import type { FieldType, OutSchema, RecordSpec } from "./graph/values";
-import { type Json, jsonTextSchema, MAX_OUTPUT_BYTES, outputBytes } from "./json";
+import { type Json, jsonTextSchema, MAX_OUTPUT_BYTES, utf8ByteLength } from "./json";
 import { isBoolean, isNumber, isRecord, isString } from "./validation";
 
 export function fieldKey(field: string): string {
@@ -55,14 +55,25 @@ export function matchesRecordSpec(value: Json, spec: RecordSpec): boolean {
   );
 }
 
-export function exceedsInlineLimit(value: Json): boolean {
-  return outputBytes(value) > MAX_OUTPUT_BYTES;
+/** The store writes the same JSON that passed this size check. */
+export function encodeInlineOutput(value: Json): string | undefined {
+  const text = JSON.stringify(value);
+
+  // A UTF-16 code unit accounts for one to three UTF-8 bytes. Only the
+  // ambiguous range needs a second pass over the encoded output.
+  if (text.length * 3 <= MAX_OUTPUT_BYTES) {
+    return text;
+  }
+
+  return text.length <= MAX_OUTPUT_BYTES && utf8ByteLength(text) <= MAX_OUTPUT_BYTES
+    ? text
+    : undefined;
 }
 
 export type OutSchemaIssue = "output_limit" | "mismatch";
 
 export function checkOutSchema(value: Json, schema: OutSchema): OutSchemaIssue | null {
-  if (exceedsInlineLimit(value)) {
+  if (encodeInlineOutput(value) === undefined) {
     return "output_limit";
   }
 

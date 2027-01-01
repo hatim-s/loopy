@@ -39,7 +39,8 @@ export function executionSpec(
     return {
       kind: "code",
       bundleHash: bundleHash(node),
-      input: resolveValues(node.in, state, context),
+      // The executor may mutate its input. Keep references into older snapshots private.
+      input: structuredClone(resolveValues(node.in, state, context)),
       timeoutMs: node.timeout === null ? DEFAULT_TIMEOUT_MS : durationMs(node.timeout),
     };
   }
@@ -50,7 +51,7 @@ export function executionSpec(
     kind: "command",
     key: node.key,
     argv: commandArgv(node, state, context),
-    flags: resolveValues(node.flags, state, context),
+    flags: structuredClone(resolveValues(node.flags, state, context)),
     flagSpec: node.flagSpec,
     variants: node.variants,
     cwd: options.cwd === null ? null : String(resolve(options.cwd, state, context)),

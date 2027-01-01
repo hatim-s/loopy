@@ -34,8 +34,17 @@ function requireRun(ctx: SqlContext, runId: string): RunRow {
   return row;
 }
 
-export function requireOwner(ctx: SqlContext, runId: string, token: string): RunRow {
-  const row = requireRun(ctx, runId);
+type OwnerRow = Pick<RunRow, "id" | "owner_token" | "status" | "wake_at">;
+
+export function requireOwner(ctx: SqlContext, runId: string, token: string): OwnerRow {
+  // A live log batch needs the fence, even when the run carries a large input.
+  const row = ctx.db
+    .query<OwnerRow, [string]>("SELECT id,owner_token,status,wake_at FROM runs WHERE id=?")
+    .get(runId);
+
+  if (!row) {
+    throw new StoreRejectedError(`Run '${runId}' does not exist. Create the run first.`);
+  }
 
   if (row.owner_token !== token) {
     throw new OwnershipError(runId);
@@ -128,7 +137,7 @@ export function insertRun(write: SqlWrite, input: RunRecord): void {
 }
 
 // Releasing an owner leaves interrupted work due unless a pause was requested.
-export function releaseOwner(write: SqlWrite, previous: RunRow): void {
+export function releaseOwner(write: SqlWrite, previous: OwnerRow): void {
   write.db.query(RELEASE).run(write.at, write.at, previous.id, previous.owner_token);
   emitRun(write, previous.id, "released");
 

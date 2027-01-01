@@ -1,23 +1,16 @@
-import { decodeJson, jsonSchema } from "@loopy/contract";
+import { decodeJson, jsonSchema } from "@loopy/contract/worker";
 import {
   type AttemptLog,
-  attemptLogSchema,
   type CommandSpec,
   type ExecutionResult,
-  isString,
   type ParserInput,
 } from "@loopy/core";
-import { type CaptureOutput, type CommandExecutionError, redactValue } from "../os";
-import type { ForwardLog } from "./worker-protocol";
+import { type CommandExecutionError, redactValue } from "../os";
+import { bundleLogs, DIAGNOSTIC_TAIL_CHARS, type Redact } from "./bundle-logs";
 
-const decodeAttemptLog = decodeJson(attemptLogSchema);
+export { bundleLogs };
 
 const decodeOutputJson = decodeJson(jsonSchema);
-
-type Redact = (text: string, truncated?: boolean) => string;
-
-/** Failure messages carry only the end of a stream, where the cause is usually printed. */
-export const DIAGNOSTIC_TAIL_CHARS = 500;
 
 type FailureCode = Extract<ExecutionResult, { kind: "failed" }>["error"]["code"];
 
@@ -62,7 +55,6 @@ export type CommandStep =
       bundleHash: string;
       timeoutMs: number;
       result: ParserInput;
-      logs: AttemptLog[];
     };
 
 function exitMessage(exitCode: number, stderr: string) {
@@ -77,15 +69,12 @@ export function commandResult(
   redact: Redact,
   logs: AttemptLog[],
 ): CommandStep {
-  const stdout = redact(raw.stdout);
-  const stderr = redact(raw.stderr);
-
   if (!spec.okExitCodes.includes(raw.exitCode)) {
     return {
       kind: "finished",
       result: {
         kind: "failed",
-        error: { code: "exit", message: exitMessage(raw.exitCode, stderr) },
+        error: { code: "exit", message: exitMessage(raw.exitCode, redact(raw.stderr)) },
         exitCode: raw.exitCode,
         logs,
       },
@@ -95,7 +84,11 @@ export function commandResult(
   if (spec.parse === null) {
     return {
       kind: "finished",
-      result: { kind: "succeeded", output: { stdout, stderr, exitCode: raw.exitCode }, logs },
+      result: {
+        kind: "succeeded",
+        output: { stdout: redact(raw.stdout), stderr: redact(raw.stderr), exitCode: raw.exitCode },
+        logs,
+      },
     };
   }
 
@@ -104,8 +97,7 @@ export function commandResult(
     kind: "parse",
     bundleHash: spec.parse.bundleHash,
     timeoutMs: spec.parse.timeoutMs,
-    result: { stdout: raw.stdout, stderr: raw.stderr, exitCode: raw.exitCode },
-    logs,
+    result: raw,
   };
 }
 
@@ -126,78 +118,6 @@ export function stoppedResult(
   };
 }
 
-function parseRecord(line: string): AttemptLog | undefined {
-  try {
-    return decodeAttemptLog(line);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Only whole log records are parsed. Everything else stays raw text, and consecutive raw lines
- * form one block so a secret spanning lines is still matched by the raw redactor.
- */
-export function bundleLogs(redact: Redact, forward?: ForwardLog) {
-  const logs: AttemptLog[] = [];
-  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-  let block: string[] = [];
-  let pending = "";
-  let offset = 0;
-
-  function append(log: AttemptLog) {
-    logs.push(log);
-    forward?.(log);
-  }
-
-  function flush(cut: boolean) {
-    const text = block.join("\n");
-    block = [];
-
-    if (text.trim()) {
-      append({ message: "stderr", data: redact(text, cut) });
-    }
-  }
-
-  function consume(line: string) {
-    const record = parseRecord(line);
-
-    if (!record) {
-      block.push(line);
-
-      return;
-    }
-
-    flush(false);
-    append({ message: redact(record.message), data: redactValue(record.data, redact) });
-  }
-
-  const capture: CaptureOutput = (stream, bytes) => {
-    if (stream === "stderr") {
-      const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
-      pending = lines.pop() ?? "";
-
-      for (const line of lines) {
-        consume(line);
-        offset += line.length + 1;
-      }
-    }
-  };
-
-  function finish(stderr: string, cut: boolean) {
-    // The captured text already accounts for an incomplete UTF-8 sequence at a forced stop.
-    for (const line of stderr.slice(offset).split("\n")) {
-      consume(line);
-    }
-
-    flush(cut);
-
-    return logs;
-  }
-
-  return { capture, finish };
-}
-
 function parseOutput(line: string) {
   try {
     return decodeOutputJson(line);
@@ -215,21 +135,13 @@ export function bundleResult(
   // A killed process can stop mid-write, so the end of each stream may hold part of a secret.
   const cut = failure !== undefined;
   const failed = cut || raw.exitCode !== 0;
-  const logs = stderr.finish(raw.stderr, cut);
-  const lastBreak = raw.stdout.trimEnd().lastIndexOf("\n");
-  const output = parseOutput(raw.stdout.slice(lastBreak + 1));
-  const stdout = output === undefined || failed ? raw.stdout : raw.stdout.slice(0, lastBreak + 1);
+  const lastBreak = failed ? -1 : raw.stdout.trimEnd().lastIndexOf("\n");
+  const output = failed ? undefined : parseOutput(raw.stdout.slice(lastBreak + 1));
+  const stdout = output === undefined ? raw.stdout : raw.stdout.slice(0, lastBreak + 1);
 
-  if (stdout.trim()) {
-    logs.push({ message: "stdout", data: redact(stdout, cut) });
-  }
+  const { logs, diagnostic } = stderr.finish(raw.stderr, stdout, failed, cut);
 
   if (failed) {
-    const diagnostic = logs
-      .map((log) => `${log.message}: ${isString(log.data) ? log.data : JSON.stringify(log.data)}`)
-      .join("\n")
-      .slice(-DIAGNOSTIC_TAIL_CHARS);
-
     return {
       kind: "failed",
       error: {

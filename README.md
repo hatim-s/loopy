@@ -2,6 +2,8 @@
 
 Loopy runs TypeScript workflows on your machine. Save a workflow once and run it by name from any directory. Each run pins its compiled graph and modules. A local daemon records progress in SQLite and reconciles execution receipts after a restart.
 
+The 0.x series is alpha. Get the installable tarball from [GitHub Releases](https://github.com/hatim-s/loopy/releases). The CLI and daemon must run the same version.
+
 ## Try it
 
 From this checkout, install the CLI and save the included hello workflow. You need Bun 1.4 or newer. Linux also needs bubblewrap.
@@ -65,6 +67,19 @@ To call another CLI with typed flags, generate a command module from its help ou
 To try a change without touching your saved workflows and runs, pass `--home <dir>` or set `LOOPY_HOME` to a throwaway directory. Each home has its own daemon, catalog, secrets and SQLite database.
 
 Start with [hello](examples/hello.loopy.ts) for typed flags and [review](examples/review.loopy.ts) for a read-only Codex review of unstaged changes to tracked files.
+
+### A bounded agent loop
+
+[The catalog agent](examples/agent.loopy.ts) asks a local model to choose a catalog lookup or give an answer. Each model request and lookup runs as a separate step. The model can select a key in a fixed table. Its output never becomes a command.
+
+Run this example from the repository with a local OpenAI-compatible chat completions server that supports JSON responses. Supply its port and the name of a loaded model. The example uses full mode for loopback HTTP. The question, observations and answer are stored with the run.
+
+```sh
+loopy save examples/agent.loopy.ts
+loopy run catalog-agent --model local-model --port 1234 --question "What do a pencil and an eraser cost together?" --wait --output-only
+```
+
+`repeatUntil(initial, { maxTurns, step })` builds a branch for each possible turn. The first step receives the initial reference. Each step returns a value reference and a `done` predicate. A true predicate returns the value. Otherwise the next step receives it. The run fails if the final predicate is false. The limit is 1 to 16 turns because each turn adds nodes to the saved graph. Keep the value small because Loopy persists each turn's input and output.
 
 ## Run, inspect and schedule
 
@@ -138,9 +153,13 @@ Dynamic slug and input-flag completion reads from the running local daemon over 
 
 The host persists an execution before dispatch and fences completions by execution key and attempt. Store writes require the current owner token. Node writes, waits, retry deadlines, outcomes and event outbox entries commit atomically.
 
-Workers claim an exclusive started receipt and publish a finished receipt atomically. A finished receipt wins during reconciliation. A confirmed-dead worker with only a started receipt becomes `uncertain`; Loopy does not repeat that attempt. An interrupted transport remains an infrastructure failure instead of becoming a retryable business error. An external side effect may have happened before interruption, so inspect uncertain results before starting replacement work.
+During a run the daemon can reuse a trusted worker for up to 16 concurrent attempts and 64 attempts in total. Each command or code module still runs in a separate process with its own input, environment, deadline, logs and cancellation signal. Workers never cross runs. They exit after 250 ms without work or when the run finishes, pauses or suspends.
 
-Local activation owns its worker fibers and joins cleanup before releasing ownership. Ownership loss interrupts local workers. A daemon stop removes discovery first, dispatches nothing new and gives running steps 30 seconds to finish. It then interrupts the rest and releases every lease, so the next daemon reclaims those runs and marks the interrupted attempts `uncertain`. Each daemon runs steps from a copy of the worker it bundles at start under `<home>/workers`, so reinstalling Loopy does not change the code a running daemon executes.
+Workers claim an exclusive started receipt and publish a finished receipt atomically. A finished receipt wins during reconciliation. If a shared worker dies, every attempt it started without a finished receipt becomes `uncertain`. Loopy never repeats those attempts. An interrupted transport remains an infrastructure failure instead of becoming a retryable business error. An external side effect may have happened before interruption, so inspect uncertain results before starting replacement work.
+
+A new owner reconstructs the run from SQLite. Between commits the same owner can reuse the previous node records unless a hook could have changed them. A pause or cancellation that races a commit blocks new dispatches.
+
+Ownership loss interrupts local workers. A daemon stop removes discovery first, dispatches nothing new and gives running steps 30 seconds to finish. It then interrupts the rest and releases every lease, so the next daemon reclaims those runs and marks the interrupted attempts `uncertain`. At startup the daemon pins a copy of the packaged worker under `<home>/workers`. Reinstalling Loopy leaves running daemons on their original worker. Source checkouts bundle the worker at startup.
 
 Graph failures are outcome values. Infrastructure errors use tagged Effect error channels. Defects, interruption and cleanup failures retain their Causes where composition needs them; they are not classified by matching message text. Worker wire diagnostics are bounded and do not serialize the entire in-process Cause.
 
