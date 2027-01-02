@@ -9,25 +9,21 @@ const fields = recordFields({
   "quiet?": "boolean",
 });
 
-test("required booleans start false and everything else starts empty", () => {
-  expect(initialValues(fields)).toEqual({ name: "", count: "", loud: "false", quiet: "" });
-});
-
-test("form text becomes typed JSON and empty optional fields are left out", () => {
-  expect(coerceInput(fields, { name: "Ada", count: "", loud: "true", quiet: "" })).toEqual({
+test("required booleans default to false and empty optional fields stay out of the submitted object", () => {
+  expect(coerceInput(fields, { ...initialValues(fields), name: "Ada" })).toEqual({
     valid: true,
-    value: { name: "Ada", loud: true },
+    value: { name: "Ada", loud: false },
   });
 
   expect(
-    coerceInput(fields, { name: " Ada ", count: " 2.5 ", loud: "false", quiet: "false" }),
+    coerceInput(fields, { name: " Ada ", count: " 2.5 ", loud: "true", quiet: "false" }),
   ).toEqual({
     valid: true,
-    value: { name: " Ada ", count: 2.5, loud: false, quiet: false },
+    value: { name: " Ada ", count: 2.5, loud: true, quiet: false },
   });
 });
 
-test("an empty required field and a non-number are issues, not coerced values", () => {
+test("an empty required field and a malformed number both produce field errors", () => {
   expect(coerceInput(fields, { name: "  ", count: "12abc", loud: "false", quiet: "" })).toEqual({
     valid: false,
     issues: [

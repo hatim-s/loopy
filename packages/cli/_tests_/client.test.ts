@@ -110,7 +110,7 @@ test("requestIfRunning returns null without starting a daemon and queries a publ
   });
 });
 
-test("the event reader reconnects after the last complete transaction", async () => {
+test("a filtered event reader reconnects at the transaction ID after a partial frame", async () => {
   const root = qualityTestRoot("cli-reconnect");
   const requests: string[] = [];
 
@@ -132,8 +132,8 @@ test("the event reader reconnects after the last complete transaction", async ()
     },
   });
 
-  const first = eventFrame(11, [log(11)]);
-  const second = eventFrame(12, [log(12)]);
+  const first = eventFrame(13, [log(11)]);
+  const second = eventFrame(14, [log(14)]);
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -157,13 +157,20 @@ test("the event reader reconnects after the last complete transaction", async ()
 
   const received: number[] = [];
   await Effect.runPromise(
-    followEvents({ home: root, cwd: root }, { cursor: 10, epoch: "e1" }, (batch) => {
-      received.push(...batch.map((event) => event.sequence));
+    followEvents(
+      { home: root, cwd: root },
+      { after: 10, epoch: "e1", runId: "run", watch: "logs" },
+      (batch) => {
+        received.push(...batch.map((event) => event.sequence));
 
-      return received.includes(12);
-    }),
+        return received.includes(14);
+      },
+    ),
   );
 
-  expect(received).toEqual([11, 12]);
-  expect(requests).toEqual(["?after=10&epoch=e1", "?after=11&epoch=e1"]);
+  expect(received).toEqual([11, 14]);
+  expect(requests).toEqual([
+    "?after=10&epoch=e1&runId=run&watch=logs",
+    "?after=13&epoch=e1&runId=run&watch=logs",
+  ]);
 });

@@ -4,7 +4,7 @@ import { RouteError } from "../components/error-banner";
 import { Crumbs } from "../components/shell/crumbs";
 import { DaemonPill } from "../components/shell/daemon-pill";
 import { Sidebar } from "../components/shell/sidebar";
-import { Icon } from "../components/ui/icon";
+import { IconButton } from "../components/ui/icon";
 import type { RouterContext } from "../router-context";
 import { useSessionStream } from "../session/access";
 
@@ -29,15 +29,13 @@ function Shell() {
       <Sidebar open={drawer} onClose={() => setDrawer(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-(--head-h) shrink-0 items-center gap-4 border-b border-line bg-page/90 px-8 backdrop-blur-sm max-md:px-4">
-          <button
-            type="button"
-            className="icon-btn md:hidden"
+          <IconButton
+            icon="menu"
+            className="md:hidden"
             aria-label="Open navigation"
             aria-expanded={drawer}
             onClick={() => setDrawer(true)}
-          >
-            <Icon name="menu" />
-          </button>
+          />
           <Crumbs />
           <div className="ml-auto">
             <DaemonPill />

@@ -1,6 +1,6 @@
-import type { GraphView, NodeRun, ScopeCountsView } from "@loopy/contract";
+import type { NodeRun, ScopeCountsView } from "@loopy/contract";
 import { elapsed, nodeElapsed } from "./format";
-import type { GraphModel, GraphNode, GraphNodeModel } from "./graph";
+import type { GraphModel, GraphNodeModel } from "./graph";
 import { isSettled, type Status } from "./status";
 
 /** What the code view says about one node. A definition view passes marks without status. */
@@ -15,24 +15,6 @@ export type NodeMark = {
   /** The first line of the node's error, printed under its last line. */
   error: string | null;
 };
-
-export function firstInside(graph: GraphView, mapId: string): GraphNode["id"] | null {
-  const byId = new Map<string, GraphNode>(graph.nodes.map((node) => [node.id, node]));
-  const map = byId.get(mapId);
-  let id = map?.kind === "map" ? map.body : undefined;
-
-  while (id !== undefined) {
-    const node = byId.get(id);
-
-    if (node === undefined || node.kind !== "join") {
-      return node?.id ?? null;
-    }
-
-    id = graph.edges.find((edge) => edge.from === id && edge.kind === "next")?.to;
-  }
-
-  return null;
-}
 
 export function mapRunning(node: GraphNodeModel | undefined): boolean {
   return node?.state.kind === "ran" && !isSettled(node.state.status);
@@ -107,10 +89,11 @@ export function runMarks(options: {
 }): Map<string, NodeMark> {
   const { model, itemOpen, scopes, now } = options;
   const marks = new Map<string, NodeMark>();
+  const maps = new Map(scopes.map((scope) => [scope.nodeId, scope]));
 
   for (const node of model.nodes) {
     const unknown = node.maps.length > 0 && !itemOpen;
-    const map = scopes.find((scope) => scope.nodeId === node.id);
+    const map = maps.get(node.id);
     const status = unknown || node.state.kind !== "ran" ? null : node.state.status;
 
     marks.set(node.id, {

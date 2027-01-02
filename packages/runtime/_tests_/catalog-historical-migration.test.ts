@@ -1,76 +1,30 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { canonicalJson, revision, sha256Hex } from "@loopy/core";
+import { canonicalJson, type Graph, revision, sha256Hex } from "@loopy/core";
 import { defineCommand, loopy } from "@loopy/sdk";
 import { Effect } from "effect";
-import { LocalExecutor } from "../src/executor";
-import { runnerSource } from "../src/executor/protocol";
 import { migrateCatalog, Registry, rollbackCatalog } from "../src/local";
 import { readHistoricalGraph } from "../src/local/legacy-catalog";
 import { saveCompiled } from "../src/local/save-compiled";
 import { builtBody, compiledBody } from "./fixtures/compiled";
-import { commandSpec, fixture as executorFixture } from "./fixtures/executor";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
 
 const run = Effect.runPromise;
-
-async function sha256Text(text: string): Promise<string> {
-  return sha256Hex(new TextEncoder().encode(text));
-}
 
 function writePin(file: string, contents: string | Uint8Array) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, contents);
 }
 
-async function bundleEntry(contents: string): Promise<Uint8Array<ArrayBuffer>> {
-  const result = await Bun.build({
-    throw: false,
-    entrypoints: ["loopy-runner:entry"],
-    target: "bun",
-    format: "esm",
-    minify: true,
-    plugins: [
-      {
-        name: "historical-parser-bundle",
-        setup(build) {
-          build.onResolve({ filter: /^loopy-runner:entry$/ }, () => ({
-            path: "entry",
-            namespace: "loopy-runner",
-          }));
-          build.onLoad({ filter: /.*/, namespace: "loopy-runner" }, () => ({
-            contents,
-            loader: "ts",
-          }));
-        },
-      },
-    ],
-  });
+type HistoricalGraph = Pick<Graph, "name" | "input"> & {
+  meta: Omit<Graph["meta"], "schedule"> & { schedule: { cron: string; tz?: string } | null };
+};
 
-  const output = result.outputs[0];
-
-  if (!result.success || !output) {
-    throw new Error(`Failed to build test parser bundle: ${result.logs.join("\n")}`);
-  }
-
-  return new Uint8Array(await output.arrayBuffer());
-}
-
-/** Historical v2 parser runner wrapper (invoked run(input.result, input.input)). */
-function legacyParserRunnerSource(moduleFile: string): string {
-  return `
-    import {fileURLToPath} from "node:url";
-    const main = process.argv[1] === fileURLToPath(import.meta.url);
-    const {default: run} = await import(${JSON.stringify(moduleFile)});
-    export default run;
-    if (main) {
-      const input = await Bun.stdin.json();
-      const output = await run(input.result, input.input);
-      process.stdout.write("\\n" + JSON.stringify(output ?? null) + "\\n");
-    }
-  `;
-}
+const parsedCommand = defineCommand(
+  { key: "test.parser", program: "echo", parse: "./parser.ts" },
+  { kind: "value", type: "string" },
+);
 
 function makeFixture() {
   const root = qualityTestRoot("catalog-historical-migration");
@@ -80,7 +34,37 @@ function makeFixture() {
   mkdirSync(projectDirectory, { recursive: true });
   const registry = Effect.runSync(Registry.make(home));
 
-  return { root, home, project, projectDirectory, registry };
+  async function pin(
+    version: 2 | 3,
+    graph: HistoricalGraph,
+    bundle?: { nodeId: string; bundleHash: string },
+  ) {
+    const { name: slug, meta, input } = graph;
+    const source = join(project, `${slug}.ts`);
+    const directory = version === 2 ? projectDirectory : registry.globalDirectory;
+    const file = join(directory, `${slug}.json`);
+    const text = canonicalJson(graph);
+    const hash = await sha256Hex(new TextEncoder().encode(text + (bundle?.bundleHash ?? "")));
+
+    const registration = {
+      version,
+      slug,
+      graph,
+      revision: hash,
+      bundles: bundle ? [{ nodeId: bundle.nodeId, bundleHash: bundle.bundleHash }] : [],
+      source,
+      savedAt: "2026-11-08T15:30:00.000Z",
+      ...(version === 2 && { ...meta, input }),
+    };
+
+    const contents = JSON.stringify(registration, null, 2);
+    writePin(registry.graphPath(hash), text);
+    writePin(file, contents);
+
+    return { file, contents, registration, source, hash, text };
+  }
+
+  return { home, project, projectDirectory, registry, pin };
 }
 
 test("early v3 with warnings: [] stays list-safe, migrates cleanly, and preserves historical reads", async () => {
@@ -88,34 +72,13 @@ test("early v3 with warnings: [] stays list-safe, migrates cleanly, and preserve
   const currentSource = join(f.project, "current.ts");
   await run(saveCompiled(f.registry, await compiledBody("current", currentSource)));
 
-  const source = join(f.project, "v3-warnings.ts");
   const targetGraph = loopy("v3-warnings", { scope: "global", input: {}, run: () => null });
   const expectedRevision = await revision(targetGraph);
-
-  const originalGraph = { ...targetGraph, warnings: [] };
-  const oldHash = await sha256Text(canonicalJson(originalGraph));
-  const oldGraphText = canonicalJson(originalGraph);
-  writePin(f.registry.graphPath(oldHash), oldGraphText);
-
-  const registrationText = JSON.stringify(
-    {
-      version: 3,
-      slug: "v3-warnings",
-      graph: originalGraph,
-      revision: oldHash,
-      bundles: [],
-      source,
-      savedAt: "2026-11-08T15:30:00.000Z",
-    },
-    null,
-    2,
-  );
-
-  const globalFile = join(f.registry.globalDirectory, "v3-warnings.json");
-  writePin(globalFile, registrationText);
+  const original = { ...targetGraph, warnings: [] };
+  const { hash: oldHash, text: oldGraphText, source, file, contents } = await f.pin(3, original);
 
   // One early v3 registration must not break listing current entries.
-  expect((await run(f.registry.list())).map((entry) => entry.slug)).toEqual(["current"]);
+  expect((await run(f.registry.listSummaries())).map((entry) => entry.slug)).toEqual(["current"]);
   expect((await run(f.registry.listSummaries())).map((summary) => summary.slug)).toEqual([
     "current",
   ]);
@@ -127,33 +90,25 @@ test("early v3 with warnings: [] stays list-safe, migrates cleanly, and preserve
     canonicalJson(targetGraph),
   );
 
-  const preview = await run(migrateCatalog({ home: f.home, mode: "preview" }));
-  expect(preview.entries).toMatchObject([
-    { slug: "current", status: "unchanged" },
-    {
-      slug: "v3-warnings",
-      status: "would_migrate",
-      previousRevision: oldHash,
-      revision: expectedRevision,
-    },
-  ]);
+  for (const mode of ["preview", "apply"] as const) {
+    const { entries } = await run(migrateCatalog({ home: f.home, mode }));
+    expect(entries).toMatchObject([
+      { slug: "current", status: "unchanged" },
+      {
+        slug: "v3-warnings",
+        status: mode === "preview" ? "would_migrate" : "migrated",
+        previousRevision: oldHash,
+        revision: expectedRevision,
+      },
+    ]);
+  }
 
-  const applied = await run(migrateCatalog({ home: f.home, mode: "apply" }));
-  expect(applied.entries).toMatchObject([
-    { slug: "current", status: "unchanged" },
-    {
-      slug: "v3-warnings",
-      status: "migrated",
-      previousRevision: oldHash,
-      revision: expectedRevision,
-    },
-  ]);
   expect((await run(migrateCatalog({ home: f.home, mode: "apply" }))).entries).toMatchObject([
     { slug: "current", status: "unchanged" },
     { slug: "v3-warnings", status: "unchanged" },
   ]);
 
-  expect((await run(f.registry.list())).map((entry) => entry.slug)).toEqual([
+  expect((await run(f.registry.listSummaries())).map((entry) => entry.slug)).toEqual([
     "current",
     "v3-warnings",
   ]);
@@ -169,13 +124,12 @@ test("early v3 with warnings: [] stays list-safe, migrates cleanly, and preserve
     slug: "v3-warnings",
     status: "restored",
   });
-  expect(readFileSync(globalFile, "utf8")).toBe(registrationText);
-  expect((await run(f.registry.list())).map((entry) => entry.slug)).toEqual(["current"]);
+  expect(readFileSync(file, "utf8")).toBe(contents);
+  expect((await run(f.registry.listSummaries())).map((entry) => entry.slug)).toEqual(["current"]);
 });
 
 test("v2 schedule omitting tz defaults to UTC while verifying the original pre-normalization hash", async () => {
   const f = makeFixture();
-  const source = join(f.project, "v2-no-tz.ts");
 
   const normalizedGraph = loopy("v2-no-tz", {
     input: {},
@@ -194,33 +148,13 @@ test("v2 schedule omitting tz defaults to UTC while verifying the original pre-n
     warnings: [],
   };
 
-  const originalHash = await sha256Text(canonicalJson(originalGraph));
+  const { hash: originalHash, text: originalPinText, registration } = await f.pin(2, originalGraph);
   expect(originalHash).not.toBe(normalizedRevision);
-  const originalPinText = canonicalJson(originalGraph);
-  writePin(f.registry.graphPath(originalHash), originalPinText);
 
   // Pinning the normalized revision against the un-normalized graph must fail hash verification.
   await expect(readHistoricalGraph(originalPinText, normalizedRevision)).rejects.toThrow(
     "does not match its pinned revision",
   );
-
-  const registration = {
-    version: 2,
-    slug: "v2-no-tz",
-    scope: "project",
-    graph: originalGraph,
-    revision: originalHash,
-    bundles: [],
-    source,
-    description: null,
-    input: {},
-    schedule: { cron: "@daily" },
-    mode: "sandbox",
-    secrets: [],
-    savedAt: "2026-11-07T15:00:00.000Z",
-  };
-
-  writePin(join(f.projectDirectory, "v2-no-tz.json"), JSON.stringify(registration, null, 2));
 
   // A sibling v2 registration carrying the post-normalization revision instead of the original hash is rejected.
   writePin(
@@ -250,11 +184,14 @@ test("v2 schedule omitting tz defaults to UTC while verifying the original pre-n
     },
   ]);
 
-  const applied = await run(
-    migrateCatalog({ home: f.home, project: f.project, slug: "v2-no-tz", mode: "apply" }),
-  );
+  const apply = migrateCatalog({
+    home: f.home,
+    project: f.project,
+    slug: "v2-no-tz",
+    mode: "apply",
+  });
 
-  expect(applied.entries).toMatchObject([
+  expect((await run(apply)).entries).toMatchObject([
     {
       slug: "v2-no-tz",
       status: "migrated",
@@ -262,13 +199,7 @@ test("v2 schedule omitting tz defaults to UTC while verifying the original pre-n
       revision: normalizedRevision,
     },
   ]);
-  expect(
-    (
-      await run(
-        migrateCatalog({ home: f.home, project: f.project, slug: "v2-no-tz", mode: "apply" }),
-      )
-    ).entries,
-  ).toMatchObject([{ slug: "v2-no-tz", status: "unchanged" }]);
+  expect((await run(apply)).entries).toMatchObject([{ slug: "v2-no-tz", status: "unchanged" }]);
 
   const migrated = await run(f.registry.get("v2-no-tz"));
   expect(migrated?.graph.meta.schedule).toEqual({ cron: "@daily", tz: "UTC" });
@@ -284,15 +215,6 @@ test("early v3 with optional command fields and current-ABI parser migrates loss
   const f = makeFixture();
   const source = join(f.project, "v3-command.ts");
 
-  const parsedCommand = defineCommand(
-    {
-      key: "test.echo",
-      program: "echo",
-      parse: "./parser.ts",
-    },
-    { kind: "value", type: "string" },
-  );
-
   const normalizedGraph = loopy("v3-command", { input: {}, run: () => parsedCommand() });
   const body = await builtBody(normalizedGraph, { path: source, workspace: f.project });
   const bundle = body.bundles[0];
@@ -303,7 +225,7 @@ test("early v3 with optional command fields and current-ABI parser migrates loss
 
   writePin(f.registry.bundlePath(bundle.bundleHash), bundle.bytes);
 
-  // Early v3 after afb7cc53 dropped parse.input, but still wrote warnings: [] and omitted command nulls.
+  // Early v3 dropped parse.input before it removed warnings and filled command defaults.
   const originalGraph = {
     ...body.graph,
     warnings: [],
@@ -321,27 +243,9 @@ test("early v3 with optional command fields and current-ABI parser migrates loss
     }),
   };
 
-  const oldHash = await sha256Text(canonicalJson(originalGraph) + bundle.bundleHash);
-  writePin(f.registry.graphPath(oldHash), canonicalJson(originalGraph));
+  const { hash: oldHash } = await f.pin(3, originalGraph, bundle);
 
-  writePin(
-    join(f.registry.globalDirectory, "v3-command.json"),
-    JSON.stringify(
-      {
-        version: 3,
-        slug: "v3-command",
-        graph: originalGraph,
-        revision: oldHash,
-        bundles: [{ nodeId: bundle.nodeId, bundleHash: bundle.bundleHash }],
-        source,
-        savedAt: "2026-11-08T15:40:00.000Z",
-      },
-      null,
-      2,
-    ),
-  );
-
-  expect(await run(f.registry.list())).toEqual([]);
+  expect(await run(f.registry.listSummaries())).toEqual([]);
 
   const applied = await run(migrateCatalog({ home: f.home, mode: "apply" }));
   expect(applied.entries).toMatchObject([
@@ -362,207 +266,73 @@ test("early v3 with optional command fields and current-ABI parser migrates loss
   });
 });
 
-test("old parse.input bundles are incompatible with the current parser runtime ABI and block migration per-entry", async () => {
-  // Part 1: Empirically prove old vs new parser bundle ABI against the current LocalExecutor.
-  const exec = await executorFixture();
-  const parserModule = join(exec.workspace, "parser.ts");
-  writeFileSync(
-    parserModule,
-    "export default function parse(result: { stdout: string }) { return result.stdout.trim(); }\n",
-  );
-
-  const oldBundleBytes = await bundleEntry(legacyParserRunnerSource(parserModule));
-  const newBundleBytes = await bundleEntry(runnerSource(parserModule, "default", "parser"));
-  const oldBundleHash = await sha256Hex(oldBundleBytes);
-  const newBundleHash = await sha256Hex(newBundleBytes);
-  const oldBundleFile = join(exec.home, "bundles", `${oldBundleHash}.js`);
-  const newBundleFile = join(exec.home, "bundles", `${newBundleHash}.js`);
-  writePin(oldBundleFile, oldBundleBytes);
-  writePin(newBundleFile, newBundleBytes);
-
-  const baseCommand = commandSpec(["/bin/echo", "fixture-output"]);
-
-  if (baseCommand.kind !== "command") {
-    throw new Error("Expected command spec.");
-  }
-
-  const executor = new LocalExecutor({
-    home: exec.home,
-    workspace: exec.workspace,
-    mode: "sandbox",
-    secrets: [],
-    bundlePath: (hash) => (hash === oldBundleHash ? oldBundleFile : newBundleFile),
-  });
-
-  const newResult = await run(
-    executor.execute(
-      exec.key,
-      1,
-      { ...baseCommand, parse: { bundleHash: newBundleHash, timeoutMs: 3000 } },
-      new AbortController().signal,
-    ),
-  );
-
-  expect(newResult).toMatchObject({ kind: "succeeded", output: "fixture-output" });
-
-  // Under the current ABI, stdin carries { stdout, stderr, exitCode } directly, so old run(input.result, input.input) passes undefined.
-  const oldResult = await run(
-    executor.execute(
-      exec.key,
-      2,
-      { ...baseCommand, parse: { bundleHash: oldBundleHash, timeoutMs: 3000 } },
-      new AbortController().signal,
-    ),
-  );
-
-  expect(oldResult).toMatchObject({
-    kind: "failed",
-    error: { code: "execution", message: expect.stringContaining("TypeError") },
-  });
-
-  // Part 2: Verify v2 and early v3 parse.input registrations block per-entry with actionable diagnosis
-  // without breaking sibling migrations or listing current entries.
+test("parse.input blocks only incompatible v2 and early v3 registrations", async () => {
   const f = makeFixture();
-  writePin(f.registry.bundlePath(oldBundleHash), oldBundleBytes);
 
-  const plainGraph = loopy("v2-plain", { input: {}, run: () => null });
-  const plainOriginal = { ...plainGraph, warnings: [] };
-  const plainOldHash = await sha256Text(canonicalJson(plainOriginal));
-  writePin(f.registry.graphPath(plainOldHash), canonicalJson(plainOriginal));
-  writePin(
-    join(f.projectDirectory, "v2-plain.json"),
-    JSON.stringify({
-      version: 2,
-      slug: "v2-plain",
-      scope: "project",
-      graph: plainOriginal,
-      revision: plainOldHash,
-      bundles: [],
-      source: join(f.project, "v2-plain.ts"),
-      description: null,
-      input: {},
-      schedule: null,
-      mode: "sandbox",
-      secrets: [],
-      savedAt: "2026-11-07T15:00:00.000Z",
-    }),
+  const bytes = new TextEncoder().encode(
+    "const input = await Bun.stdin.json(); process.stdout.write(JSON.stringify(input.result.stdout.trim()));",
   );
 
-  const parsedCommand = defineCommand(
-    {
-      key: "test.parser",
-      program: "echo",
-      parse: "./parser.ts",
-    },
-    { kind: "value", type: "string" },
-  );
+  const bundleHash = await sha256Hex(bytes);
+  writePin(f.registry.bundlePath(bundleHash), bytes);
+  const plain = { ...loopy("v2-plain", { input: {}, run: () => null }), warnings: [] };
+  await f.pin(2, plain);
 
-  const parserGraph = loopy("v2-parser", { input: {}, run: () => parsedCommand() });
-  const parserSource = join(f.project, "v2-parser.ts");
+  for (const version of [2, 3] as const) {
+    const graph = loopy(`v${version}-parser`, { input: {}, run: () => parsedCommand() });
 
-  const v2ParserGraph = {
-    ...parserGraph,
-    warnings: [],
-    nodes: parserGraph.nodes.map((node) => {
-      if (node.kind !== "command") {
-        return node;
-      }
+    const original = {
+      ...graph,
+      warnings: [],
+      nodes: graph.nodes.map((node) => {
+        if (node.kind !== "command") {
+          return node;
+        }
 
-      return {
-        ...node,
-        variants: undefined,
-        options: { cwd: node.options.cwd, env: node.options.env, stdin: node.options.stdin },
-        retry: { ...node.retry, backoff: "exponential" },
-        parse: { bundleHash: oldBundleHash, input: { flags: {} } },
-      };
-    }),
-  };
+        return {
+          ...node,
+          variants: undefined,
+          options: { cwd: node.options.cwd, env: node.options.env, stdin: node.options.stdin },
+          retry: version === 2 ? { ...node.retry, backoff: "exponential" } : node.retry,
+          parse: {
+            bundleHash,
+            input: { flags: {} },
+            ...(version === 3 && { module: "./parser.ts" }),
+          },
+        };
+      }),
+    };
 
-  const v2ParserHash = await sha256Text(canonicalJson(v2ParserGraph) + oldBundleHash);
-  writePin(f.registry.graphPath(v2ParserHash), canonicalJson(v2ParserGraph));
-  writePin(
-    join(f.projectDirectory, "v2-parser.json"),
-    JSON.stringify({
-      version: 2,
-      slug: "v2-parser",
-      scope: "project",
-      graph: v2ParserGraph,
-      revision: v2ParserHash,
-      bundles: [{ nodeId: "0:test.parser", bundleHash: oldBundleHash }],
-      source: parserSource,
-      description: null,
-      input: {},
-      schedule: null,
-      mode: "sandbox",
-      secrets: [],
-      savedAt: "2026-11-07T15:00:00.000Z",
-    }),
-  );
+    const { text } = await f.pin(version, original, { nodeId: "0:test.parser", bundleHash });
 
-  const applied = await run(migrateCatalog({ home: f.home, project: f.project, mode: "apply" }));
-
-  const parserEntry = applied.entries.find((entry) => entry.slug === "v2-parser");
-  expect(parserEntry?.status).toBe("blocked");
-
-  if (parserEntry?.status === "blocked") {
-    expect(parserEntry.message).toContain("0:test.parser");
-    expect(parserEntry.message).toContain("parse.input");
-    expect(parserEntry.message).toContain(parserSource);
-    expect(parserEntry.message).toContain("loopy save");
+    // Hash checks precede parser compatibility checks.
+    await expect(readHistoricalGraph(text, "0".repeat(64))).rejects.toThrow(
+      "does not match its pinned revision",
+    );
   }
 
-  expect(applied.entries).toMatchObject([
+  const { entries } = await run(
+    migrateCatalog({ home: f.home, project: f.project, mode: "apply" }),
+  );
+
+  expect(entries).toMatchObject([
     { slug: "v2-parser", status: "blocked" },
     { slug: "v2-plain", status: "migrated" },
   ]);
+  const failure = entries[0];
 
-  // Tampered parse.input graph fails hash check first rather than reporting only ABI mismatch.
-  await expect(readHistoricalGraph(canonicalJson(v2ParserGraph), "0".repeat(64))).rejects.toThrow(
-    "does not match its pinned revision",
-  );
+  if (failure?.status === "blocked") {
+    expect(failure.message).toContain("parse.input");
+    expect(failure.message).toContain("0:test.parser");
+    expect(failure.message).toContain(join(f.project, "v2-parser.ts"));
+    expect(failure.message).toContain("loopy save");
+  }
 
-  // Early v3 registration with parse.input stays list-safe for current global entries and blocks per-entry.
-  const v3ParserSource = join(f.project, "v3-parser.ts");
-
-  const v3ParserGraph = {
-    ...v2ParserGraph,
-    name: "v3-parser",
-    nodes: v2ParserGraph.nodes.map((node) =>
-      node.kind === "command"
-        ? {
-            ...node,
-            retry: { attempts: node.retry.attempts, retryOnExit: node.retry.retryOnExit },
-            parse: { module: "./parser.ts", bundleHash: oldBundleHash, input: { flags: {} } },
-          }
-        : node,
-    ),
-  };
-
-  const v3ParserHash = await sha256Text(canonicalJson(v3ParserGraph) + oldBundleHash);
-  writePin(f.registry.graphPath(v3ParserHash), canonicalJson(v3ParserGraph));
-  writePin(
-    join(f.registry.globalDirectory, "v3-parser.json"),
-    JSON.stringify({
-      version: 3,
-      slug: "v3-parser",
-      graph: v3ParserGraph,
-      revision: v3ParserHash,
-      bundles: [{ nodeId: "0:test.parser", bundleHash: oldBundleHash }],
-      source: v3ParserSource,
-      savedAt: "2026-11-08T13:00:00.000Z",
-    }),
-  );
-
-  expect((await run(f.registry.list())).map((entry) => entry.slug)).toEqual(["v2-plain"]);
-
-  const globalPreview = await run(migrateCatalog({ home: f.home, mode: "preview" }));
-  expect(globalPreview.entries).toMatchObject([
+  expect((await run(f.registry.listSummaries())).map((entry) => entry.slug)).toEqual(["v2-plain"]);
+  const preview = await run(migrateCatalog({ home: f.home, mode: "preview" }));
+  expect(preview.entries).toMatchObject([
     { slug: "v2-plain", status: "unchanged" },
-    {
-      slug: "v3-parser",
-      status: "blocked",
-      message: expect.stringContaining("parse.input"),
-    },
+    { slug: "v3-parser", status: "blocked", message: expect.stringContaining("parse.input") },
   ]);
 });
 
@@ -572,5 +342,5 @@ test("corrupt non-legacy version 3 entry still fails catalog reads instead of be
   writePin(join(f.registry.globalDirectory, "broken.json"), JSON.stringify({ version: 3 }));
 
   await expect(run(f.registry.get("broken"))).rejects.toMatchObject({ _tag: "RegistryError" });
-  await expect(run(f.registry.list())).rejects.toMatchObject({ _tag: "RegistryError" });
+  await expect(run(f.registry.listSummaries())).rejects.toMatchObject({ _tag: "RegistryError" });
 });

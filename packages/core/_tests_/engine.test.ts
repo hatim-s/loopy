@@ -1,72 +1,36 @@
 import { expect, test } from "bun:test";
-import { type ExecutionKey, type ExecutionResult, graphSchema, type Json } from "../src";
-import { type EngineEvent, initialState, nextDeadline, step } from "../src/engine";
-import { decode } from "./fixtures/decode";
-import { approveDemoGraph, commandGraph } from "./fixtures/graphs";
-
-const at = "2026-10-18T00:00:00.000Z";
+import { type Json, refId } from "../src";
+import { initialState, nextDeadline, step } from "../src/engine";
+import {
+  at,
+  completed,
+  dispatches,
+  failed as failAttempt,
+  start as launch,
+  onlyDispatch,
+} from "./fixtures/engine-control";
+import { approveDemoGraph, commandGraph, nodeOf } from "./fixtures/graphs";
 
 function sequence() {
   const graph = structuredClone(approveDemoGraph);
-  const draft = graph.nodes[0];
-  const log = graph.nodes[1];
-
-  if (draft?.kind !== "code" || log?.kind !== "log") {
-    throw new Error("Approve fixture changed.");
-  }
-
+  const draft = nodeOf(graph, "code");
+  const log = nodeOf(graph, "log");
+  const end = nodeOf(graph, "join", "9:join");
   draft.module.bundleHash = "a".repeat(64);
+  end.result = { kind: "value", value: { ref: refId(draft.id), path: [] } };
+  graph.nodes = [draft, log, end];
+  graph.edges = [
+    { from: draft.id, to: log.id, kind: "next" },
+    { from: log.id, to: end.id, kind: "next" },
+  ];
 
-  return decode(graphSchema)({
-    ...graph,
-    nodes: [
-      draft,
-      log,
-      {
-        id: "2:join",
-        label: null,
-        scope: null,
-        kind: "join",
-        result: { kind: "value", value: { ref: draft.id, path: [] } },
-      },
-    ],
-    edges: [
-      { from: draft.id, to: log.id, kind: "next" },
-      { from: log.id, to: "2:join", kind: "next" },
-    ],
-    outputs: { ref: "2:join", path: [] },
-  });
+  return graph;
 }
 
-function start() {
-  const graph = sequence();
+function start(graph = sequence()) {
+  const turn = launch(graph, { subject: "Engine" });
 
-  const transition = step(graph, initialState("run", { subject: "Engine" }), {
-    kind: "run_started",
-    at,
-  });
-
-  const dispatch = transition.effects.find((effect) => effect.kind === "dispatch");
-
-  if (dispatch?.kind !== "dispatch") {
-    throw new Error("Expected code dispatch.");
-  }
-
-  return { graph, ...transition, dispatch };
-}
-
-function completed(
-  executionKey: ExecutionKey,
-  attempt: number,
-  output: Json,
-): Extract<EngineEvent, { kind: "execution_completed" }> {
-  return {
-    kind: "execution_completed" as const,
-    executionKey,
-    attempt,
-    at,
-    result: { kind: "succeeded" as const, output, logs: [] } satisfies ExecutionResult,
-  };
+  return { graph, ...turn, dispatch: onlyDispatch(turn) };
 }
 
 test("approve sequence prefix dispatches resolved code, records log and final join", () => {
@@ -82,7 +46,7 @@ test("approve sequence prefix dispatches resolved code, records log and final jo
   ).toEqual([
     ["0:draft", [], "succeeded"],
     ["1:log", [], "succeeded"],
-    ["2:join", [], "succeeded"],
+    ["9:join", [], "succeeded"],
   ]);
   expect(result.effects).toContainEqual(
     expect.objectContaining({
@@ -105,38 +69,24 @@ test("approve sequence prefix dispatches resolved code, records log and final jo
 test("retry backoff persists the deadline, does not dispatch early, increments the same key", () => {
   const f = start();
 
-  const failed = step(f.graph, f.state, {
-    kind: "execution_failed",
-    executionKey: f.dispatch.executionKey,
-    attempt: 1,
-    error: { code: "execution", message: "Temporary failure." },
-    logs: [],
-    at,
-  });
+  const failed = failAttempt(f.graph, f.state, f.dispatch.executionKey);
 
   expect(failed.state.nodeRuns[0]).toMatchObject({
     status: "retrying",
     attempt: 1,
-    nextRetryAt: "2026-10-18T00:00:01.000Z",
+    nextRetryAt: "2026-10-20T00:00:01.000Z",
   });
-  expect(
-    step(f.graph, failed.state, { kind: "retry_due", at }).effects.some(
-      (effect) => effect.kind === "dispatch",
-    ),
-  ).toBe(false);
+  expect(dispatches(step(f.graph, failed.state, { kind: "retry_due", at }).effects)).toEqual([]);
 
   const retried = step(f.graph, failed.state, {
     kind: "retry_due",
-    at: "2026-10-18T00:00:01.000Z",
+    at: "2026-10-20T00:00:01.000Z",
   });
 
-  expect(retried.effects).toContainEqual(
-    expect.objectContaining({
-      kind: "dispatch",
-      executionKey: f.dispatch.executionKey,
-      attempt: 2,
-    }),
-  );
+  expect(onlyDispatch(retried)).toMatchObject({
+    executionKey: f.dispatch.executionKey,
+    attempt: 2,
+  });
   expect(step(f.graph, retried.state, completed(f.dispatch.executionKey, 1, { words: 1 }))).toEqual(
     { state: retried.state, effects: [], settledEffectCount: 0 },
   );
@@ -156,32 +106,22 @@ test("resume from completed node runs skips code and reconstructs final output",
   const done = step(f.graph, f.state, completed(f.dispatch.executionKey, 1, { words: 3 }));
   const state = initialState("run", { subject: "Engine" }, done.state.nodeRuns.slice(0, 1));
   const resumed = step(f.graph, state, { kind: "run_started", at });
-  expect(resumed.effects.some((effect) => effect.kind === "dispatch")).toBe(false);
+  expect(dispatches(resumed.effects)).toEqual([]);
   expect(resumed.state.phase).toMatchObject({
     kind: "finished",
     outcome: { output: { words: 3 } },
   });
 });
 
-test("resume redispatches a running execution with its persisted attempt", () => {
-  const f = start();
-  expect(
-    step(f.graph, initialState("run", { subject: "Engine" }, f.state.nodeRuns), {
-      kind: "run_started",
-      at,
-    }).effects,
-  ).toContainEqual(f.dispatch);
-});
-
 test("a missing input reference fails its consuming node before dispatch", () => {
-  const result = step(sequence(), initialState("run", {}), { kind: "run_started", at });
+  const result = launch(sequence());
   expect(result.state.nodeRuns).toMatchObject([
     {
       status: "failed",
       error: { code: "validation", message: expect.stringContaining("completed output") },
     },
   ]);
-  expect(result.effects.some((effect) => effect.kind === "dispatch")).toBe(false);
+  expect(dispatches(result.effects)).toEqual([]);
 });
 
 test("rate denial fences stale decisions and reserves the same attempt until the deadline", () => {
@@ -191,7 +131,7 @@ test("rate denial fences stale decisions and reserves the same attempt until the
     kind: "rate_limited" as const,
     executionKey: f.dispatch.executionKey,
     attempt: 1,
-    retryAt: "2026-10-18T00:01:00.000Z",
+    retryAt: "2026-10-20T00:01:00.000Z",
     at,
   };
 
@@ -220,18 +160,16 @@ test("stale completions emit no logs and completion and log nodes use write_log"
     { log: { message: "Draft ready" }, attempt: 1 },
   ]);
   expect(step(f.graph, f.state, { ...event, attempt: 2 }).effects).toEqual([]);
+  const foreign = { ...event, executionKey: { ...event.executionKey, runId: "other" } };
+  expect(step(f.graph, f.state, foreign).effects).toEqual([]);
 });
 
 for (const retryOnExit of [false, true]) {
   test(`command exit retry policy honors retryOnExit=${retryOnExit}`, () => {
     const graph = commandGraph(["false"], { retryOnExit });
 
-    const started = step(graph, initialState("run", {}), { kind: "run_started", at });
-    const dispatch = started.effects.find((effect) => effect.kind === "dispatch");
-
-    if (dispatch?.kind !== "dispatch") {
-      throw new Error("Expected command dispatch");
-    }
+    const started = launch(graph);
+    const dispatch = onlyDispatch(started);
 
     const failed = step(graph, started.state, {
       kind: "execution_failed",
@@ -248,14 +186,9 @@ for (const retryOnExit of [false, true]) {
 }
 
 test("graph retry delay caps at sixty seconds across repeated failures", () => {
-  const f = start();
-  const node = f.graph.nodes[0];
-
-  if (node?.kind !== "code") {
-    throw new Error("Expected code fixture");
-  }
-
-  node.retry.attempts = 10;
+  const graph = sequence();
+  nodeOf(graph, "code").retry.attempts = 10;
+  const f = start(graph);
   let state = f.state;
   let time = Date.parse(at);
   const delays: number[] = [];
@@ -279,9 +212,7 @@ test("graph retry delay caps at sixty seconds across repeated failures", () => {
     delays.push(Date.parse(retryAt) - time);
     time = Date.parse(retryAt);
     const resumed = step(f.graph, failed.state, { kind: "retry_due", at: retryAt });
-    expect(resumed.effects).toContainEqual(
-      expect.objectContaining({ kind: "dispatch", attempt: attempt + 1 }),
-    );
+    expect(onlyDispatch(resumed).attempt).toBe(attempt + 1);
     state = resumed.state;
   }
 

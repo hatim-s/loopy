@@ -13,11 +13,11 @@ import { MemorySqlStore } from "./stores";
 class SummaryCountsStore extends MemorySqlStore {
   groupedReads = 0;
 
-  override runCountsByDefinition() {
+  override definitionRuns(...args: Parameters<MemorySqlStore["definitionRuns"]>) {
     // Lists must group counts once instead of querying once per definition.
     this.groupedReads++;
 
-    return super.runCountsByDefinition();
+    return super.definitionRuns(...args);
   }
 }
 

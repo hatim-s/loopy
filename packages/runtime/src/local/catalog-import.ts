@@ -30,9 +30,11 @@ export const prepareImport = Effect.fn(function* (registry: Registry, file: stri
       })
     : { ...decoded.entry, original: decoded.entry.graph };
 
-  yield* registrySync("check registration identity", () =>
-    validateRegistrationIdentity(file, saved),
-  );
+  if (legacy) {
+    yield* registrySync("check registration identity", () =>
+      validateRegistrationIdentity(file, saved),
+    );
+  }
 
   const pins = yield* registrySync("read graph and bundle pins", () => {
     const original = {
@@ -42,15 +44,24 @@ export const prepareImport = Effect.fn(function* (registry: Registry, file: stri
 
     const present = graphPin(original.file, original.contents);
 
-    const bundles = saved.bundles.map((bundle) => {
-      const path = registry.bundlePath(bundle.bundleHash);
-      const bytes = readRegularFile(path, LOCAL_MAX_REQUEST_BYTES);
+    const files = new Map<string, Uint8Array<ArrayBuffer>>();
 
-      if (bytes === null) {
-        throw new Error(`Bundle '${path}' is missing. Restore it from the original Loopy home.`);
+    const bundles = saved.bundles.map((bundle) => {
+      let bytes = files.get(bundle.bundleHash);
+
+      if (!bytes) {
+        const path = registry.bundlePath(bundle.bundleHash);
+        const pin = readRegularFile(path, LOCAL_MAX_REQUEST_BYTES);
+
+        if (pin === null) {
+          throw new Error(`Bundle '${path}' is missing. Restore it from the original Loopy home.`);
+        }
+
+        bytes = pin;
+        files.set(bundle.bundleHash, bytes);
       }
 
-      return { ...bundle, bytes: new Uint8Array(bytes) };
+      return { ...bundle, bytes };
     });
 
     return { original, present, bundles };
@@ -70,7 +81,7 @@ export const prepareImport = Effect.fn(function* (registry: Registry, file: stri
 
   const sourceArtifact = source === undefined ? undefined : { ...source, revision: upgraded };
 
-  yield* validateCompiled({
+  const { graphJson } = yield* validateCompiled({
     graph: saved.graph,
     revision: upgraded,
     bundles: pins.bundles,
@@ -89,20 +100,27 @@ export const prepareImport = Effect.fn(function* (registry: Registry, file: stri
     revision: upgraded,
   };
 
-  const next = { file: registry.graphPath(upgraded), contents: canonicalJson(entry.graph) };
+  const graphs = [pins.original];
+  let repair = !pins.present;
 
-  const nextPresent =
-    upgraded === saved.revision
-      ? pins.present
-      : yield* registrySync("check upgraded graph pin", () => graphPin(next.file, next.contents));
+  if (upgraded !== saved.revision) {
+    const next = { file: registry.graphPath(upgraded), contents: graphJson };
+
+    const present = yield* registrySync("check upgraded graph pin", () =>
+      graphPin(next.file, next.contents),
+    );
+
+    graphs.push(next);
+    repair ||= !present;
+  }
 
   return {
     entry,
     legacy,
     previousRevision: saved.revision,
     sourceExists: existsSync(saved.source),
-    graphs: upgraded === saved.revision ? [next] : [pins.original, next],
-    repair: !pins.present || !nextPresent,
+    graphs,
+    repair,
     sourceArtifact,
   };
 });

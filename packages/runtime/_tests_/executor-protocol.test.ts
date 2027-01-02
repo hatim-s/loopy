@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DEFAULT_MAX_OUTPUT_BYTES } from "@loopy/core";
+import { Effect } from "effect";
 import { bundleResult, runnerSource } from "../src/executor/protocol";
-import { secretRedactor } from "../src/os/secret-redactor";
+import { secretRedactor, spawnCaptured } from "../src/os";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
 
 const decode = (stdout: string) =>
-  bundleResult({ stdout, stderr: "", exitCode: 0 }, (text) => text);
+  bundleResult({ stdout, stderr: "", exitCode: 0 }, secretRedactor([]));
 
 test("module stdout rejects a missing or malformed final JSON line", () => {
   const protocolError = {
@@ -128,79 +130,64 @@ test("complete log records keep keys and values that end in a secret prefix", ()
   }
 });
 
-test("the runner turns console output into logs and keeps author stdout apart from the result", async () => {
+async function runModule(source: string) {
   const root = qualityTestRoot("runner");
-  const module = join(root, "context.ts");
+  const module = join(root, "step.ts");
   const runner = join(root, "runner.ts");
-  await writeFile(
-    module,
-    'console.log("module loaded"); export default (input,context)=>{context.log("ready",{value:input.value}); console.log("captured"); console.debug("debug"); console.trace("trace"); console.table("table"); console.dir("dir"); process.stdout.write("author noise\\npartial"); return {value:input.value,workspace:context.workspace};};',
-  );
+  await writeFile(module, source);
   await writeFile(runner, runnerSource(module, "default", "code"));
 
-  const child = Bun.spawn([process.execPath, runner], {
-    cwd: root,
-    stdin: new Blob([JSON.stringify({ value: 42 })]),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const output = await Effect.runPromise(
+    spawnCaptured(
+      {
+        program: process.execPath,
+        args: ["--no-env-file", runner],
+        cwd: root,
+        env: { PATH: process.env.PATH },
+        stdin: JSON.stringify({ value: 42 }),
+      },
+      { timeoutMs: 5000, maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES },
+    ),
+  );
 
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
+  return { root, output };
+}
 
-  expect(code).toBe(0);
-  expect(decode(stdout)).toEqual({
+test("the runner separates console logs, author stdout and the result", async () => {
+  const { root, output } = await runModule(`
+    console.log("module loaded");
+    export default (input, context) => {
+      context.log("ready", {value: input.value});
+      console.log("captured");
+      console.debug("debug");
+      console.trace("trace");
+      console.table("table");
+      console.dir("dir");
+      process.stdout.write("author noise\\npartial");
+      return {value: input.value, workspace: context.workspace};
+    };
+  `);
+
+  expect(output.exitCode).toBe(0);
+  expect(bundleResult(output, secretRedactor([]))).toEqual({
     kind: "succeeded",
     output: { value: 42, workspace: root },
-    logs: [{ message: "stdout", data: "author noise\npartial\n" }],
-  });
-
-  const logs = stderr
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-
-  expect(logs).toEqual(
-    expect.arrayContaining([
+    logs: [
       { message: "module loaded", data: null },
       { message: "ready", data: { value: 42 } },
-      { message: "captured", data: null },
-      ...["debug", "trace", "table", "dir"].map((message) => ({
-        message,
-        data: null,
-      })),
-    ]),
-  );
+      ...["captured", "debug", "trace", "table", "dir"].map((message) => ({ message, data: null })),
+      { message: "stdout", data: "author noise\npartial\n" },
+    ],
+  });
 });
 
 test("a thrown module error is available in the run diagnostic after redaction", async () => {
-  const root = qualityTestRoot("runner-failure");
-  const module = join(root, "throws.ts");
-  const runner = join(root, "runner.ts");
-  await writeFile(
-    module,
+  const { output } = await runModule(
     'export default () => { throw new Error("Invalid summary for test-token"); };',
   );
-  await writeFile(runner, runnerSource(module, "default", "code"));
 
-  const child = Bun.spawn([process.execPath, runner], {
-    cwd: root,
-    stdin: new Blob(["{}"]),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-
-  expect(exitCode).toBe(1);
-  const result = bundleResult({ stdout, stderr, exitCode }, secretRedactor(["test-token"]));
+  expect(output.exitCode).toBe(1);
+  const result = bundleResult(output, secretRedactor(["test-token"]));
   expect(result).toMatchObject({
     kind: "failed",
     error: {

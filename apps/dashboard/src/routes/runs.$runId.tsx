@@ -1,9 +1,4 @@
-import {
-  executionKeySchema,
-  type GraphRevisionView,
-  type RunSnapshotView,
-  type ScopeCountsView,
-} from "@loopy/contract";
+import { executionKeySchema, type GraphRevisionView, isTerminalRun } from "@loopy/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { useMemo } from "react";
@@ -13,20 +8,20 @@ import { RunSidePanel, RunViewPane } from "../components/run/run-panes";
 import { RunTimeline } from "../components/run/timeline";
 import { Load } from "../components/ui/load";
 import { useClock } from "../lib/clock";
-import { graphModel } from "../lib/graph";
-import { layoutGraph } from "../lib/graph-layout";
+import { graphDefinition, graphForRun } from "../lib/graph";
 import { useNodeSelection } from "../lib/node-selection";
-import { useExecutions } from "../lib/pages";
+import { useRunExecutions } from "../lib/pages";
 import { focusOf, openItemTarget, RUN_VIEWS, scopeOf } from "../lib/run-focus";
 import { runMarks } from "../lib/run-marks";
 import { searchField } from "../lib/search";
 import {
-  useLoopyGraph,
+  useDefinition,
   useRunGraph,
   useRunSnapshot,
   useRunSource,
   useScopes,
 } from "../lib/ui-data";
+import type { RunDetails } from "../lib/view-models";
 
 /** Unknown values in a pasted URL fall back to the default view instead of an error page. */
 const searchSchema = Schema.Struct({
@@ -40,80 +35,49 @@ export const Route = createFileRoute("/runs/$runId")({
   component: RunPage,
 });
 
-function Workspace(props: {
-  snapshot: RunSnapshotView;
-  graph: GraphRevisionView;
-  rootScopes: ScopeCountsView[];
-  now: number;
-}) {
-  const { snapshot, graph, rootScopes, now } = props;
+function Workspace(props: { snapshot: RunDetails; graph: GraphRevisionView; now: number }) {
+  const { snapshot, graph, now } = props;
   const { runId } = Route.useParams();
   const { node: selected = null, item = null, view = "code" } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const source = useRunSource(runId);
-  const latest = useLoopyGraph(snapshot.run.slug, snapshot.run.workspace);
-  const itemPage = useExecutions(runId, item === null ? null : { scope: item });
-  const nested = useScopes(runId, item ?? []);
+  const source = useRunSource(runId, view !== "graph");
+  const latest = useDefinition(snapshot.run.slug, snapshot.run.workspace);
+  const definition = useMemo(() => graphDefinition(graph.graph), [graph.graph]);
+  const selectedScope = selected ? scopeOf(definition, item, selected) : null;
+  const { itemPage, extra, selection } = useRunExecutions(snapshot, item, selected, selectedScope);
 
-  const itemRuns = useMemo(
-    () =>
-      item && itemPage.state === "ready" ? itemPage.data.rows.map((row) => row.execution) : [],
-    [item, itemPage],
-  );
+  const { mapOwners } = definition;
+  const rootScopes = useScopes(runId, mapOwners.has(undefined) ? [] : null);
+  const nested = useScopes(runId, item?.length && mapOwners.has(item.at(-1)?.nodeId) ? item : null);
 
   const scopes = useMemo(
-    () => (item && nested.state === "ready" ? [...rootScopes, ...nested.data] : rootScopes),
-    [item, rootScopes, nested],
-  );
-
-  const nodeRuns = useMemo(
-    () => [...snapshot.nodeRuns, ...itemRuns],
-    [snapshot.nodeRuns, itemRuns],
-  );
-
-  const definition = useMemo(() => graphModel(graph.graph, null), [graph.graph]);
-  const layout = useMemo(() => layoutGraph(definition), [definition]);
-
-  // The snapshot and the item page are bounded, so the selected node's own first page fills in
-  // a node they cut off. NodePanel asks for the same page, so this adds no request.
-  const selectedScope =
-    selected !== null && graph.graph.nodes.some((node) => node.id === selected)
-      ? scopeOf(definition, item, selected)
-      : null;
-
-  const selectedPage = useExecutions(
-    runId,
-    selected !== null && selectedScope !== null ? { scope: selectedScope, nodeId: selected } : null,
-  );
-
-  const selectedExecutions = useMemo(
-    () =>
-      selectedPage.state === "ready" ? selectedPage.data.rows.map((row) => row.execution) : [],
-    [selectedPage],
+    () => (nested.length > 0 ? [...rootScopes, ...nested] : rootScopes),
+    [rootScopes, nested],
   );
 
   const rootComplete = snapshot.nodeRunsNext === null;
-  const itemComplete = itemPage.state === "ready" && itemPage.data.complete;
+  const itemComplete = itemPage?.next === null;
 
   const model = useMemo(
     () =>
-      graphModel(graph.graph, {
+      graphForRun(definition, {
         status: snapshot.run.status,
-        nodeRuns,
+        nodeRuns: itemPage ? [...snapshot.nodeRuns, ...itemPage.items] : snapshot.nodeRuns,
         coverage: [
           { scope: [], complete: rootComplete },
           ...(item ? [{ scope: item, complete: itemComplete }] : []),
         ],
-        selectedExecutions,
+        selectedExecutions: extra,
       }),
     [
-      graph.graph,
+      definition,
       snapshot.run.status,
-      nodeRuns,
+      snapshot.nodeRuns,
+      itemPage,
       rootComplete,
       item,
       itemComplete,
-      selectedExecutions,
+      extra,
     ],
   );
 
@@ -135,7 +99,7 @@ function Workspace(props: {
   const focus = selected ? focusOf(definition, item, selected) : null;
 
   const openItem = (index: number) => {
-    const target = focus && openItemTarget(focus, graph.graph, index);
+    const target = focus && openItemTarget(focus, definition, index);
 
     if (target) {
       setSearch(target);
@@ -165,7 +129,6 @@ function Workspace(props: {
           source={source}
           graph={graph}
           model={model}
-          layout={layout}
           marks={marks}
           selected={selected}
           onSelect={select}
@@ -177,7 +140,7 @@ function Workspace(props: {
           marks={marks}
           scopes={scopes}
           inspected={inspected}
-          selectedScope={selectedScope}
+          selection={selection}
           focus={focus}
           item={item}
           onSelect={select}
@@ -201,9 +164,8 @@ function RunPage() {
   const { runId } = Route.useParams();
   const snapshot = useRunSnapshot(runId);
   const graph = useRunGraph(runId);
-  const rootScopes = useScopes(runId, []);
-  const scopes = rootScopes.state === "ready" ? rootScopes.data : [];
-  const now = useClock();
+  const done = snapshot.state === "ready" && isTerminalRun(snapshot.data.run.status);
+  const now = useClock(done ? null : 1000);
 
   return (
     <div className="flex w-full flex-col gap-3 px-6 pt-5 pb-10 max-md:px-3">
@@ -220,9 +182,7 @@ function RunPage() {
               value={graph}
               pending={<p className="text-muted">Loading the graph this run pinned.</p>}
             >
-              {(pinned) => (
-                <Workspace snapshot={run} graph={pinned} rootScopes={scopes} now={now} />
-              )}
+              {(pinned) => <Workspace snapshot={run} graph={pinned} now={now} />}
             </Load>
           )
         }

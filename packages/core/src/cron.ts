@@ -16,7 +16,12 @@ const DIGITS = /^\d+$/u;
 
 const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 
-const CRON_WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const WEEKDAY: FieldSpec = {
+  name: "day-of-week",
+  min: 0,
+  max: 7,
+  names: "sun mon tue wed thu fri sat".split(" "),
+};
 
 const CRON_ALIASES = {
   "@hourly": "0 * * * *",
@@ -39,15 +44,7 @@ export function parseUnsignedInt(text: string): number | undefined {
 }
 
 export function parseWeekday(text: string): number | undefined {
-  const named = CRON_WEEKDAYS.indexOf(text.toLowerCase());
-
-  if (named >= 0) {
-    return named;
-  }
-
-  const value = parseUnsignedInt(text);
-
-  return value !== undefined && value <= 7 ? value : undefined;
+  return fieldValue(text, WEEKDAY);
 }
 
 export function cronAlias(expression: string): CronAlias | undefined {
@@ -73,7 +70,7 @@ function fieldValue(text: string, spec: FieldSpec): number | undefined {
   return value !== undefined && value >= spec.min && value <= spec.max ? value : undefined;
 }
 
-function parseToken(token: string, spec: FieldSpec): Result.Result<number[], string> {
+function parseToken(token: string, spec: FieldSpec) {
   const [base = "", stepText, extra] = token.split("/");
   const step = stepText === undefined ? 1 : parseUnsignedInt(stepText);
 
@@ -95,13 +92,7 @@ function parseToken(token: string, spec: FieldSpec): Result.Result<number[], str
     return Result.fail(invalidMessage(spec, token));
   }
 
-  const values: number[] = [];
-
-  for (let value = start; value <= end; value += step) {
-    values.push(spec.name === "day-of-week" ? value % 7 : value);
-  }
-
-  return Result.succeed(values);
+  return Result.succeed({ start, end, step });
 }
 
 function parseField(text: string, spec: FieldSpec): Result.Result<CronField, string> {
@@ -114,8 +105,10 @@ function parseField(text: string, spec: FieldSpec): Result.Result<CronField, str
       return Result.fail(parsed.failure);
     }
 
-    for (const value of parsed.success) {
-      values.add(value);
+    const { start, end, step } = parsed.success;
+
+    for (let value = start; value <= end; value += step) {
+      values.add(spec === WEEKDAY ? value % 7 : value);
     }
   }
 
@@ -153,12 +146,7 @@ export function tryParseCron(expression: string) {
           names: [],
         }),
         month: yield* parseField(fields.month, { name: "month", min: 1, max: 12, names: MONTHS }),
-        dayOfWeek: yield* parseField(fields.dayOfWeek, {
-          name: "day-of-week",
-          min: 0,
-          max: 7,
-          names: CRON_WEEKDAYS,
-        }),
+        dayOfWeek: yield* parseField(fields.dayOfWeek, WEEKDAY),
       },
     };
   });
@@ -203,11 +191,10 @@ function resolveWallTime(formatter: Intl.DateTimeFormat, candidate: number): num
     const offset = wallTime(formatter, sample).getTime() - sample;
     const timestamp = candidate - offset;
 
-    if (wallTime(formatter, timestamp).getTime() !== candidate) {
-      continue;
-    }
-
-    if (first === null || timestamp < first) {
+    if (
+      (first === null || timestamp < first) &&
+      wallTime(formatter, timestamp).getTime() === candidate
+    ) {
       first = timestamp;
     }
   }
@@ -236,6 +223,10 @@ function* calendarCandidates(schedule: CronSchedule, start: Date, end: Date) {
     }
 
     for (const hour of hours) {
+      if (midnight + (hour + 1) * 60 * MINUTE_MS <= start.getTime()) {
+        continue;
+      }
+
       for (const minute of minutes) {
         const candidate = midnight + (hour * 60 + minute) * MINUTE_MS;
 
@@ -247,12 +238,29 @@ function* calendarCandidates(schedule: CronSchedule, start: Date, end: Date) {
   }
 }
 
-function zoneFormatter(
-  timeZone: string,
-  options: Intl.DateTimeFormatOptions = {},
-): Intl.DateTimeFormat {
+let recentZone: { name: string; formatter: Intl.DateTimeFormat } | undefined;
+
+function zoneFormatter(timeZone: string): Intl.DateTimeFormat {
+  if (recentZone && recentZone.name === timeZone) {
+    return recentZone.formatter;
+  }
+
   try {
-    return new Intl.DateTimeFormat("en-GB", { ...options, timeZone });
+    const formatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      calendar: "gregory",
+      numberingSystem: "latn",
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    recentZone = { name: timeZone, formatter };
+
+    return formatter;
   } catch {
     throw new Error(
       `Invalid time zone '${timeZone}'. Provide an IANA time zone such as 'Asia/Kolkata'.`,
@@ -276,16 +284,7 @@ export function nextFire(expression: string, after: Date, timeZone: string): Dat
     throw new Error("Invalid after date. Provide a valid Date to find the next cron fire.");
   }
 
-  const formatter = zoneFormatter(timeZone, {
-    calendar: "gregory",
-    numberingSystem: "latn",
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const formatter = zoneFormatter(timeZone);
 
   const limit = new Date(after);
   // Gregorian month dates and weekdays repeat every 400 years.

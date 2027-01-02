@@ -7,13 +7,27 @@ import {
   routeRequest,
   routes,
   routeUrl,
+  type ServerEvent,
   splitSseFrames,
 } from "@loopy/contract";
-import { Effect, Stream } from "effect";
-import { BackendError, type EventSubscription, type LoopyBackend, type StreamEnd } from "./backend";
-import { httpRequests, readText, runRequest } from "./http-wire";
+import {
+  type ApiInput,
+  type ApiResult,
+  BackendError,
+  type EventSubscription,
+  type LoopyBackend,
+  type StreamEnd,
+} from "./backend";
 
 const RETRY_MS = { first: 500, max: 10_000 } as const;
+
+type Cursor = { after: number; received: boolean };
+
+type LocalHttpOptions = {
+  baseUrl: string;
+  token: string | null;
+  pause?: (ms: number, signal: AbortSignal) => Promise<void>;
+};
 
 function failure(path: string, status: number, outcome: RouteOutcome<Route>) {
   return outcome.kind === "error"
@@ -24,130 +38,136 @@ function failure(path: string, status: number, outcome: RouteOutcome<Route>) {
       );
 }
 
-function decodeOutcome<K extends RouteName>(name: K, status: number, text: string) {
-  const outcome = decodeRouteResponse(routes[name], status, text);
-
-  return outcome.kind === "ok"
-    ? Effect.succeed(outcome.value)
-    : Effect.fail(failure(routes[name].path, status, outcome));
+function decodeBatch(data: string): ServerEvent[] {
+  try {
+    return decodeEventBatch(data);
+  } catch {
+    throw new BackendError("malformed_response", "An event frame does not match the contract.");
+  }
 }
 
-// EventSource cannot send the bearer header. Stream owns reader cancellation and release.
-function frames(body: ReadableStream<Uint8Array>) {
+// EventSource cannot send the bearer header. Keep the fetch signal alive through body consumption.
+async function readBatches(
+  body: ReadableStream<Uint8Array>,
+  cursor: Cursor,
+  subscription: EventSubscription,
+) {
+  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
 
-  return Stream.fromReadableStream({
-    evaluate: () => body,
-    onError: () => new BackendError("unreachable"),
-  }).pipe(
-    Stream.map((chunk) => {
-      const split = splitSseFrames(buffer + decoder.decode(chunk, { stream: true }));
+  try {
+    while (!subscription.signal.aborted) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        return;
+      }
+
+      const text = decoder.decode(value, { stream: true });
+      buffer += text;
+
+      // A large JSON line can span many chunks. Only a newline can complete a frame.
+      if (!text.includes("\n")) {
+        continue;
+      }
+
+      const split = splitSseFrames(buffer);
       buffer = split.rest;
 
-      return split.frames;
-    }),
-    Stream.flattenIterable,
-  );
-}
-
-function decodeBatch(data: string) {
-  return Effect.try({
-    try: () => decodeEventBatch(data),
-    catch: () =>
-      new BackendError("malformed_response", "An event frame does not match the contract."),
-  });
-}
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-
-    const timer = setTimeout(finish, ms);
-    signal.addEventListener("abort", finish, { once: true });
-
-    if (signal.aborted) {
-      finish();
+      for (const { data } of split.frames) {
+        subscription.signal.throwIfAborted();
+        const batch = decodeBatch(data);
+        cursor.received = true;
+        cursor.after = batch.reduce((max, event) => Math.max(max, event.sequence), cursor.after);
+        subscription.onBatch(batch);
+      }
     }
-  });
+  } finally {
+    // Malformed frames and callback failures must also close the HTTP response.
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
 }
 
-type LocalHttpOptions = {
-  /** Trusted absolute base URL, optionally including a reverse-proxy path prefix. */
-  baseUrl: string;
-  token: string | null;
-  /** Waits between stream reconnects; tests replace it to observe the back-off. */
-  pause?: (ms: number, signal: AbortSignal) => Promise<void>;
-};
+async function pause(ms: number, signal: AbortSignal) {
+  if (!signal.aborted) {
+    const wake = AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+    await new Promise<void>((resolve) =>
+      wake.addEventListener("abort", () => resolve(), { once: true }),
+    );
+  }
+}
+
+function unreachable(signal?: AbortSignal): never {
+  signal?.throwIfAborted();
+  throw new BackendError("unreachable");
+}
 
 export function localHttpBackend(options: LocalHttpOptions): LoopyBackend {
   const headers: Record<string, string> = options.token
     ? { Authorization: `Bearer ${options.token}` }
     : {};
 
-  const withResponse = httpRequests(options.baseUrl, headers);
   const wait = options.pause ?? pause;
 
-  const call: LoopyBackend["call"] = (name, input, signal) => {
-    const request = routeRequest(routes[name], input);
-
-    return runRequest(
-      withResponse(
-        request.url,
-        { method: request.method, headers: request.headers, body: request.body },
-        (response) =>
-          readText(response).pipe(
-            Effect.flatMap((text) => decodeOutcome(name, response.status, text)),
-          ),
-      ),
+  function request(url: string, init: RequestInit, signal?: AbortSignal) {
+    return fetch(`${options.baseUrl}${url}`, {
+      ...init,
       signal,
-    );
-  };
+      headers: { ...headers, ...init.headers },
+      credentials: "omit",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+    }).catch(() => unreachable(signal));
+  }
 
-  function follow(
+  async function call<K extends RouteName>(
+    name: K,
+    input: ApiInput<K>,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<K>> {
+    const route = routes[name];
+    const { url, ...init } = routeRequest(route, input);
+    const response = await request(url, init, signal);
+    const text = await response.text().catch(() => unreachable(signal));
+    const outcome = decodeRouteResponse(route, response.status, text);
+
+    if (outcome.kind !== "ok") {
+      throw failure(route.path, response.status, outcome);
+    }
+
+    return outcome.value;
+  }
+
+  async function follow(
     subscription: EventSubscription,
-    cursor: { after: number; received: boolean },
+    cursor: Cursor,
   ): Promise<StreamEnd | "dropped"> {
-    const { epoch, signal, onBatch, onState } = subscription;
-    const url = routeUrl(routes.events, { query: { after: cursor.after, epoch } });
+    const { epoch, signal, onState } = subscription;
 
-    return runRequest(
-      withResponse(url, { headers: { Accept: "text/event-stream" } }, (response) =>
-        Effect.gen(function* () {
-          if (!response.ok || response.body === null) {
-            const text = yield* readText(response);
-            const outcome = decodeRouteResponse(routes.events, response.status, text);
-            const error = failure(routes.events.path, response.status, outcome);
+    const url = routeUrl(routes.events, {
+      query: { after: cursor.after, epoch, watch: "dashboard" },
+    });
 
-            if (error.code === "stale_cursor") {
-              return "reset" as const;
-            }
+    const response = await request(url, { headers: { Accept: "text/event-stream" } }, signal);
 
-            return yield* Effect.fail(error);
-          }
+    if (!response.ok || response.body === null) {
+      const text = await response.text().catch(() => unreachable(signal));
+      const outcome = decodeRouteResponse(routes.events, response.status, text);
+      const error = failure(routes.events.path, response.status, outcome);
 
-          onState("live");
-          yield* Stream.runForEach(frames(response.body), (frame) =>
-            Effect.gen(function* () {
-              cursor.received = true;
-              const batch = yield* decodeBatch(frame.data);
-              cursor.after = batch.reduce(
-                (max, event) => Math.max(max, event.sequence),
-                cursor.after,
-              );
-              onBatch(batch);
-            }),
-          );
+      if (error.code === "stale_cursor") {
+        return "reset";
+      }
 
-          return "dropped" as const;
-        }),
-      ),
-      signal,
-    );
+      throw error;
+    }
+
+    onState("live");
+    await readBatches(response.body, cursor, subscription);
+
+    return signal.aborted ? "aborted" : "dropped";
   }
 
   async function events(subscription: EventSubscription): Promise<StreamEnd> {

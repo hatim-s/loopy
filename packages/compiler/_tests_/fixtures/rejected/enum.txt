@@ -1,3 +1,0 @@
-import {loopy} from "@hatimcodes/loopy";
-enum SideEffect { value = Date.now() }
-export default loopy("invalid", {input:{},run:()=>1});

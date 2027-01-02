@@ -74,7 +74,7 @@ export function usage(commands: readonly Command[]): string {
     ...visible.flatMap((command) => [`  ${synopsis(command)}`, `      ${command.summary}`]),
     "",
     "Global options:",
-    ...optionTable({ ...GLOBAL_OPTIONS, ...TOP_LEVEL_OPTIONS }),
+    ...optionTable(TOP_LEVEL_OPTIONS),
     "",
     "Run loopy help <command> or loopy <command> --help for its options and defaults.",
     "",

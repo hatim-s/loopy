@@ -1,7 +1,26 @@
-import { type Graph, graphSchema } from "../../src";
+import { type Graph, graphSchema, type Node, refId, validateGraph } from "../../src";
 import { decode } from "./decode";
 
-// This boundary fixture fixes the builder's call-order ids and explicit scope joins for H2.
+export const reference = (id: string, ...path: string[]) => ({ ref: refId(id), path });
+
+export function diagnosticCodes(graph: Graph) {
+  return validateGraph(graph).map(({ code }) => code);
+}
+
+export function nodeOf<K extends Node["kind"]>(graph: Graph, kind: K, id?: string) {
+  const node = graph.nodes.find(
+    (node): node is Extract<Node, { kind: K }> =>
+      node.kind === kind && (id === undefined || node.id === id),
+  );
+
+  if (!node) {
+    throw new Error(`Missing ${kind} node '${id ?? ""}' in ${graph.name}.`);
+  }
+
+  return node;
+}
+
+// This fixture pins the builder's call-order ids and explicit scope joins.
 export const approveDemoGraph = decode(graphSchema)({
   version: 1,
   meta: { description: null, schedule: null, secrets: [], mode: "sandbox", scope: "project" },
@@ -222,23 +241,26 @@ export const mapGraph = decode(graphSchema)({
   ],
 });
 
-export function numericBranchGraph(): Graph {
+const controls = {
+  branch: { predicate: { op: "eq", left: true, right: true }, arms: { yes: "yes", no: "no" } },
+  switch: { on: reference("input", "choice"), cases: { yes: "yes" }, default: "no" },
+  rescue: { body: "yes", handler: "no", error: "error" },
+  finally: { body: "yes", cleanup: "no" },
+  parallel: { branches: { a: "yes", b: "no" } },
+};
+
+export function numericControlGraph(kind: keyof typeof controls = "branch"): Graph {
+  const value = kind === "parallel" ? reference("branch", "a") : reference("branch");
+
   return decode(graphSchema)({
     version: 1,
-    meta: { description: null, schedule: null, secrets: [], mode: "sandbox", scope: "project" },
+    meta,
     name: "derived-types",
-    input: {},
+    input: kind === "switch" ? { choice: "string" } : {},
     entry: "branch",
     outputs: null,
     nodes: [
-      {
-        id: "branch",
-        kind: "branch",
-        scope: null,
-        label: null,
-        predicate: { op: "eq", left: true, right: true },
-        arms: { yes: "yes", no: "no" },
-      },
+      { id: "branch", kind, scope: null, label: null, ...controls[kind] },
       {
         id: "yes",
         kind: "join",
@@ -258,14 +280,14 @@ export function numericBranchGraph(): Graph {
         kind: "join",
         scope: null,
         label: null,
-        result: { kind: "value" as const, value: { ref: "branch", path: [] } },
+        result: { kind: "value" as const, value },
       },
       {
         id: "check",
         kind: "branch",
         scope: null,
         label: null,
-        predicate: { op: "gt", left: { ref: "branch", path: [] }, right: 0 },
+        predicate: { op: "gt", left: value, right: 0 },
         arms: { yes: "pass", no: "fail" },
       },
       { id: "pass", kind: "uuid", scope: "check", label: null },
@@ -276,5 +298,40 @@ export function numericBranchGraph(): Graph {
       { from: "no", to: "result", kind: "join" },
       { from: "result", to: "check", kind: "next" },
     ],
+  });
+}
+
+export function rescueGraph() {
+  return decode(graphSchema)({
+    version: 1,
+    meta,
+    input: {},
+    name: "rescue",
+    nodes: [
+      {
+        id: "rescue",
+        kind: "rescue",
+        scope: null,
+        label: null,
+        body: "body",
+        handler: "handler",
+        error: "rescue:error",
+      },
+      { id: "body", kind: "fail", scope: "rescue", label: null, message: "failed" },
+      {
+        id: "handler",
+        kind: "format",
+        scope: "rescue",
+        label: null,
+        template: "{message}:{code}",
+        values: {
+          message: { ref: "rescue:error", path: ["message"] },
+          code: { ref: "rescue:error", path: ["code"] },
+        },
+      },
+    ],
+    entry: "rescue",
+    outputs: null,
+    edges: [],
   });
 }

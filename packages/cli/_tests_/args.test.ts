@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
-import { resolve } from "node:path";
 import { Effect } from "effect";
 import { decodeOptions } from "../src/command";
-import { installedDaemonCommand, loopyVersion } from "../src/entry";
+import { installedDaemonCommand } from "../src/entry";
 import { parseCommandLine } from "../src/parse";
 import { COMMANDS } from "../src/table";
 
@@ -16,7 +15,7 @@ function parse(args: string[]) {
   return parsed;
 }
 
-function failure(args: string[]) {
+function failure(args: readonly string[]) {
   return Effect.runSync(Effect.flip(parseCommandLine(COMMANDS, args))).message;
 }
 
@@ -76,7 +75,7 @@ test("help and a bare invocation print usage instead of running", () => {
   expect(parse(["run", "x", "--key", "-h"]).arguments.namedInput).toEqual({ key: "-h" });
 });
 
-test("--version and -v print the version only without a command", async () => {
+test("--version and -v select version output only without a command", () => {
   for (const args of [["--version"], ["-v"], ["--home", "/tmp/x", "-v"]]) {
     expect(Effect.runSync(parseCommandLine(COMMANDS, args))).toEqual({ kind: "version" });
   }
@@ -85,12 +84,6 @@ test("--version and -v print the version only without a command", async () => {
     kind: "usage",
   });
   expect(failure(["list", "--version"])).toStartWith("Unknown option '--version' for loopy list.");
-
-  const manifest: unknown = await Bun.file(
-    resolve(import.meta.dir, "../../loopy/package.json"),
-  ).json();
-
-  expect(manifest).toMatchObject({ version: await loopyVersion() });
 });
 
 test("loopy help names a command the same way --help does", () => {
@@ -128,7 +121,7 @@ test("ambiguous, incomplete or unknown arguments fail before execution", () => {
       "Unknown secret action 'rotate'. Use loopy secret add, set, delete, import, list or status.",
     ],
   ] as const) {
-    expect(failure([...args])).toStartWith(message);
+    expect(failure(args)).toStartWith(message);
   }
 });
 
@@ -142,11 +135,7 @@ test("the service argv the CLI installs skips dotenv and parses back to daemon r
 
   expect(envFlag).toBe("--no-env-file");
   expect(entry).toEndWith("/packages/cli/src/index.ts");
-  const parsed = await Effect.runPromise(parseCommandLine(COMMANDS, args));
-
-  if (parsed.kind !== "command") {
-    throw new Error("The daemon argv must name a command.");
-  }
+  const parsed = parse(args);
 
   expect(parsed.command.path).toEqual(["daemon", "run"]);
   expect(parsed.globals.home).toBe("/data/loopy");

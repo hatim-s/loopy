@@ -1,121 +1,72 @@
-import type { RunsQuery } from "@loopy/contract";
-import { queryOptions, skipToken } from "@tanstack/react-query";
-import type { ApiQuery, LoopyBackend } from "../backend/backend";
+import {
+  executionKeyString,
+  type RouteName,
+  type RunsQuery,
+  type ServerEvent,
+} from "@loopy/contract";
+import {
+  keepPreviousData,
+  type QueryKey,
+  queryOptions,
+  skipToken,
+  type UseQueryOptions,
+} from "@tanstack/react-query";
+import type { ApiInput, ApiQuery, ApiResult, LoopyBackend } from "../backend/backend";
+import { scopeKey } from "./format";
 import { keys } from "./keys";
+import { feedReader } from "./stream/feed";
 
-const QUERY_GC_TIME = 60_000;
+export const QUERY_GC_TIME = 60_000;
 
-/**
- * The daemon lists workspaces it knows from runs and schedules. Naming a workspace also lists
- * that workspace's registry, which may hold loopies nothing has run or scheduled yet.
- */
+export const pinned = { staleTime: Infinity, gcTime: QUERY_GC_TIME };
+
+const paged = { gcTime: 0, placeholderData: keepPreviousData };
+
+// feedReader keeps unchanged rows by cursor. Comparing by array index would copy every shifted row.
+const feed = { ...paged, structuralSharing: false };
+
+export type ReadOptions<R extends RouteName> = Omit<
+  UseQueryOptions<ApiResult<R>>,
+  "queryFn" | "queryKey" | "initialData"
+> & { queryKey?: QueryKey };
+
+// Use the wire input as the cache key unless stream updates or mutations address the query directly.
+export function read<R extends RouteName>(
+  backend: LoopyBackend,
+  name: R,
+  input: ApiInput<R> | null,
+  options: ReadOptions<R> = {},
+) {
+  return queryOptions({
+    ...options,
+    queryKey: options.queryKey ?? keys.read(name, input),
+    queryFn: input === null ? skipToken : ({ signal }) => backend.call(name, input, signal),
+  });
+}
+
 export function loopiesQuery(backend: LoopyBackend, workspace?: string | null) {
-  return queryOptions({
-    queryKey: workspace === undefined ? keys.loopies : keys.workspaceLoopies(workspace),
-    queryFn:
-      workspace === null
-        ? skipToken
-        : ({ signal }) => backend.call("loopies", { query: { workspace } }, signal),
-  });
+  const queryKey = workspace === undefined ? keys.loopies : keys.workspaceLoopies(workspace);
+  const input = workspace === null ? null : { query: { workspace, payload: "omit" as const } };
+
+  return read(backend, "loopies", input, { queryKey });
 }
 
-/**
- * The stream keeps a shown page current by patching rows and refetching on membership changes.
- * The server's next cursor stays with the page, so stream removals never move its boundary.
- */
 export function runPageQuery(backend: LoopyBackend, query: RunsQuery & { limit: number }) {
-  return queryOptions({
-    queryKey: keys.runPage(query),
-    queryFn: ({ signal }) => backend.call("runs", { query }, signal),
-    gcTime: 0,
-    placeholderData: (previous) => previous,
-  });
+  // Only succeeded rows show an output preview in the results column.
+  const payload =
+    query.status === undefined || query.status === "succeeded" ? "omit-input" : "omit";
+
+  return read(
+    backend,
+    "runs",
+    { query: { ...query, payload } },
+    { ...paged, queryKey: keys.runPage(query) },
+  );
 }
 
-/**
- * The event stream patches every snapshot field in place, so it never goes stale by time.
- * Scoped node events change only the scope counts, which scopesQuery owns.
- */
+// The stream patches the snapshot. A run's graph and source are fixed by its revision.
 export function runQuery(backend: LoopyBackend, id: string) {
-  return queryOptions({
-    queryKey: keys.run(id),
-    queryFn: ({ signal }) => backend.call("run", { params: { id } }, signal),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: QUERY_GC_TIME,
-  });
-}
-
-/** Saves do not travel on the event stream, so the latest definition refetches by time. */
-export function loopyGraphQuery(backend: LoopyBackend, slug: string, workspace: string) {
-  return queryOptions({
-    queryKey: keys.loopyGraph(slug, workspace),
-    queryFn: ({ signal }) =>
-      backend.call("graph", { params: { slug }, query: { workspace } }, signal),
-  });
-}
-
-/** A run's revision is fixed when the run is created, so its graph never changes. */
-export function runGraphQuery(backend: LoopyBackend, id: string) {
-  return queryOptions({
-    queryKey: keys.runGraph(id),
-    queryFn: ({ signal }) => backend.call("runGraph", { params: { id } }, signal),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: QUERY_GC_TIME,
-  });
-}
-
-/** Polled, since the daemon's counters do not travel on the event stream. */
-export function daemonQuery(backend: LoopyBackend) {
-  return queryOptions({
-    queryKey: keys.daemon,
-    queryFn: ({ signal }) => backend.call("daemon", {}, signal),
-    refetchInterval: 5000,
-    retry: false,
-  });
-}
-
-export function scheduleOverviewQuery(backend: LoopyBackend) {
-  return queryOptions({
-    queryKey: keys.scheduleOverview,
-    queryFn: ({ signal }) => backend.call("scheduleOverview", {}, signal),
-  });
-}
-
-export function schedulesQuery(backend: LoopyBackend, workspace: string | null) {
-  return queryOptions({
-    queryKey: keys.schedules(workspace),
-    queryFn:
-      workspace === null
-        ? skipToken
-        : ({ signal }) => backend.call("schedules", { query: { workspace } }, signal),
-  });
-}
-
-export function overviewQuery(backend: LoopyBackend, query: ApiQuery<"overview">) {
-  return queryOptions({
-    queryKey: keys.overview(query),
-    queryFn: ({ signal }) => backend.call("overview", { query }, signal),
-    gcTime: QUERY_GC_TIME,
-    meta: { refresh: { on: "run", runId: null } },
-  });
-}
-
-export function runSourceQuery(backend: LoopyBackend, id: string) {
-  return queryOptions({
-    queryKey: keys.runSource(id),
-    queryFn: ({ signal }) => backend.call("runSource", { params: { id } }, signal),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: QUERY_GC_TIME,
-  });
-}
-
-export function loopySourceQuery(backend: LoopyBackend, slug: string, workspace: string) {
-  return queryOptions({
-    queryKey: keys.source(slug, workspace),
-    queryFn: ({ signal }) =>
-      backend.call("source", { params: { slug }, query: { workspace } }, signal),
-    gcTime: QUERY_GC_TIME,
-  });
+  return read(backend, "run", { params: { id } }, { ...pinned, queryKey: keys.run(id) });
 }
 
 export function executionPageQuery(
@@ -123,116 +74,111 @@ export function executionPageQuery(
   id: string,
   query: ApiQuery<"executions"> | null,
 ) {
-  return queryOptions({
-    queryKey: keys.executionPage(id, query),
-    queryFn:
-      query === null
-        ? skipToken
-        : ({ signal }) => backend.call("executions", { params: { id }, query }, signal),
+  return read(backend, "executions", query && { params: { id }, query }, {
     gcTime: 0,
-    meta: { refresh: { on: "node", runId: id } },
+    meta: {
+      refresh: (event) =>
+        query !== null &&
+        event.entity === "node" &&
+        event.runId === id &&
+        (query.nodeId === undefined || event.record.key.nodeId === query.nodeId) &&
+        scopeKey(event.record.key.scope) === (query.scope ?? "[]"),
+    },
   });
 }
 
 export function executionQuery(backend: LoopyBackend, id: string, key: string | undefined) {
-  return queryOptions({
-    queryKey: keys.execution(id, key),
-    queryFn:
-      key === undefined
-        ? skipToken
-        : ({ signal }) => backend.call("execution", { params: { id }, query: { key } }, signal),
+  const input = key === undefined ? null : { params: { id }, query: { key } };
+
+  return read(backend, "execution", input, {
     gcTime: QUERY_GC_TIME,
-    meta: { refresh: { on: "node", runId: id } },
+    meta: {
+      refresh: (event) =>
+        key !== undefined &&
+        event.entity === "node" &&
+        event.runId === id &&
+        executionKeyString(event.record.key) === key,
+    },
   });
+}
+
+// A scoped execution contributes to the counts of every enclosing map.
+function inScope(id: string, parentScope = "[]", nodeId?: string) {
+  return (event: ServerEvent) =>
+    event.entity === "node" &&
+    event.runId === id &&
+    event.record.key.scope.some(
+      (part, depth, scope) =>
+        (nodeId === undefined || part.nodeId === nodeId) &&
+        scopeKey(scope.slice(0, depth)) === parentScope,
+    );
 }
 
 export function scopePageQuery(backend: LoopyBackend, id: string, query: ApiQuery<"scopeItems">) {
-  return queryOptions({
-    queryKey: keys.scopePage(id, query),
-    queryFn: ({ signal }) => backend.call("scopeItems", { params: { id }, query }, signal),
+  return read(
+    backend,
+    "scopeItems",
+    { params: { id }, query },
+    {
+      ...paged,
+      meta: { refresh: inScope(id, query.parentScope, query.nodeId) },
+    },
+  );
+}
+
+export function scopesQuery(backend: LoopyBackend, id: string, parentScope: string | null) {
+  const input = parentScope === null ? null : { params: { id }, query: { parentScope } };
+
+  return read(backend, "scopes", input, {
+    queryKey: keys.scopes(id, parentScope),
     gcTime: 0,
-    placeholderData: (previous) => previous,
-    meta: { refresh: { on: "node", runId: id } },
+    meta: parentScope === null ? undefined : { refresh: inScope(id, parentScope) },
   });
 }
 
-/** `live` keeps the page current while it is the newest page and the reader follows it. */
+// A status filter joins historical rows to the run's current status.
+function statusChanged(query: ApiQuery<"globalLogs">, event: ServerEvent) {
+  return (
+    query.status !== undefined &&
+    event.entity === "run" &&
+    event.kind !== "heartbeat" &&
+    (query.slug === undefined || query.slug === event.record.slug) &&
+    (query.workspace === undefined || query.workspace === event.record.workspace)
+  );
+}
+
 export function logPageQuery(backend: LoopyBackend, query: ApiQuery<"globalLogs">, live: boolean) {
   return queryOptions({
-    queryKey: keys.logPage(query),
-    queryFn: ({ signal }) => backend.call("globalLogs", { query }, signal),
-    gcTime: 0,
-    placeholderData: (previous) => previous,
-    meta: live
-      ? {
-          refresh: {
-            on: "log",
-            runId: query.runId,
-            executionKey: query.executionKey,
-            status: query.status,
-          },
-        }
-      : {},
+    ...feed,
+    queryKey: keys.read("globalLogs", { query }),
+    queryFn: feedReader(query, live, (limit, signal) =>
+      backend.call("globalLogs", { query: { ...query, limit } }, signal),
+    ),
+    meta: {
+      refresh: (event) =>
+        live &&
+        (query.runId === undefined || query.runId === event.runId) &&
+        (statusChanged(query, event) ||
+          (event.entity === "log" &&
+            (query.level === undefined || query.level === event.record.level) &&
+            (query.executionKey === undefined ||
+              query.executionKey === event.record.position.executionKey))),
+    },
   });
 }
 
-export function logQuery(backend: LoopyBackend, id: number | undefined) {
-  return queryOptions({
-    queryKey: keys.log(id),
-    queryFn:
-      id === undefined
-        ? skipToken
-        : ({ signal }) => backend.call("log", { params: { id } }, signal),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: QUERY_GC_TIME,
-  });
-}
-
-/** `live` keeps the page current while it is the newest page. */
 export function eventPageQuery(
   backend: LoopyBackend,
   query: ApiQuery<"eventHistory">,
   live: boolean,
 ) {
   return queryOptions({
-    queryKey: keys.eventPage(query),
-    queryFn: ({ signal }) => backend.call("eventHistory", { query }, signal),
-    gcTime: 0,
-    placeholderData: (previous) => previous,
-    meta: live ? { refresh: { on: "feed" } } : {},
-  });
-}
-
-export function eventQuery(backend: LoopyBackend, sequence: number | undefined) {
-  return queryOptions({
-    queryKey: keys.event(sequence),
-    queryFn:
-      sequence === undefined
-        ? skipToken
-        : ({ signal }) => backend.call("event", { params: { sequence } }, signal),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: QUERY_GC_TIME,
-  });
-}
-
-export function scopesQuery(backend: LoopyBackend, id: string, parentScope: string) {
-  return queryOptions({
-    queryKey: keys.scopes(id, parentScope),
-    queryFn: ({ signal }) =>
-      backend.call("scopes", { params: { id }, query: { parentScope } }, signal),
-    gcTime: 0,
-    meta: { refresh: { on: "node", runId: id } },
-  });
-}
-
-export function runPayloadQuery(backend: LoopyBackend, id: string | null) {
-  return queryOptions({
-    queryKey: keys.runPayload(id),
-    queryFn:
-      id === null
-        ? skipToken
-        : ({ signal }) => backend.call("runPayload", { params: { id } }, signal),
-    gcTime: 0,
-    meta: id === null ? {} : { refresh: { on: "run", runId: id } },
+    ...feed,
+    queryKey: keys.read("eventHistory", { query }),
+    queryFn: feedReader(query, live, (limit, signal) =>
+      backend.call("eventHistory", { query: { ...query, limit } }, signal),
+    ),
+    // Any transaction can prune older rows, even when it falls outside the current filters.
+    meta: { refresh: () => live },
   });
 }

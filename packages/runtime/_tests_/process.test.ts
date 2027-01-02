@@ -80,6 +80,7 @@ describe("process executor", () => {
     );
 
     expect(result).toBeInstanceOf(CommandExecutionError);
+    expect(result.reason).toBe("output_limit");
     expect(result.message).toContain("output exceeded 100 bytes");
     expect(Buffer.byteLength(result.output.stdout) + Buffer.byteLength(result.output.stderr)).toBe(
       100,
@@ -105,11 +106,14 @@ describe("process executor", () => {
   // Each descendant records its pid and outlives the test unless the spawn kills it.
   test("stops a timed out process and its descendants", async () => {
     const cwd = workspace();
-    await expect(
-      Effect.runPromise(
+
+    const failure = await Effect.runPromise(
+      Effect.flip(
         spawn(cwd, ["/bin/sh", "-c", "sleep 30 & echo $! > child.pid; wait"], { timeoutMs: 1000 }),
       ),
-    ).rejects.toThrow("timed out");
+    );
+
+    expect(failure).toMatchObject({ _tag: "CommandExecutionError", reason: "timeout" });
     await waitForExit(pidIn(cwd, "child.pid"));
   });
 
@@ -217,33 +221,15 @@ test.skipIf(!canSandbox)(
   },
 );
 
-for (const reason of ["timeout", "output_limit", "rejected"] as const) {
-  test(`process error tags distinguish ${reason} without inspecting messages`, async () => {
-    const command =
-      reason === "rejected"
-        ? { program: "/missing-fixture-program", args: [] }
-        : {
-            program: process.execPath,
-            args: [
-              "-e",
-              reason === "timeout"
-                ? "setInterval(() => {}, 1000)"
-                : 'process.stdout.write("x".repeat(10000))',
-            ],
-            timeoutMs: reason === "timeout" ? 50 : 5000,
-            maxOutputBytes: 100,
-          };
+test("a missing program is rejected before spawn", async () => {
+  const failure = await Effect.runPromise(
+    Effect.flip(
+      run(
+        { program: "/missing-fixture-program", args: [] },
+        { workspace: workspace(), mode: "full" },
+      ),
+    ),
+  );
 
-    const result = await Effect.runPromise(
-      (reason === "rejected"
-        ? run(command, { workspace: workspace(), mode: "full" })
-        : spawn(workspace(), [command.program, ...command.args], command)
-      ).pipe(Effect.result),
-    );
-
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "CommandExecutionError", reason },
-    });
-  });
-}
+  expect(failure).toMatchObject({ _tag: "CommandExecutionError", reason: "rejected" });
+});

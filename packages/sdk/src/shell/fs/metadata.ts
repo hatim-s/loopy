@@ -1,4 +1,4 @@
-import { builtin, PATHS } from "../builtin";
+import { builtin, PATHS, SEPARATED_PATHS } from "../builtin";
 import {
   parseDf,
   parseDu,
@@ -121,8 +121,7 @@ export const metadata = {
       noDereference: { cli: "-n", kind: "boolean" },
       verbose: { cli: "-v", kind: "boolean" },
     },
-    positionals: PATHS,
-    positionalSeparator: true,
+    ...SEPARATED_PATHS,
   }),
   realpath: builtin(
     {

@@ -5,6 +5,7 @@ import {
   complete,
   dispatches,
   failed,
+  onlyDispatch,
   start,
 } from "../../core/_tests_/fixtures/engine-control";
 import { fail, finally_, log, loopy, map, parallel, rescue, sh, sleep, wait } from "../src/graph";
@@ -36,31 +37,19 @@ test("map failure settles started item cleanup before outer cleanup and never st
   }
 
   let result = failed(graph, first.state, a.executionKey);
-  const aCleanup = dispatches(result.effects)[0];
-  expect(aCleanup?.spec).toMatchObject({ argv: ["item-cleanup"] });
-
-  if (!aCleanup) {
-    throw new Error("Missing failed item cleanup");
-  }
+  const aCleanup = onlyDispatch(result);
+  expect(aCleanup.spec).toMatchObject({ argv: ["item-cleanup"] });
 
   result = complete(graph, result.state, aCleanup.executionKey, "clean");
   expect(result.state.phase.kind).toBe("active");
   expect(dispatches(result.effects)).toHaveLength(0);
   result = complete(graph, result.state, b.executionKey, "b");
-  const bCleanup = dispatches(result.effects)[0];
-  expect(bCleanup?.spec).toMatchObject({ argv: ["item-cleanup"] });
-
-  if (!bCleanup) {
-    throw new Error("Missing sibling item cleanup");
-  }
+  const bCleanup = onlyDispatch(result);
+  expect(bCleanup.spec).toMatchObject({ argv: ["item-cleanup"] });
 
   result = complete(graph, result.state, bCleanup.executionKey, "clean");
-  const outer = dispatches(result.effects)[0];
-  expect(outer?.spec).toMatchObject({ argv: ["outer-cleanup"] });
-
-  if (!outer) {
-    throw new Error("Missing outer cleanup");
-  }
+  const outer = onlyDispatch(result);
+  expect(outer.spec).toMatchObject({ argv: ["outer-cleanup"] });
 
   result = complete(graph, result.state, outer.executionKey, "clean");
   expect(result.state.phase).toMatchObject({
@@ -93,14 +82,10 @@ test("suspended map cancellation unwinds each started item and survives cleanup 
 
   const first = start(graph, { items: ["a", "b", "never"] });
   const cancelled = step(graph, first.state, { kind: "cancel_requested", at });
-  const cleanup = dispatches(cancelled.effects)[0];
-  expect(cleanup?.spec).toMatchObject({ argv: ["outer-cleanup"] });
+  const cleanup = onlyDispatch(cancelled);
+  expect(cleanup.spec).toMatchObject({ argv: ["outer-cleanup"] });
   expect(cancelled.effects.filter((effect) => effect.kind === "write_log")).toHaveLength(2);
   expect(cancelled.state.nodeRuns.filter((run) => run.status === "waiting")).toHaveLength(0);
-
-  if (!cleanup) {
-    throw new Error("Missing cancellation cleanup");
-  }
 
   const resumed = step(
     graph,
@@ -149,11 +134,7 @@ test("a retry beside an indefinite wait keeps the run leased until the retry dea
   });
 
   const first = start(graph);
-  const dispatch = dispatches(first.effects)[0];
-
-  if (!dispatch) {
-    throw new Error("Missing retry dispatch");
-  }
+  const dispatch = onlyDispatch(first);
 
   const result = failed(graph, first.state, dispatch.executionKey);
   expect(nextDeadline(result.state.nodeRuns)).toBe("2026-10-20T00:00:01.000Z");
@@ -186,11 +167,7 @@ test("sleep deadline advances its parallel branch while an executable sibling re
   });
 
   const first = start(graph);
-  const dispatch = dispatches(first.effects)[0];
-
-  if (!dispatch) {
-    throw new Error("Missing executable sibling");
-  }
+  const dispatch = onlyDispatch(first);
 
   expect(nextDeadline(first.state.nodeRuns)).toBe("2026-10-20T00:00:01.000Z");
   expect(first.effects.some((effect) => effect.kind === "suspend_run")).toBe(false);

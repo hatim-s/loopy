@@ -1,71 +1,46 @@
-import type { ExecutionResult, ExecutionSpec, RunOutcome } from "@loopy/core";
-import { renderCommand } from "@loopy/core";
-import { initialState, step } from "@loopy/core/engine";
+import { expect } from "bun:test";
+import { type CommandSpec, renderCommand } from "@loopy/core";
+import { complete, onlyDispatch, start } from "../../../core/_tests_/fixtures/engine-control";
 import { loopy } from "../../src";
 
-type Capture = {
-  executor: { calls: { program: string; args: string[] }[] };
-  specs: Extract<ExecutionSpec, { kind: "command" }>[];
-  result: RunOutcome;
-};
+function command(turn: ReturnType<typeof start>) {
+  const dispatch = onlyDispatch(turn);
 
-export function capture(run: () => void): Capture {
-  const specs: Extract<ExecutionSpec, { kind: "command" }>[] = [];
-  const calls: { program: string; args: string[] }[] = [];
-
-  try {
-    const graph = loopy("capture", {
-      input: {},
-      run: () => {
-        run();
-
-        return null;
-      },
-    });
-
-    for (const node of graph.nodes) {
-      if (node.kind === "command" && node.parse) {
-        node.parse.bundleHash = "a".repeat(64);
-      }
-    }
-
-    let transition = step(graph, initialState("capture", {}), {
-      kind: "run_started",
-      at: "2026-10-18T00:00:00.000Z",
-    });
-
-    while (transition.state.phase.kind !== "finished") {
-      const dispatch = transition.effects.find((effect) => effect.kind === "dispatch");
-
-      if (dispatch?.kind !== "dispatch" || dispatch.spec.kind !== "command") {
-        throw new Error("Expected command dispatch");
-      }
-
-      specs.push(dispatch.spec);
-      const [program, ...args] = renderCommand(dispatch.spec, process.platform);
-      calls.push({ program, args });
-
-      const result: Extract<ExecutionResult, { kind: "succeeded" }> = {
-        kind: "succeeded",
-        output: { stdout: "", stderr: "", exitCode: 0 },
-        logs: [],
-      };
-
-      transition = step(graph, transition.state, {
-        kind: "execution_completed",
-        executionKey: dispatch.executionKey,
-        attempt: dispatch.attempt,
-        result,
-        at: "2026-10-18T00:00:00.000Z",
-      });
-    }
-
-    return { executor: { calls }, specs, result: transition.state.phase.outcome };
-  } catch (cause) {
-    return {
-      executor: { calls },
-      specs,
-      result: { status: "failed", error: cause instanceof Error ? cause.message : String(cause) },
-    };
+  if (dispatch.spec.kind !== "command") {
+    throw new Error("Expected a command dispatch.");
   }
+
+  return { spec: dispatch.spec, key: dispatch.executionKey };
+}
+
+/** Inspect the dispatch alone when the test has no parser output to supply. */
+export function commandSpec(run: () => void) {
+  const graph = loopy("capture", { input: {}, run });
+  const first = graph.nodes[0];
+
+  if (first?.kind === "command" && first.parse) {
+    first.parse.bundleHash = "a".repeat(64);
+  }
+
+  return command(start(graph)).spec;
+}
+
+export function capture(run: () => void) {
+  const graph = loopy("capture", { input: {}, run });
+  const specs: CommandSpec[] = [];
+  let turn = start(graph);
+
+  while (turn.state.phase.kind !== "finished") {
+    const { spec, key } = command(turn);
+    specs.push(spec);
+    turn = complete(graph, turn.state, key, "");
+  }
+
+  expect(turn.state.phase.outcome.status).toBe("succeeded");
+
+  return specs;
+}
+
+export function argv(run: () => void) {
+  return capture(run).map((spec) => renderCommand(spec, process.platform));
 }

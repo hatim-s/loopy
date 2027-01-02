@@ -1,5 +1,5 @@
 import type { Prepare } from "../../descriptor";
-import { builtin, PATHS } from "../builtin";
+import { builtin, PATHS, SEPARATED_PATHS } from "../builtin";
 import { parseLs } from "../parse/fs";
 
 export const currentDirectory: Prepare = (input) => ({
@@ -21,8 +21,7 @@ const rawLs = {
     one: { cli: "-1", kind: "boolean" },
     F: { cli: "-F", kind: "boolean" },
   },
-  positionals: PATHS,
-  positionalSeparator: true,
+  ...SEPARATED_PATHS,
 } as const;
 
 const parsedLs = {
@@ -51,8 +50,7 @@ export const files = {
       b: { cli: "-b", kind: "boolean" },
       s: { cli: "-s", kind: "boolean" },
     },
-    positionals: PATHS,
-    positionalSeparator: true,
+    ...SEPARATED_PATHS,
   }),
   cp: builtin({
     program: "cp",
@@ -81,8 +79,7 @@ export const files = {
       interactive: { cli: "-i", kind: "boolean" },
       verbose: { cli: "-v", kind: "boolean" },
     },
-    positionals: PATHS,
-    positionalSeparator: true,
+    ...SEPARATED_PATHS,
   }),
   rm: builtin({
     program: "rm",
@@ -92,8 +89,7 @@ export const files = {
       interactive: { cli: "-i", kind: "boolean" },
       verbose: { cli: "-v", kind: "boolean" },
     },
-    positionals: PATHS,
-    positionalSeparator: true,
+    ...SEPARATED_PATHS,
   }),
   mkdir: builtin({
     program: "mkdir",
@@ -102,8 +98,7 @@ export const files = {
       mode: { cli: "-m", kind: "string" },
       verbose: { cli: "-v", kind: "boolean" },
     },
-    positionals: PATHS,
-    positionalSeparator: true,
+    ...SEPARATED_PATHS,
   }),
   touch: builtin({
     program: "touch",

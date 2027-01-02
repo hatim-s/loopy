@@ -1,6 +1,6 @@
 import { isRecord } from "../validation";
-import { values } from "./context";
 import { declaredOutput, type Node } from "./nodes";
+import { values } from "./ref";
 import type { Value } from "./values";
 
 function valueNames(value: Value): string[] {

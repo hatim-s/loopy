@@ -78,12 +78,21 @@ export function bytes(count: number): string {
     : `${(count / 1_048_576).toFixed(1)} MB`;
 }
 
+const TIMESTAMP = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
+const CLOCK_TIME = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric",
+  hour12: false,
+});
+
 export function timestamp(value: string): string {
-  return new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  return TIMESTAMP.format(Date.parse(value));
 }
 
 export function clockTime(value: string): string {
-  return new Date(value).toLocaleTimeString(undefined, { hour12: false });
+  return CLOCK_TIME.format(Date.parse(value));
 }
 
 const PRECISE_TIME = new Intl.DateTimeFormat(undefined, {

@@ -16,7 +16,7 @@ export function httpBaseUrl(value: string): string {
   return url.href.replace(/\/+$/, "");
 }
 
-export function addressToken(address: URL): string | null {
+function addressToken(address: URL): string | null {
   return new URLSearchParams(address.hash.slice(1)).get("token") || null;
 }
 
@@ -56,7 +56,7 @@ export function bootSession(options: {
   return { baseUrl, token: token ?? stored };
 }
 
-export type PastedAddress =
+type PastedAddress =
   | { kind: "invalid" }
   | { kind: "adopt"; token: string }
   | { kind: "open"; href: string };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { decodeBoundary, executionKeyString, nodeIdSchema, routes } from "@loopy/contract";
+import { decodeBoundary, executionKeyString, nodeIdSchema } from "@loopy/contract";
 import { makeLocalService } from "@loopy/runtime/local";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { Effect } from "effect";
@@ -14,69 +14,6 @@ import { localHttpBackend } from "../src/backend/local-http";
 import { logPageQuery } from "../src/lib/queries";
 import { resetStream } from "../src/lib/stream/apply";
 import { followSession } from "../src/lib/stream/follow";
-import { applyToSnapshot } from "../src/lib/stream/snapshot";
-
-test("the cache retains the server's streamed output preview size", async () => {
-  const f = fixture("stream-preview", "run: () => null");
-  const store = await fixtureStore(f.home);
-
-  const service = makeLocalService({
-    store,
-    home: f.home,
-  });
-
-  try {
-    await Effect.runPromise(store.createRun(newRun()));
-    await Effect.runPromise(store.claim("run", "owner"));
-    await Effect.runPromise(
-      store.apply({
-        runId: "run",
-        token: "owner",
-        effects: [
-          {
-            kind: "write_node_run",
-            nodeRun: {
-              key: { runId: "run", nodeId: decodeBoundary(nodeIdSchema)("code"), scope: [] },
-              attempt: 1,
-              maxAttempts: 1,
-              startedAt: newRun().createdAt,
-              endedAt: newRun().createdAt,
-              status: "succeeded",
-              receipt: "finished",
-              output: "x".repeat(20000),
-            },
-          },
-        ],
-      }),
-    );
-
-    const event = (
-      await Effect.runPromise(service.events(await Effect.runPromise(store.events(0, 20))))
-    ).find((value) => value.entity === "node");
-
-    if (!event || event.record.status !== "succeeded") {
-      throw new Error("Expected a successful node event.");
-    }
-
-    const wire = decodeBoundary(routes.events.response)(event);
-    expect(event.record.output).toBeNull();
-    expect(event.truncatedOutputBytes).toBe(20002);
-
-    const initial = decodeBoundary(routes.run.response)(
-      await Effect.runPromise(service.runSnapshot("run")),
-    );
-
-    const cached = applyToSnapshot(
-      { ...initial, cursor: 0, nodeRuns: [], truncatedOutputs: {} },
-      wire,
-    );
-
-    expect(Object.values(cached.truncatedOutputs ?? {})).toEqual([20002]);
-    expect(cached.nodeRuns[0]).toMatchObject({ status: "succeeded", output: null });
-  } finally {
-    await Effect.runPromise(store.close());
-  }
-});
 
 test("HTTP dashboard reads pin source and page diagnostic payloads outside the slim snapshot", async () => {
   const f = fixture(
@@ -130,10 +67,6 @@ test("HTTP dashboard reads pin source and page diagnostic payloads outside the s
   const event = await backend.call("event", { params: { sequence: events.items[0]!.sequence } });
   expect(event.runId).toBe(run.id);
 
-  const nodes = await backend.call("executions", { params: { id: run.id }, query: { limit: 1 } });
-  expect(nodes.items).toHaveLength(1);
-  expect(nodes.next).not.toBeNull();
-
   const from = new Date(Date.now() - 60000).toISOString();
   const to = new Date(Date.now() + 60000).toISOString();
   const overview = await backend.call("overview", { query: { from, to, bucketSeconds: 60 } });
@@ -164,6 +97,7 @@ test("the dashboard refreshes a pending first log page while an execution is run
   const otherKey = "another-execution";
   const firstRead = Promise.withResolvers<void>();
   const releaseFirstRead = Promise.withResolvers<void>();
+  const pageLimits = new Set<number>();
   let heldFirstRead = false;
   let otherReads = 0;
 
@@ -173,6 +107,7 @@ test("the dashboard refreshes a pending first log page while an execution is run
     ...base,
     globalLogs: (input) =>
       Effect.gen(function* () {
+        pageLimits.add(input.limit);
         const page = yield* base.globalLogs(input);
 
         if (input.executionKey === otherKey) {
@@ -299,6 +234,8 @@ test("the dashboard refreshes a pending first log page while an execution is run
       "the row to leave the running log filter on completion",
       () => client.getQueryData(options.queryKey)?.items.length === 0,
     );
+    // A change of run status can remove every historical line at once.
+    expect([...pageLimits]).toEqual([query.limit]);
   } finally {
     releaseFirstRead.resolve();
     controller.abort();

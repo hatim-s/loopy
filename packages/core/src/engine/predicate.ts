@@ -3,10 +3,9 @@ import type { ComparisonOperand, Predicate } from "../graph/values";
 import type { Json } from "../json";
 import { isNumber, isRecord, isString } from "../validation";
 import { type ResolutionContext, reference, resolve } from "./resolve";
-import type { EngineState } from "./state";
 
-function operand(value: ComparisonOperand, state: EngineState, context: ResolutionContext): Json {
-  const result = resolve(value, state, context);
+function operand(value: ComparisonOperand, context: ResolutionContext): Json {
+  const result = resolve(value, context);
 
   if (isRef(value) && "size" in value) {
     if (!isString(result) && !Array.isArray(result)) {
@@ -43,26 +42,22 @@ function equal(left: Json, right: Json): boolean {
   return false;
 }
 
-export function predicate(
-  test: Predicate,
-  state: EngineState,
-  context: ResolutionContext,
-): boolean {
+export function predicate(test: Predicate, context: ResolutionContext): boolean {
   switch (test.op) {
     case "and":
-      return test.predicates.every((value) => predicate(value, state, context));
+      return test.predicates.every((value) => predicate(value, context));
     case "or":
-      return test.predicates.some((value) => predicate(value, state, context));
+      return test.predicates.some((value) => predicate(value, context));
     case "not":
-      return !predicate(test.predicate, state, context);
+      return !predicate(test.predicate, context);
     case "exists":
-      return isRef(test.value) ? reference(test.value, state, context) !== undefined : true;
+      return isRef(test.value) ? reference(test.value, context) !== undefined : true;
     case "isNull":
-      return resolve(test.value, state, context) === null;
+      return resolve(test.value, context) === null;
   }
 
-  const left = operand(test.left, state, context);
-  const right = operand(test.right, state, context);
+  const left = operand(test.left, context);
+  const right = operand(test.right, context);
 
   switch (test.op) {
     case "eq":

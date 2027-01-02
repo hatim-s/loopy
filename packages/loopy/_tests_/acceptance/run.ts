@@ -1,9 +1,10 @@
+import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { decodeBoundary, routes } from "@loopy/contract";
-import { Cause, Effect, Exit, Fiber } from "effect";
-import { cases } from "./cases";
-import { io, Runtime } from "./runtime";
+import { decodeBoundary, isTerminalRun, routes } from "@loopy/contract";
+import { Cause, Effect, Exit } from "effect";
+import { type AcceptanceCase, cases } from "./cases";
+import { type AcceptanceError, io, Runtime, verify } from "./runtime";
 
 const repo = resolve(import.meta.dir, "../../../..");
 
@@ -33,7 +34,63 @@ type CaseRecord = {
   status?: string;
 };
 
-const pending = (name: string): CaseRecord => ({ name, result: "pending" });
+type Entry = { acceptance: AcceptanceCase; record: CaseRecord };
+
+const runCase = Effect.fn(function* (
+  runtime: Runtime,
+  { acceptance, record }: Entry,
+  saved: Set<string>,
+) {
+  const { name, fixture, input, prepare } = acceptance;
+
+  if (!saved.has(fixture)) {
+    yield* runtime.cli("save", `${fixture}.loopy.ts`);
+    saved.add(fixture);
+  }
+
+  const stdout = yield* runtime.cli(
+    "run",
+    `acceptance-${fixture}`,
+    "--input-json",
+    JSON.stringify(input ?? {}),
+  );
+
+  const admitted = decodeBoundary(routes.startRun.response)(JSON.parse(stdout));
+  record.runId = admitted.id;
+  record.revision = admitted.revision;
+
+  if (prepare) {
+    yield* prepare(admitted.id, runtime);
+  }
+
+  const summary = yield* runtime.summary(admitted.id, (run) => isTerminalRun(run.status));
+  const snapshot = yield* runtime.snapshot(admitted.id);
+  record.status = snapshot.run.status;
+  yield* runtime.writeSnapshot(name, snapshot);
+  yield* verify(() => {
+    assert.equal(summary.run.id, admitted.id);
+    assert.equal(snapshot.run.id, admitted.id);
+    assert.equal(snapshot.run.revision, admitted.revision);
+    assert.equal(snapshot.run.status, summary.run.status);
+  });
+  yield* acceptance.verify(snapshot, runtime);
+});
+
+const runCases = Effect.fn(function* (runtime: Runtime, entries: Entry[]) {
+  yield* runtime.start();
+  const saved = new Set<string>();
+
+  for (const entry of entries) {
+    const { record } = entry;
+    const result = yield* Effect.exit(runCase(runtime, entry, saved));
+    record.result = Exit.isSuccess(result) ? "pass" : "fail";
+    console.log(`${record.result.toUpperCase()} ${record.name} ${record.runId ?? "not admitted"}`);
+
+    if (Exit.isFailure(result)) {
+      return yield* Effect.failCause(result.cause);
+    }
+  }
+});
 
 const program = Effect.gen(function* () {
   const root = yield* io("prepare fixture", async () => {
@@ -48,7 +105,11 @@ const program = Effect.gen(function* () {
 
   const runtime = new Runtime(root, join(root, "project"));
 
-  const runs = cases.map((acceptance) => ({ acceptance, record: pending(acceptance.name) }));
+  const runs: Entry[] = cases.map((acceptance) => ({
+    acceptance,
+    record: { name: acceptance.name, result: "pending" },
+  }));
+
   const records = runs.map(({ record }) => record);
 
   const startedAt = new Date().toISOString();
@@ -73,128 +134,57 @@ const program = Effect.gen(function* () {
     }),
   };
 
-  console.log(`Local acceptance evidence: ${root}`);
-  yield* Effect.acquireUseRelease(
-    Effect.succeed(runtime),
-    () =>
-      Effect.gen(function* () {
-        yield* runtime.start();
-
-        const saved = new Set<string>();
-
-        for (const { acceptance, record } of runs) {
-          const { name, fixture, input } = acceptance;
-
-          const result = yield* Effect.exit(
-            Effect.gen(function* () {
-              if (!saved.has(fixture)) {
-                yield* runtime.cli("save", `${fixture}.loopy.ts`);
-                saved.add(fixture);
-              }
-
-              const admitted = decodeBoundary(routes.startRun.response)(
-                JSON.parse(
-                  yield* runtime.cli(
-                    "run",
-                    `acceptance-${fixture}`,
-                    "--input-json",
-                    JSON.stringify(input ?? {}),
-                  ),
-                ),
-              );
-
-              record.runId = admitted.id;
-              record.revision = (yield* runtime.graph(admitted.id)).revision;
-
-              if (acceptance.prepare) {
-                yield* acceptance.prepare(admitted.id, runtime);
-              }
-
-              yield* runtime.until(
-                runtime
-                  .snapshot(admitted.id)
-                  .pipe(
-                    Effect.map((snapshot) =>
-                      ["succeeded", "failed", "cancelled"].includes(snapshot.run.status),
-                    ),
-                  ),
-              );
-              const snapshot = yield* runtime.snapshot(admitted.id);
-              record.status = snapshot.run.status;
-              yield* io("write snapshot", () =>
-                Bun.write(join(root, `${name}.json`), JSON.stringify(snapshot, null, 2)),
-              );
-              yield* acceptance.verify(snapshot, runtime);
-            }),
-          );
-
-          record.result = Exit.isSuccess(result) ? "pass" : "fail";
-          console.log(`${record.result.toUpperCase()} ${name} ${record.runId ?? "not admitted"}`);
-
-          if (Exit.isFailure(result)) {
-            return yield* Effect.failCause(result.cause);
-          }
-        }
-      }),
-    (owned, exit) =>
-      Effect.gen(function* () {
-        const cleanup = yield* Effect.exit(owned.stop());
-        const failure = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : null;
-        yield* io("write report", () =>
-          Bun.write(
-            join(root, "report.json"),
-            JSON.stringify(
-              {
-                startedAt,
-                endedAt: new Date().toISOString(),
-                source,
-                failure,
-                records,
-                daemonPids: runtime.starts,
-                cleanup: Exit.isSuccess(cleanup) ? "stopped" : Cause.pretty(cleanup.cause),
-                retained: true,
-              },
-              null,
-              2,
-            ),
-          ),
-        );
-        console.log(
-          `${failure === null && Exit.isSuccess(cleanup) ? "PASS" : "FAIL"} ${records.filter((record) => record.result === "pass").length}/${cases.length} cases; report: ${join(root, "report.json")}`,
-        );
-
-        if (Exit.isFailure(cleanup)) {
-          return yield* Effect.failCause(cleanup.cause);
-        }
-      }),
-  );
-});
-
-const main = Effect.scoped(
-  Effect.gen(function* () {
-    const fiber = yield* Effect.forkChild(program);
-
-    const interrupt = () => {
-      Effect.runFork(Fiber.interrupt(fiber));
-    };
-
-    process.once("SIGINT", interrupt);
-    process.once("SIGTERM", interrupt);
-
-    return yield* Fiber.join(fiber).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          process.removeListener("SIGINT", interrupt);
-          process.removeListener("SIGTERM", interrupt);
-        }),
+  const report = Effect.fn(function* (exit: Exit.Exit<void, AcceptanceError>) {
+    const cleanup = yield* Effect.exit(runtime.stop());
+    const failure = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : null;
+    yield* io("write report", () =>
+      Bun.write(
+        join(root, "report.json"),
+        JSON.stringify(
+          {
+            startedAt,
+            endedAt: new Date().toISOString(),
+            source,
+            failure,
+            records,
+            daemonPids: runtime.starts,
+            cleanup: Exit.isSuccess(cleanup) ? "stopped" : Cause.pretty(cleanup.cause),
+            retained: true,
+          },
+          null,
+          2,
+        ),
       ),
     );
-  }),
-);
+    console.log(
+      `${failure === null && Exit.isSuccess(cleanup) ? "PASS" : "FAIL"} ${records.filter((record) => record.result === "pass").length}/${cases.length} cases; report: ${join(root, "report.json")}`,
+    );
 
-await Effect.runPromise(Effect.exit(main)).then((exit) => {
+    if (Exit.isFailure(cleanup)) {
+      return yield* Effect.failCause(cleanup.cause);
+    }
+  });
+
+  console.log(`Local acceptance evidence: ${root}`);
+  yield* runCases(runtime, runs).pipe(Effect.onExit(report));
+});
+
+const shutdown = new AbortController();
+
+const interrupt = () => shutdown.abort();
+
+process.once("SIGINT", interrupt);
+
+process.once("SIGTERM", interrupt);
+
+try {
+  const exit = await Effect.runPromiseExit(program, { signal: shutdown.signal });
+
   if (Exit.isFailure(exit)) {
     console.error(Cause.pretty(exit.cause));
     process.exitCode = 1;
   }
-});
+} finally {
+  process.removeListener("SIGINT", interrupt);
+  process.removeListener("SIGTERM", interrupt);
+}

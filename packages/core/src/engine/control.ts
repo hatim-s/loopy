@@ -1,39 +1,23 @@
-import { scopeHasPrefix } from "../graph/key";
 import type { ControlNode, Node } from "../graph/nodes";
 import { isScalar, type Json } from "../json";
 import { setOwnProperty } from "../validation";
+import type { RunScope } from "./node-run";
 import { predicate } from "./predicate";
 import { type ResolutionContext, resolve } from "./resolve";
 import { sequence, type Traversal, type TraversalResult } from "./traversal";
 
-function startedItems(
-  traversal: Traversal,
-  node: Extract<Node, { kind: "map" }>,
-  context: ResolutionContext,
-  length: number,
-) {
-  const started = new Set<number>();
-
-  for (const { key } of traversal.transition.state.nodeRuns) {
-    const item = key.scope[context.scope.length];
-
-    if (
-      item?.nodeId === node.id &&
-      item.index < length &&
-      scopeHasPrefix(key.scope, context.scope)
-    ) {
-      started.add(item.index);
+// Resume in input order before admitting fresh items, even if storage returned runs out of order.
+function* iterationOrder(length: number, started: ReadonlyMap<number, RunScope> | undefined) {
+  if (started) {
+    for (const index of [...started.keys()].sort((a, b) => a - b)) {
+      if (index < length) {
+        yield index;
+      }
     }
   }
 
-  return started;
-}
-
-function* mapOrder(started: Set<number>, length: number) {
-  yield* [...started].sort((left, right) => left - right);
-
   for (let index = 0; index < length; index++) {
-    if (!started.has(index)) {
+    if (!started?.has(index)) {
       yield index;
     }
   }
@@ -44,29 +28,28 @@ function mapped(
   node: Extract<Node, { kind: "map" }>,
   context: ResolutionContext,
 ): TraversalResult {
-  const items = resolve(node.over, traversal.transition.state, context);
+  const items = resolve(node.over, context);
 
   if (!Array.isArray(items)) {
     throw new Error("map requires an array.");
   }
 
   const outputs: Json[] = [];
-  const started = startedItems(traversal, node, context, items.length);
+  const started = context.runs.iterations.get(node.id);
   let pending = 0;
   let failure: Extract<TraversalResult, { kind: "failed" | "cancelled" }> | undefined;
-  // Resume every admitted item in index order before considering new work.
-  const order = mapOrder(started, items.length);
 
-  for (const index of order) {
-    if (!started.has(index) && (failure || pending >= node.concurrency || traversal.cancelling)) {
+  for (const index of iterationOrder(items.length, started)) {
+    if (!started?.has(index) && (failure || pending >= node.concurrency || traversal.cancelling)) {
       break;
     }
 
-    const item = items[index] ?? null;
-
     const child = {
       scope: [...context.scope, { nodeId: node.id, index }],
-      bindings: new Map([...context.bindings, [node.item, item], [node.index, index]]),
+      bindings: new Map(context.bindings)
+        .set(node.item, items[index] ?? null)
+        .set(node.index, index),
+      runs: context.runs.child(node.id, index),
     };
 
     const result = sequence(traversal, node.body, child);
@@ -105,10 +88,7 @@ function mapped(
     return { kind: "cancelled" };
   }
 
-  return {
-    kind: "succeeded",
-    output: outputs,
-  };
+  return { kind: "succeeded", output: outputs };
 }
 
 function parallel(
@@ -145,17 +125,15 @@ export function control(
   node: ControlNode,
   context: ResolutionContext,
 ): TraversalResult {
-  const { state } = traversal.transition;
-
   switch (node.kind) {
     case "branch":
       return sequence(
         traversal,
-        predicate(node.predicate, state, context) ? node.arms.yes : node.arms.no,
+        predicate(node.predicate, context) ? node.arms.yes : node.arms.no,
         context,
       );
     case "switch": {
-      const on = resolve(node.on, state, context);
+      const on = resolve(node.on, context);
 
       if (!isScalar(on)) {
         throw new Error("switch requires a scalar value.");
@@ -183,11 +161,7 @@ export function control(
 
       const cleanup = sequence({ ...traversal, cancelling: false }, node.cleanup, context);
 
-      if (cleanup.kind !== "succeeded") {
-        return cleanup;
-      }
-
-      return body;
+      return cleanup.kind === "succeeded" ? body : cleanup;
     }
 
     case "rescue": {
@@ -201,7 +175,7 @@ export function control(
 
       return sequence(traversal, node.handler, {
         ...context,
-        bindings: new Map([...context.bindings, [node.error, { ...body.error, data: null }]]),
+        bindings: new Map(context.bindings).set(node.error, { ...body.error, data: null }),
       });
     }
   }

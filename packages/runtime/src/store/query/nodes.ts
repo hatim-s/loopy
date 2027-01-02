@@ -2,25 +2,38 @@ import {
   executionKeySchema,
   type NodePageQuery,
   PAGE_LIMIT,
+  type RunPageQuery,
   type ScopeCountsView,
   type ScopeItemsPage,
   type ScopeItemsQuery,
 } from "@loopy/contract";
-import { MAX_PREVIEW_BYTES, type NodeRunStatus } from "@loopy/core";
+import { MAX_PREVIEW_BYTES, type NodeRunStatus, outputBytes } from "@loopy/core";
 import type { SqlContext } from "../context";
 import type { SqlValue } from "../driver";
-import { readEventCursor } from "../events";
+import { CURSOR_COLUMNS, type CursorRow, decodeCursor } from "../events";
 import { readNode } from "../nodes";
 import { storedDecoder } from "../row-codec";
-import { decodeNodeRun } from "../rows";
+import { decodeNodeRun, type PreviewRunRow, previewRun, runPreviewColumns } from "../rows";
 import { readHooks } from "../waits";
-import { type PreviewRunRow, previewRun, RUN_PREVIEW_COLUMNS } from "./runs";
 
 const decodeScope = storedDecoder(executionKeySchema.fields.scope, "node_scopes");
 
-const NODE_PAGE_PROJECTION = `execution_key,CASE WHEN status='succeeded' AND length(CAST(output AS BLOB))>${MAX_PREVIEW_BYTES} THEN json_remove(json_set(record,'$.output',NULL),'$.inputView') ELSE json_remove(record,'$.inputView') END AS record,CASE WHEN status='succeeded' THEN length(CAST(output AS BLOB)) ELSE 0 END AS bytes`;
+// Deep JSON that SQLite cannot project goes through the same preview rules after decoding.
+const OUTPUT_BYTES = "length(CAST(output AS BLOB))";
 
-const ATTEMPT_PROJECTION = `attempt,length(CAST(record->'$.output' AS BLOB)) AS bytes,CASE WHEN json_type(record,'$.output') IS NOT NULL AND length(CAST(record->'$.output' AS BLOB))>${MAX_PREVIEW_BYTES} THEN json_set(record,'$.output',NULL) ELSE record END AS record`;
+const NODE_PAGE_PROJECTION = `execution_key, CASE
+  WHEN NOT json_valid(record) THEN record
+  WHEN status='succeeded' AND ${OUTPUT_BYTES}>${MAX_PREVIEW_BYTES}
+    THEN json_remove(json_set(record,'$.output',NULL),'$.inputView')
+  ELSE json_remove(record,'$.inputView') END AS record,
+  CASE WHEN status='succeeded' THEN ${OUTPUT_BYTES} ELSE 0 END AS bytes`;
+
+const ATTEMPT_BYTES = "length(CAST(record->'$.output' AS BLOB))";
+
+const ATTEMPT_PROJECTION = `attempt, CASE WHEN json_valid(record) THEN ${ATTEMPT_BYTES} END AS bytes,
+  CASE WHEN NOT json_valid(record) THEN record
+       WHEN ${ATTEMPT_BYTES}>${MAX_PREVIEW_BYTES} THEN json_set(record,'$.output',NULL)
+       ELSE record END AS record`;
 
 export function readNodePage(ctx: SqlContext, runId: string, query: NodePageQuery) {
   const clauses = ["run_id=?", "scope=?"];
@@ -50,14 +63,20 @@ export function readNodePage(ctx: SqlContext, runId: string, query: NodePageQuer
   const selected = rows.slice(0, query.limit);
   const truncatedOutputs: Record<string, number> = {};
 
-  for (const row of selected) {
-    if (row.bytes > MAX_PREVIEW_BYTES) {
+  const items = selected.map((row) => {
+    const node = decodeNodeRun(row.record);
+    delete node.inputView;
+
+    if (row.bytes > MAX_PREVIEW_BYTES && node.status === "succeeded") {
       truncatedOutputs[row.execution_key] = row.bytes;
+      node.output = null;
     }
-  }
+
+    return node;
+  });
 
   return {
-    items: selected.map((row) => decodeNodeRun(row.record)),
+    items,
     next: rows.length > query.limit ? (selected.at(-1)?.execution_key ?? null) : null,
     truncatedOutputs,
   };
@@ -107,28 +126,17 @@ export function readScopeItems(
     values.push(query.status);
   }
 
-  const indices = ctx.db
-    .query<{ item_index: number }, SqlValue[]>(
-      `SELECT DISTINCT item_index FROM node_scopes WHERE run_id=? AND map_node=? AND parent_scope=? AND item_index>?${status} ORDER BY item_index LIMIT ?`,
-    )
-    .all(...values, query.limit + 1);
+  const scope = "run_id=?1 AND map_node=?2 AND parent_scope=?3";
 
-  const selected = indices.slice(0, query.limit);
-
-  if (selected.length === 0) {
-    return { items: [], next: null };
-  }
-
+  // The status filter selects whole items. Their counts include every status.
   const rows = ctx.db
     .query<{ item_index: number; status: NodeRunStatus; count: number }, SqlValue[]>(
-      `SELECT item_index,status,count(*) AS count FROM node_scopes WHERE run_id=? AND map_node=? AND parent_scope=? AND item_index IN (SELECT value FROM json_each(?)) GROUP BY item_index,status ORDER BY item_index`,
+      `SELECT item_index,status,count(*) AS count FROM node_scopes WHERE ${scope} AND item_index IN (
+        SELECT DISTINCT item_index FROM node_scopes WHERE ${scope} AND item_index>?${status}
+        ORDER BY item_index LIMIT ?
+      ) GROUP BY item_index,status ORDER BY item_index`,
     )
-    .all(
-      runId,
-      query.nodeId,
-      query.parentScope,
-      JSON.stringify(selected.map((row) => row.item_index)),
-    );
+    .all(...values, query.limit + 1);
 
   const items = new Map<number, ScopeItemsPage["items"][number]>();
 
@@ -138,40 +146,53 @@ export function readScopeItems(
     items.set(row.item_index, item);
   }
 
+  const selected = [...items.values()].slice(0, query.limit);
+
   return {
-    items: [...items.values()],
-    next: indices.length > query.limit ? (selected.at(-1)?.item_index ?? null) : null,
+    items: selected,
+    next: items.size > query.limit ? (selected.at(-1)?.index ?? null) : null,
   };
 }
 
-export function readDashboardSnapshot(ctx: SqlContext, id: string) {
+export function readRunSummary(ctx: SqlContext, id: string, payload?: RunPageQuery["payload"]) {
+  // A rescue can finish successfully after a nested execution lost its receipt.
   const row = ctx.db
-    .query<PreviewRunRow, [string]>(`SELECT ${RUN_PREVIEW_COLUMNS} FROM runs r WHERE r.id=?`)
+    .query<PreviewRunRow & CursorRow & { uncertain: number }, [string]>(
+      `SELECT ${runPreviewColumns(payload, ctx.db)}, ${CURSOR_COLUMNS}, EXISTS(
+         SELECT 1 FROM node_runs WHERE run_id=r.id AND status IN ('failed','cancelled')
+         AND json_extract(error,'$.code')='uncertain'
+       ) AS uncertain FROM runs r WHERE r.id=?`,
+    )
     .get(id);
 
   if (!row) {
     return undefined;
   }
 
+  return {
+    run: previewRun(row),
+    hasUncertainExecutions: Boolean(row.uncertain),
+    ...decodeCursor(row),
+  };
+}
+
+export function readDashboardSnapshot(ctx: SqlContext, id: string) {
+  const summary = readRunSummary(ctx, id);
+
+  if (!summary) {
+    return undefined;
+  }
+
   const nodes = readNodePage(ctx, id, { scope: "[]", limit: PAGE_LIMIT });
   const hooks = readHooks(ctx, id, PAGE_LIMIT + 1);
 
-  // A rescue can finish successfully after a nested execution lost its receipt.
-  const uncertain = ctx.db
-    .query<{ found: number }, [string]>(
-      "SELECT 1 AS found FROM node_runs WHERE run_id=? AND status IN ('failed','cancelled') AND json_extract(error,'$.code')='uncertain' LIMIT 1",
-    )
-    .get(id);
-
   return {
-    run: previewRun(row),
-    hasUncertainExecutions: Boolean(uncertain),
+    ...summary,
     nodeRuns: nodes.items,
     nodeRunsNext: nodes.next,
     truncatedOutputs: nodes.truncatedOutputs,
     hooks: hooks.slice(0, PAGE_LIMIT),
     hooksTruncated: hooks.length > PAGE_LIMIT,
-    ...readEventCursor(ctx),
   };
 }
 
@@ -192,14 +213,22 @@ export function readExecution(ctx: SqlContext, runId: string, key: string, after
     .all(runId, key, after, PAGE_LIMIT + 1);
 
   const selected = rows.slice(0, PAGE_LIMIT);
-  const attempts = selected.map((row) => decodeNodeRun(row.record));
   const truncatedAttempts: Record<string, number> = {};
 
-  for (const row of selected) {
-    if (row.bytes !== null && row.bytes > MAX_PREVIEW_BYTES) {
-      truncatedAttempts[String(row.attempt)] = row.bytes;
+  const attempts = selected.map((row) => {
+    const attempt = decodeNodeRun(row.record);
+
+    if (attempt.status === "succeeded") {
+      const bytes = row.bytes ?? outputBytes(attempt.output);
+
+      if (bytes > MAX_PREVIEW_BYTES) {
+        truncatedAttempts[row.attempt] = bytes;
+        attempt.output = null;
+      }
     }
-  }
+
+    return attempt;
+  });
 
   return {
     node,

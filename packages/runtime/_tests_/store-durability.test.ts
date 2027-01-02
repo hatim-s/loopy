@@ -231,6 +231,21 @@ test("due runs stop at the limit, in creation order, and live claims never use i
   expect(await due(2)).toEqual(["orphan", "queued-a"]);
 });
 
+test("a heartbeat rolls back if the stored input cannot be copied into a valid event", () => {
+  const { store, db } = fixture();
+  Effect.runSync(store.createRun(newRun()));
+  Effect.runSync(store.claim("run", "owner"));
+  const before = Effect.runSync(store.eventCursor());
+  const text = JSON.stringify("x".repeat(17_000));
+
+  for (const input of [`[${text},1e999]`, `${text}\0suffix`, Buffer.from(text)]) {
+    db.query("UPDATE runs SET input_json=?").run(input);
+    const result = Effect.runSync(Effect.result(store.heartbeat("run", "owner")));
+    expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "corrupt" } });
+    expect(Effect.runSync(store.eventCursor())).toEqual(before);
+  }
+});
+
 test("event reads reject an unknown run status as corrupt with field diagnostics", () => {
   const f = fixture();
   Effect.runSync(f.store.createRun(newRun()));

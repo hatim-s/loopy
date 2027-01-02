@@ -1,28 +1,16 @@
-import {
-  type ExecutionKey,
-  executionKeyString,
-  OwnershipError,
-  type Store,
-  type StoreEffect,
-} from "@loopy/core";
+import { executionKeyString, OwnershipError, type Store, type StoreEffect } from "@loopy/core";
 import type { SqlWrite } from "./context";
 import { LogBatch } from "./logs";
 import { writeNodeRun } from "./nodes";
 import { StoreInvariantError, StoreRejectedError } from "./operation";
 import { finishRun, requireOwner, suspendRun } from "./runs";
 import { earliestWakeAt } from "./timestamps";
-import { expireNodeWait, expireWaits, insertWait } from "./waits";
+import { expireWaits, insertWait } from "./waits";
 
-function effectKey(effect: StoreEffect): ExecutionKey | null {
-  switch (effect.kind) {
-    case "write_node_run":
-      return effect.nodeRun.key;
-    case "write_log":
-    case "register_wait":
-      return effect.executionKey;
-    default:
-      return null;
-  }
+function belongsToAnotherRun(effect: StoreEffect, runId: string) {
+  return effect.kind === "write_node_run"
+    ? effect.nodeRun.key.runId !== runId
+    : "executionKey" in effect && effect.executionKey.runId !== runId;
 }
 
 function applyEffect(
@@ -33,10 +21,11 @@ function applyEffect(
 ): void {
   switch (effect.kind) {
     case "write_node_run": {
-      writeNodeRun(write, runId, effect.nodeRun);
+      const node = effect.nodeRun;
+      const key = writeNodeRun(write, runId, node);
 
-      if (effect.nodeRun.status !== "waiting") {
-        expireNodeWait(write, effect.nodeRun);
+      if (node.status !== "waiting") {
+        expireWaits(write, runId, "endedAt" in node ? node.endedAt : write.at, key);
       }
 
       return;
@@ -44,22 +33,14 @@ function applyEffect(
 
     case "finish_run": {
       finishRun(write, runId, token, effect.outcome);
-      expireWaits(write, runId, effect.at);
 
-      return;
+      return expireWaits(write, runId, effect.at);
     }
 
-    case "register_wait": {
-      insertWait(write, runId, effect);
-
-      return;
-    }
-
-    case "suspend_run": {
-      suspendRun(write, runId, token, effect.wakeAt);
-
-      return;
-    }
+    case "register_wait":
+      return insertWait(write, runId, effect);
+    case "suspend_run":
+      return suspendRun(write, runId, token, effect.wakeAt);
   }
 }
 
@@ -106,11 +87,11 @@ export function applyBatch(
     throw new StoreInvariantError(`A ${fenced} settlement cannot finish or suspend the run.`);
   }
 
-  if (selected.some((effect) => (effectKey(effect)?.runId ?? runId) !== runId)) {
+  if (selected.some((effect) => belongsToAnotherRun(effect, runId))) {
     throw new StoreInvariantError("A batch effect belongs to another run.");
   }
 
-  const logs = new LogBatch(write, runId);
+  const logs = new LogBatch(write);
 
   for (const effect of selected) {
     if (effect.kind === "write_log") {
@@ -142,22 +123,22 @@ export function appendAttemptLogs(
   const key = executionKeyString(executionKey);
 
   const running = write.db
-    .query<{ attempt: number }, [string, string]>(
-      "SELECT attempt FROM node_runs WHERE run_id=? AND execution_key=? AND status='running'",
+    .query(
+      "SELECT 1 FROM node_runs WHERE run_id=? AND execution_key=? AND status='running' AND attempt=?",
     )
-    .get(runId, key);
+    .get(runId, key, attempt);
 
   if (
     (row.status !== "running" && row.status !== "pausing" && row.status !== "cancelling") ||
-    running?.attempt !== attempt
+    !running
   ) {
     throw new StoreRejectedError(`Attempt ${attempt} of ${key} is no longer running.`);
   }
 
-  const batch = new LogBatch(write, runId);
+  const batch = new LogBatch(write);
 
   for (const [offset, log] of logs.entries()) {
-    batch.append({ kind: "write_log", executionKey, attempt, index: index + offset, log, at });
+    batch.append({ kind: "write_log", executionKey, attempt, index: index + offset, log, at }, key);
   }
 
   batch.flush();

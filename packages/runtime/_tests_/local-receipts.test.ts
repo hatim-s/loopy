@@ -3,7 +3,6 @@ import { lstat, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ExecutionResult } from "@loopy/core";
 import { Effect } from "effect";
-import { ExecutionWorker } from "../src/executor/execution";
 import { FilesystemReceipts, type LocalReceipt, receiptPath } from "../src/executor/receipts";
 import { fixture } from "./fixtures/executor";
 import { waitForFile } from "./fixtures/wait";
@@ -65,12 +64,17 @@ test("saved started and finished receipts decode without rewriting, corruption f
   }
 
   await writeFile(path, "{");
-  await expect(Effect.runPromise(f.receipts.read(f.identity))).rejects.toMatchObject({
-    _tag: "ExecutorError",
-  });
-  await expect(Effect.runPromise(f.receipts.claim(f.identity))).rejects.toMatchObject({
-    _tag: "ExecutorError",
-  });
+
+  for (const operation of [
+    f.receipts.read(f.identity).pipe(Effect.asVoid),
+    f.receipts.claim(f.identity).pipe(Effect.asVoid),
+    f.executor.lookup(f.key, 1).pipe(Effect.asVoid),
+  ]) {
+    await expect(Effect.runPromise(operation)).rejects.toMatchObject({
+      _tag: "ExecutorError",
+      operation: "receipt",
+    });
+  }
 });
 
 test("receipt reads reject a saved foreign execution identity or attempt", async () => {
@@ -129,18 +133,9 @@ test("two execution workers sharing a receipt perform the side effect once", asy
     'const {appendFile} = await import("node:fs/promises"); await appendFile("effect", "once\\n"); console.log(42);',
   );
 
-  const worker = () =>
-    new ExecutionWorker({
-      home: f.home,
-      workspace: f.workspace,
-      mode: "sandbox",
-      env: {},
-      bundles: { [f.spec.kind === "code" ? f.spec.bundleHash : ""]: f.bundle },
-    });
-
   const outcomes = await Promise.allSettled([
-    Effect.runPromise(worker().execute(f.key, 1, f.spec, new AbortController().signal)),
-    Effect.runPromise(worker().execute(f.key, 1, f.spec, new AbortController().signal)),
+    Effect.runPromise(f.worker().execute(f.key, 1, f.spec, new AbortController().signal)),
+    Effect.runPromise(f.worker().execute(f.key, 1, f.spec, new AbortController().signal)),
   ]);
 
   expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
@@ -312,8 +307,7 @@ for (const competing of [false, true]) {
 test("a live claim is never run again and execution returns its completion", async () => {
   const f = await fixture();
   await writeFile(f.bundle, 'await Bun.write("effect", "repeated"); console.log(1);');
-  const identity = { executionKey: f.key, attempt: 1 };
-  const { receipts } = f;
+  const { identity, receipts } = f;
   expect(await Effect.runPromise(receipts.claim(identity))).toEqual({ kind: "created" });
   expect(await Effect.runPromise(receipts.claim(identity))).toMatchObject({
     kind: "existing",
@@ -324,7 +318,6 @@ test("a live claim is never run again and execution returns its completion", asy
     f.executor.execute(f.key, 1, f.spec, new AbortController().signal),
   );
 
-  const result = { kind: "succeeded" as const, output: 42, logs: [] };
   await Effect.runPromise(receipts.finish({ ...identity, kind: "finished", result }));
 
   expect(await pending).toEqual(result);
@@ -396,16 +389,5 @@ test("a sealed result is a copy, so changing it leaves the seal for later attemp
   expect(await sealed(2)).toMatchObject({
     kind: "finished",
     receipt: { result: { error: { code: "uncertain", message: "Sealed." } } },
-  });
-});
-
-test("corrupt receipts fail lookup instead of becoming absence", async () => {
-  const f = await fixture();
-  const path = await Effect.runPromise(receiptPath(f.home, f.key, 1));
-  await writeFile(path, "{");
-  const result = await Effect.runPromise(f.executor.lookup(f.key, 1).pipe(Effect.result));
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: { _tag: "ExecutorError", operation: "receipt" },
   });
 });

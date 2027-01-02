@@ -1,13 +1,18 @@
-import { type GraphView, nodeIdParts } from "@loopy/contract";
-import { controlArms } from "./control-arms";
+import {
+  controlArms,
+  type GraphRevisionView,
+  type GraphView,
+  nodeIdParts,
+  type SourceArtifact,
+} from "@loopy/contract";
 import { formatRecordSpec } from "./format";
 import type { GraphNode } from "./graph";
 import { predicateText, refText, valueText } from "./graph-text";
-import type { SourceRange } from "./view-models";
+import type { SourceFile, SourceRange } from "./view-models";
 
 type Outline = { content: string; ranges: SourceRange[] };
 
-export const OUTLINE_FILE = "outline";
+const OUTLINE_FILE = "outline";
 
 const INDENT = "  ";
 
@@ -87,30 +92,29 @@ function line(node: GraphNode): string {
   }
 }
 
-function merges(graph: GraphView, node: GraphNode): boolean {
-  return (
-    node.kind === "join" && graph.edges.some((edge) => edge.to === node.id && edge.kind === "join")
-  );
-}
-
 class Printer {
   readonly lines: string[] = [];
   readonly ranges: SourceRange[] = [];
   private readonly printed = new Set<string>();
   private readonly byId: Map<string, GraphNode>;
+  private readonly merges = new Set<string>();
   private readonly next = new Map<string, string>();
   // A control node has no next edge; its arms leave through join edges to the node that follows.
   private readonly after = new Map<string, string>();
 
-  constructor(private readonly graph: GraphView) {
+  constructor(graph: GraphView) {
     this.byId = new Map(graph.nodes.map((node) => [String(node.id), node]));
 
     for (const edge of graph.edges) {
-      const scope = this.byId.get(edge.from)?.scope;
-
       if (edge.kind === "next") {
         this.next.set(edge.from, edge.to);
-      } else if (scope && edge.to !== scope) {
+        continue;
+      }
+
+      this.merges.add(edge.to);
+      const scope = this.byId.get(edge.from)?.scope;
+
+      if (scope && edge.to !== scope) {
         this.after.set(scope, edge.to);
       }
     }
@@ -128,7 +132,7 @@ class Printer {
 
       this.printed.add(id);
 
-      if (!merges(this.graph, node)) {
+      if (node.kind !== "join" || !this.merges.has(id)) {
         this.node(node, depth);
       }
 
@@ -142,8 +146,8 @@ class Printer {
     const opened = controlArms(node);
     this.lines.push(`${pad}${line(node)}`);
 
-    for (const arm of opened) {
-      this.arm(arm.outlineLabel, arm.target, depth);
+    for (const [label, target] of opened) {
+      this.arm(node.kind === "map" ? "" : label, target, depth);
     }
 
     if (opened.length > 0) {
@@ -192,4 +196,47 @@ export function printOutline(graph: GraphView): Outline {
   printer.lines.push("})");
 
   return { content: printer.lines.join("\n"), ranges: printer.ranges };
+}
+
+const UNAVAILABLE = {
+  not_captured: "Source was not captured when this revision was saved.",
+  too_large: "Source for this revision was over the capture limit.",
+  redacted: "Source for this revision held a stored secret value, so it was not kept.",
+} satisfies Record<Extract<SourceArtifact, { status: "unavailable" }>["reason"], string>;
+
+type Listing = {
+  files: SourceFile[];
+  ranges: SourceRange[];
+  /** Null for the author's source; otherwise why the listing is an outline. */
+  outline: string | null;
+};
+
+/** A saved definition can change between HTTP reads. Never pair ranges with another revision. */
+export function sourceListing(
+  { graph, revision }: GraphRevisionView,
+  source?: SourceArtifact,
+  error?: Error,
+): Listing | null {
+  if (!source && !error) {
+    return null;
+  }
+
+  if (source?.status === "available" && source.revision === revision) {
+    return { files: source.files, ranges: source.ranges, outline: null };
+  }
+
+  const outline = printOutline(graph);
+
+  const reason =
+    source?.status === "available"
+      ? "The saved definition changed. Reload to see the latest source."
+      : source
+        ? UNAVAILABLE[source.reason]
+        : `The daemon did not return source: ${error?.message}`;
+
+  return {
+    files: [{ id: OUTLINE_FILE, path: "Compiled graph", content: outline.content }],
+    ranges: outline.ranges,
+    outline: reason,
+  };
 }

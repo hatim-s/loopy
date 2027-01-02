@@ -1,3 +1,0 @@
-import {loopy} from "@hatimcodes/loopy";
-namespace SideEffect { const value = Date.now(); }
-export default loopy("invalid", {input:{},run:()=>1});

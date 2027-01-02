@@ -1,5 +1,6 @@
-import { isRecord, type ParserInput } from "@loopy/core";
-import { jsonValue, lines, nulFields, required, unexpected } from "./shared";
+import type { ParserInput } from "@loopy/core";
+import { isRecord } from "@loopy/core/validation";
+import { count, jsonValue, lines, nulFields, required, unexpected } from "./shared";
 
 type Stat = {
   path: string;
@@ -31,10 +32,12 @@ export function parseFind({ stdout }: ParserInput): string[] {
   return nulFields(stdout, "find").map((path) => required(path, "find", stdout));
 }
 
-export function parseLs(result: ParserInput): string[] {
-  return nulFields(result.stdout, "ls").map(
-    (path) => required(path, "ls", result.stdout).replace(/\/$/, "").split("/").at(-1) ?? "",
-  );
+export function parseLs({ stdout }: ParserInput): string[] {
+  return nulFields(stdout, "ls").map((path) => {
+    const entry = required(path, "ls", stdout).replace(/\/$/, "");
+
+    return entry.slice(entry.lastIndexOf("/") + 1);
+  });
 }
 
 function statType(value: string): Stat["type"] {
@@ -54,24 +57,20 @@ function statType(value: string): Stat["type"] {
 export function parseStat({ stdout }: ParserInput): Stat[] {
   const entries: Stat[] = [];
   let cursor = 0;
-  const records = /([\s\S]*?)\x01(\d+)\x01(-?\d+)\x01([^\x01\n]+)\x01([0-7]{1,4})\n/g;
+  // Sticky matching keeps an incomplete record from being retried at every character.
+  const records = /([\s\S]*?)\x01(\d+)\x01(-?\d+)\x01([^\x01\n]+)\x01([0-7]{1,4})\n/gy;
 
   for (const match of stdout.matchAll(records)) {
     const [line, path = "", size = "", seconds = "", type = "", mode = ""] = match;
     const date = new Date(Number(seconds) * 1000);
 
-    if (
-      match.index !== cursor ||
-      !path ||
-      !Number.isSafeInteger(Number(size)) ||
-      !Number.isFinite(date.getTime())
-    ) {
+    if (!path || !Number.isFinite(date.getTime())) {
       unexpected("stat", line);
     }
 
     entries.push({
       path,
-      size: Number(size),
+      size: count(size, "stat", line),
       mtime: date.toISOString(),
       type: statType(type),
       mode,
@@ -90,11 +89,11 @@ export function parseDu({ stdout }: ParserInput): Du[] {
   return lines(stdout).map((line) => {
     const match = /^(\d+)\t(.+)$/.exec(line);
 
-    if (!match?.[2] || !Number.isSafeInteger(Number(match[1]))) {
+    if (!match?.[2]) {
       unexpected("du", line);
     }
 
-    return { path: match[2], kilobytes: Number(match[1]) };
+    return { path: match[2], kilobytes: count(match[1], "du", line) };
   });
 }
 
@@ -112,20 +111,16 @@ export function parseDf({ stdout }: ParserInput): Df[] {
   return rows.map((line) => {
     const match = /^(.*?)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)%\s+(.+)$/.exec(line);
 
-    if (
-      !match?.[1] ||
-      !match[6] ||
-      match.slice(2, 6).some((value) => !Number.isSafeInteger(Number(value)))
-    ) {
+    if (!match?.[1] || !match[6]) {
       unexpected("df", line);
     }
 
     return {
       filesystem: match[1],
-      kilobytes: Number(match[2]),
-      used: Number(match[3]),
-      available: Number(match[4]),
-      capacity: Number(match[5]),
+      kilobytes: count(match[2], "df", line),
+      used: count(match[3], "df", line),
+      available: count(match[4], "df", line),
+      capacity: count(match[5], "df", line),
       mountedOn: match[6],
     };
   });
@@ -157,19 +152,20 @@ function treeNode(value: ReturnType<typeof jsonValue>, line: string): TreeNode {
     unexpected("tree", line);
   }
 
-  if (value.contents === undefined) {
-    return { type: value.type === "directory" ? "directory" : "file", name: value.name };
-  }
-
-  if (!Array.isArray(value.contents) || value.type !== "directory") {
-    unexpected("tree", line);
-  }
-
-  return {
-    type: value.type,
+  const node: TreeNode = {
+    type: value.type === "directory" ? "directory" : "file",
     name: value.name,
-    contents: value.contents.map((node) => treeNode(node, line)),
   };
+
+  if (value.contents !== undefined) {
+    if (!Array.isArray(value.contents) || value.type !== "directory") {
+      unexpected("tree", line);
+    }
+
+    node.contents = value.contents.map((child) => treeNode(child, line));
+  }
+
+  return node;
 }
 
 export function parseTree({ stdout }: ParserInput): TreeNode[] {

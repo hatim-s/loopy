@@ -1,11 +1,6 @@
-import { mkdirSync, readdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import {
-  boundaryOptions,
-  LOCAL_MAX_REQUEST_BYTES,
-  type SavedLoopy,
-  savedLoopySchema,
-} from "@loopy/contract";
+import { boundaryOptions, LOCAL_MAX_REQUEST_BYTES, savedLoopySchema } from "@loopy/contract";
 import { canonicalJson, errnoCode, isRecord, validateSlug } from "@loopy/core";
 import { Result, Schema } from "effect";
 import { acquireFileLock, publishExclusive, readRegularFile } from "../os";
@@ -36,6 +31,15 @@ export function readCatalogText(file: string): string | null {
   return readRegularFile(file, LOCAL_MAX_REQUEST_BYTES)?.toString("utf8") ?? null;
 }
 
+/** Saves replace files atomically. Also detect edits in place and never reuse a symlink. */
+export function catalogVersion(file: string) {
+  const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+
+  return stat?.isFile() && stat.size <= 1_048_576n
+    ? `${file}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+    : undefined;
+}
+
 export function acquireCatalogLock(file: string) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
 
@@ -52,7 +56,7 @@ export function withCatalogLock<A>(file: string, work: () => A): A {
   }
 }
 
-export function migrationRequired(file: string) {
+function migrationRequired(file: string) {
   return new Error(
     `Registry entry '${file}' uses an old or invalid format. Run loopy catalog migrate to diagnose it. For a project entry, pass --project <directory>.`,
   );
@@ -61,10 +65,6 @@ export function migrationRequired(file: string) {
 const decodeCurrent = Schema.decodeUnknownResult(savedLoopySchema, boundaryOptions);
 
 const isVersion = Schema.is(Schema.Int);
-
-export function serializeRegistration(entry: SavedLoopy): string {
-  return `${JSON.stringify(entry, null, 2)}\n`;
-}
 
 export function validateRegistrationIdentity(
   file: string,
@@ -121,10 +121,24 @@ export function readRegistration(file: string) {
   return text === null ? null : decodeRegistration(file, text);
 }
 
+export function readDefinition(file: string) {
+  const registration = readRegistration(file);
+
+  if (registration?.kind === "legacy") {
+    throw migrationRequired(file);
+  }
+
+  return registration?.entry ?? null;
+}
+
 export function graphPin(file: string, expected: string) {
   const contents = readCatalogText(file);
 
-  if (contents !== null && canonicalJson(JSON.parse(contents)) !== expected) {
+  if (
+    contents !== null &&
+    contents !== expected &&
+    canonicalJson(JSON.parse(contents)) !== expected
+  ) {
     throw new Error(
       `Graph pin '${file}' disagrees with the saved graph. Recover it from a backup.`,
     );

@@ -75,7 +75,8 @@ test.each([
 });
 
 test("stat preserves captured newlines and metadata separators inside filenames", async () => {
-  expect(parseStat(result(await fixture("fs", "stat-paths")))).toEqual([
+  const paths = await fixture("fs", "stat-paths");
+  expect(parseStat(result(paths))).toEqual([
     {
       path: "line\nbreak.txt",
       size: 6,
@@ -91,6 +92,7 @@ test("stat preserves captured newlines and metadata separators inside filenames"
       mode: "644",
     },
   ]);
+  expect(() => parseStat(result(`${paths}broken`))).toThrow("Unexpected stat output line: broken.");
 });
 
 test("stat accepts unpadded octal permissions and du preserves leading path whitespace", () => {

@@ -1,5 +1,6 @@
 import type { Duration, GraphRetry, OutSchema, RateLimit } from "@loopy/core";
-import { currentBuilder, retryPolicy } from "../builder";
+import { retryPolicy } from "../builder";
+import { currentBuilder } from "../loopy";
 import { type AuthorValue, serializeValues } from "../ref";
 import type { Infer, SchemaFields } from "../types";
 
@@ -16,7 +17,7 @@ export function code<const S extends OutSchema>(
 ) {
   const builder = currentBuilder();
 
-  const node = builder.add(
+  return builder.add<Infer<S>, SchemaFields<S>>(
     {
       kind: "code",
       in: serializeValues(options.in, builder),
@@ -28,6 +29,4 @@ export function code<const S extends OutSchema>(
     },
     label,
   );
-
-  return builder.ref<Infer<S>, SchemaFields<S>>(node.id, options.out);
 }

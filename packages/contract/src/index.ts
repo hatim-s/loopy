@@ -1,5 +1,6 @@
 // The dashboard reaches core domain schemas and helpers only through this browser-safe entry.
 export {
+  arms as controlArms,
   DEFAULT_TIME_ZONE,
   type Diagnostic,
   describeCron,

@@ -20,6 +20,10 @@ tester.run("anti-slop/no-unknown-returns", noUnknownReturnsRule, {
     "type Value = unknown; function outer() { type Value = User; function load(): Value { return user; } }"
   ],
   invalid: [
+    {
+      code: "type Identity<T> = T; function read(): Identity<Identity<unknown>> { return input; }",
+      errors: [error]
+    },
     { code: "function load(): unknown { return input; }", errors: [error] },
     { code: "const load = (): unknown => input;", errors: [error] },
     { code: "type Loader = () => unknown;", errors: [error] },
@@ -27,6 +31,10 @@ tester.run("anti-slop/no-unknown-returns", noUnknownReturnsRule, {
     { code: "declare function load(): unknown;", errors: [error] },
     { code: "function load(): string | unknown { return input; }", errors: [error] },
     { code: "function load(): Promise<unknown> { return promise; }", errors: [error] },
+    {
+      code: 'import { setTimeout as Promise } from "node:timers/promises"; export function load(): Promise<unknown> { return Promise(5, 42); }',
+      errors: [error],
+    },
     { code: "type UnknownValue = unknown; function load(): UnknownValue { return input; }", errors: [error] },
     { code: "type Item = unknown; type Fallback<Input> = Input extends infer Item ? string : () => Item;", errors: [error] },
     {

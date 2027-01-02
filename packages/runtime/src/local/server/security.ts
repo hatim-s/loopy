@@ -5,9 +5,7 @@ import { errorResponse } from "../../service";
  * The listener serves only its own origin. A request for another host, or sent by a page on
  * another origin, is refused before auth, so no other site can drive the daemon from a browser.
  */
-export function rejectForeign(request: Request, origin: string): Response | undefined {
-  const url = new URL(request.url);
-
+export function rejectForeign(request: Request, url: URL, origin: string): Response | undefined {
   const namedDashboard =
     origin === `http://127.0.0.1:${DEFAULT_PORT}` && url.origin === "http://loopy.localhost";
 

@@ -1,18 +1,12 @@
-import type {
-  GraphRevisionView,
-  RunSnapshotView,
-  ScopeCountsView,
-  SourceArtifact,
-} from "@loopy/contract";
+import type { GraphRevisionView, ScopeCountsView, SourceArtifact } from "@loopy/contract";
 import { scopeKey } from "../../lib/format";
 import type { GraphModel, GraphNodeModel } from "../../lib/graph";
-import type { GraphLayout } from "../../lib/graph-layout";
 import { type focusOf, focusSummary, RUN_VIEWS, type RunViewMode } from "../../lib/run-focus";
 import { mapRunning, type NodeMark } from "../../lib/run-marks";
-import type { Loaded, ScopeTuple } from "../../lib/view-models";
+import type { ExecutionSelection, Loaded, RunDetails, ScopeTuple } from "../../lib/view-models";
 import { SourcePane } from "../code/source-pane";
 import { GraphPane } from "../graph/pane";
-import { Icon } from "../ui/icon";
+import { IconButton } from "../ui/icon";
 import { Segmented } from "../ui/segmented";
 import { HookHistory, RunGuide } from "./guide";
 import { MapPicker } from "./map-items";
@@ -29,12 +23,11 @@ const VIEW_LABEL = {
  * leave a screen of empty panel. The graph needs a fixed box, so graph and split views take the
  * cap. The cap leaves room for the run header and the timeline bar on a laptop screen.
  */
-const CODE_HEIGHT =
-  "min-h-[400px] max-h-[70vh] lg:max-h-[clamp(400px,calc(100dvh-var(--head-h)-240px),640px)]";
-
 const FIXED_HEIGHT = "h-[clamp(400px,calc(100dvh-var(--head-h)-240px),640px)]";
 
 const SIDE_HEIGHT = "max-h-[70vh] lg:max-h-[clamp(400px,calc(100dvh-var(--head-h)-240px),640px)]";
+
+const CODE_HEIGHT = `min-h-[400px] ${SIDE_HEIGHT}`;
 
 function ItemChip({ item, onClose }: { item: ScopeTuple; onClose: () => void }) {
   return (
@@ -45,15 +38,14 @@ function ItemChip({ item, onClose }: { item: ScopeTuple; onClose: () => void }) 
           #{part.index}
         </code>
       ))}
-      <button
-        type="button"
-        className="icon-btn size-6 text-active"
+      <IconButton
+        icon="close"
+        iconSize={12}
+        className="size-6 text-active"
         aria-label="Close item, show the run's top level"
         title="Close item"
         onClick={onClose}
-      >
-        <Icon name="close" size={12} />
-      </button>
+      />
     </span>
   );
 }
@@ -66,43 +58,39 @@ export function RunViewPane(props: {
   source: Loaded<SourceArtifact>;
   graph: GraphRevisionView;
   model: GraphModel;
-  layout: GraphLayout;
   marks: Map<string, NodeMark>;
   selected: string | null;
   onSelect: (id: string | null) => void;
 }) {
-  const { view, onView, item, onCloseItem, source, graph, model, layout, marks, selected } = props;
+  const { view, onView, item, onCloseItem, source, graph, model, marks, selected } = props;
   const { onSelect } = props;
 
-  const switcher = (
-    <Segmented
-      label="Show"
-      value={view}
-      options={RUN_VIEWS.map((value) => ({ value, label: VIEW_LABEL[value] }))}
-      onChange={onView}
-    />
+  const toolbar = (
+    <>
+      {item !== null && <ItemChip item={item} onClose={onCloseItem} />}
+      <Segmented
+        label="Show"
+        value={view}
+        options={RUN_VIEWS.map((value) => ({ value, label: VIEW_LABEL[value] }))}
+        onChange={onView}
+      />
+    </>
   );
 
   const code = (
     <SourcePane
       source={source}
-      graph={graph.graph}
+      graph={graph}
       marks={marks}
       selected={selected}
       onSelect={onSelect}
-      toolbar={
-        <>
-          {item !== null && <ItemChip item={item} onClose={onCloseItem} />}
-          {switcher}
-        </>
-      }
+      toolbar={toolbar}
     />
   );
 
   const drawing = (
     <GraphPane
       model={model}
-      layout={layout}
       entry={graph.graph.entry}
       revision={graph.revision}
       selected={selected}
@@ -117,8 +105,7 @@ export function RunViewPane(props: {
       {view === "graph" && (
         <>
           <div className="flex min-h-11 items-center justify-end gap-2 border-b border-line px-2">
-            {item !== null && <ItemChip item={item} onClose={onCloseItem} />}
-            {switcher}
+            {toolbar}
           </div>
           <div className="min-h-0 flex-1">{drawing}</div>
         </>
@@ -136,19 +123,19 @@ export function RunViewPane(props: {
 
 export function RunSidePanel(props: {
   runId: string;
-  snapshot: RunSnapshotView;
+  snapshot: RunDetails;
   model: GraphModel;
   marks: Map<string, NodeMark>;
   scopes: ScopeCountsView[];
   inspected: GraphNodeModel | undefined;
-  selectedScope: ScopeTuple | null;
+  selection: ExecutionSelection | null;
   focus: ReturnType<typeof focusOf>;
   item: ScopeTuple | null;
   onSelect: (id: string | null) => void;
   onOpenItem: (index: number) => void;
   now: number;
 }) {
-  const { runId, snapshot, model, marks, scopes, inspected, selectedScope, focus, item } = props;
+  const { runId, snapshot, model, marks, scopes, inspected, selection, focus, item } = props;
   const { onSelect, onOpenItem, now } = props;
   const openEntry = focus ? item?.find((part) => part.nodeId === focus.mapId) : undefined;
   const mapModel = focus ? model.nodes.find((node) => node.id === focus.mapId) : undefined;
@@ -158,7 +145,7 @@ export function RunSidePanel(props: {
       <RunNodePanel
         runId={runId}
         node={inspected}
-        scope={selectedScope}
+        selection={selection}
         place={place}
         openItem={openEntry?.index ?? null}
         onOpenItem={onOpenItem}

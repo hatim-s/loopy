@@ -1,13 +1,8 @@
-import {
-  type AttemptLog,
-  type ExecutionMode,
-  ExecutorError,
-  type PublishAttemptLogs,
-} from "@loopy/core";
+import type { AttemptLog, ExecutionMode, ExecutorError, PublishAttemptLogs } from "@loopy/core";
 import { type Cause, Effect, Fiber, Queue } from "effect";
 import { aborted } from "../os";
 import { WorkerClient, type WorkerLimits } from "./worker-client";
-import type { ForwardBatch, WorkerRequest } from "./worker-protocol";
+import { executionError, type ForwardBatch, type WorkerRequest } from "./worker-protocol";
 import { LIVE_WORKER } from "./worker-snapshot";
 
 /** Owned by a single run activation. It never holds a worker open between activations. */
@@ -40,13 +35,9 @@ export class WorkerPool {
   launch(request: WorkerRequest, limits: WorkerLimits, log?: ForwardBatch) {
     return Effect.callback<ExecutorError | undefined>((resume) => {
       if (limits.signal.aborted) {
-        resume(
-          Effect.succeed(
-            new ExecutorError({ operation: "execute", cause: aborted(limits.signal) }),
-          ),
-        );
+        resume(Effect.succeed(executionError(aborted(limits.signal))));
 
-        return;
+        return undefined;
       }
 
       try {
@@ -54,7 +45,9 @@ export class WorkerPool {
           resume(Effect.succeed(error)),
         );
       } catch (cause) {
-        resume(Effect.succeed(new ExecutorError({ operation: "execute", cause })));
+        resume(Effect.succeed(executionError(cause)));
+
+        return undefined;
       }
     });
   }
@@ -89,16 +82,16 @@ export function runWorker(
 
       let index = 0;
 
-      yield* Effect.forever(
-        Effect.gen(function* () {
-          const logs = yield* Queue.takeAll(queue);
-          yield* publish(index, logs);
+      yield* Queue.takeAll(queue).pipe(
+        Effect.flatMap((logs) => {
+          const batch = publish(index, logs);
           index += logs.length;
+
+          return batch;
         }),
-      ).pipe(
-        Effect.catchTag("Done", () => Effect.void),
+        Effect.forever,
         // Completed receipts remain authoritative if a live store write fails.
-        Effect.catchTag("ExecutorError", () => Effect.void),
+        Effect.catchTags({ Done: () => Effect.void, ExecutorError: () => Effect.void }),
       );
 
       return yield* Fiber.join(child);

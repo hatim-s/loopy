@@ -6,14 +6,7 @@ import { requireDefinition } from "./definition";
 import { ServiceError } from "./error";
 import { requireSecrets, validateDefinitionInput } from "./input";
 
-const scheduleKey = ({ workspace, slug }: { workspace: string; slug: string }) =>
-  JSON.stringify([workspace, slug]);
-
 export function makeScheduleOperations(context: ServiceContext) {
-  const scheduleOverview = Effect.fn("schedules.scheduleOverview")(function* () {
-    return yield* context.store.scheduleOverview();
-  });
-
   const listSchedules = Effect.fn("schedules.listSchedules")(function* (
     callerWorkspace: string | undefined,
   ) {
@@ -22,18 +15,7 @@ export function makeScheduleOperations(context: ServiceContext) {
         ? undefined
         : yield* context.canonicalWorkspace(callerWorkspace);
 
-    const schedules = yield* context.store.listSchedules();
-
-    const failures = new Map(
-      (yield* context.store.scheduleFailures(schedules.length)).map((failure) => [
-        scheduleKey(failure),
-        { error: failure.error, retryAt: failure.retryAt },
-      ]),
-    );
-
-    return schedules
-      .filter((schedule) => workspace === undefined || schedule.workspace === workspace)
-      .map((schedule) => scheduleView(schedule, failures.get(scheduleKey(schedule)) ?? null));
+    return yield* context.scheduleViews(workspace);
   });
 
   const putSchedule = Effect.fn("schedules.putSchedule")(function* (
@@ -57,8 +39,17 @@ export function makeScheduleOperations(context: ServiceContext) {
     }
 
     const tz = body.tz ?? declared?.tz ?? DEFAULT_TIME_ZONE;
-    yield* validateTimezone(tz);
-    const nextFireAt = yield* scheduleNextFire(cron, tz);
+    yield* Effect.try({
+      try: () => validateTimeZone(tz),
+      catch: (error) => new ServiceError("invalid_timezone", errorMessage(error)),
+    });
+    const from = new Date(yield* Clock.currentTimeMillis);
+
+    const nextFireAt = yield* Effect.try({
+      try: () => nextFire(cron, from, tz).toISOString(),
+      catch: (error) => new ServiceError("invalid_cron", errorMessage(error)),
+    });
+
     const input = yield* scheduleInput(saved, body);
 
     return scheduleView(
@@ -76,27 +67,6 @@ export function makeScheduleOperations(context: ServiceContext) {
     );
   });
 
-  const validateTimezone = Effect.fn("schedules.validateTimezone")(function* (tz: string) {
-    try {
-      validateTimeZone(tz);
-    } catch (error) {
-      return yield* Effect.fail(new ServiceError("invalid_timezone", errorMessage(error)));
-    }
-  });
-
-  const scheduleNextFire = Effect.fn("schedules.scheduleNextFire")(function* (
-    cron: string,
-    tz: string,
-  ) {
-    const from = new Date(yield* Clock.currentTimeMillis);
-
-    try {
-      return nextFire(cron, from, tz).toISOString();
-    } catch (error) {
-      return yield* Effect.fail(new ServiceError("invalid_cron", errorMessage(error)));
-    }
-  });
-
   // A schedule's input is checked when it is saved, so the form can point at the input field.
   const scheduleInput = (saved: SavedLoopy, body: PutScheduleBody) =>
     validateDefinitionInput(saved, body.input === undefined ? {} : body.input).pipe(
@@ -109,17 +79,18 @@ export function makeScheduleOperations(context: ServiceContext) {
   ) {
     const workspace = yield* context.canonicalWorkspace(callerWorkspace);
 
-    const schedule = (yield* context.store.listSchedules()).find(
-      (entry) => entry.workspace === workspace && entry.slug === slug,
-    );
+    const found = yield* context.store.hasSchedule?.(workspace, slug) ??
+      Effect.map(context.scheduleViews(workspace), (schedules) =>
+        schedules.some((schedule) => schedule.slug === slug),
+      );
 
-    if (!schedule) {
+    if (!found) {
       yield* requireDefinition(yield* context.registry(), slug);
 
       return yield* Effect.fail(new ServiceError("not_found"));
     }
 
-    return schedule;
+    return workspace;
   });
 
   const setScheduleEnabled = Effect.fn("schedules.setScheduleEnabled")(function* (
@@ -127,7 +98,7 @@ export function makeScheduleOperations(context: ServiceContext) {
     enabled: boolean,
     callerWorkspace: string,
   ) {
-    const current = yield* requireSchedule(slug, callerWorkspace);
+    const workspace = yield* requireSchedule(slug, callerWorkspace);
 
     if (enabled) {
       yield* requireDefinition(yield* context.registry(), slug);
@@ -135,7 +106,7 @@ export function makeScheduleOperations(context: ServiceContext) {
 
     // Saving or toggling bumps the version, which retires any failure of the previous version.
     const schedule = yield* context.store.setScheduleEnabled({
-      workspace: current.workspace,
+      workspace,
       slug,
       enabled,
     });
@@ -147,11 +118,17 @@ export function makeScheduleOperations(context: ServiceContext) {
     slug: string,
     callerWorkspace: string,
   ) {
-    const { workspace } = yield* requireSchedule(slug, callerWorkspace);
+    const workspace = yield* requireSchedule(slug, callerWorkspace);
     yield* context.store.deleteSchedule(workspace, slug);
 
     return { deleted: true as const };
   });
 
-  return { scheduleOverview, listSchedules, putSchedule, setScheduleEnabled, deleteSchedule };
+  return {
+    scheduleOverview: () => context.store.scheduleOverview(),
+    listSchedules,
+    putSchedule,
+    setScheduleEnabled,
+    deleteSchedule,
+  };
 }

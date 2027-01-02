@@ -3,7 +3,7 @@ import type { EngineEvent } from "@loopy/core/engine";
 import { Deferred, Effect } from "effect";
 import { withHeartbeat } from "../heartbeat";
 import { clockIso } from "../helpers";
-import { commitTurn, type TurnOptions, type TurnSnapshot } from "../turn";
+import { makeTurn, type TurnOptions } from "../turn";
 import { makeActivationWork } from "./work";
 
 export type ActivationOptions = {
@@ -15,90 +15,53 @@ export type ActivationOptions = {
   stopping?: Deferred.Deferred<void>;
 };
 
-/**
- * A fenced first turn retries as run_started so it still dispatches rehydrated
- * attempts for reconciliation. The fence carries the new cancellation state.
- */
-function afterCancelFence(fenced: EngineEvent) {
-  return Effect.map(
-    clockIso,
-    (at): EngineEvent =>
-      fenced.kind === "run_started"
-        ? { kind: "run_started", at }
-        : { kind: "cancel_requested", at },
-  );
-}
+const drive = Effect.fnUntraced(function* (
+  options: ActivationOptions,
+  turn: TurnOptions,
+  claimedCancelling: boolean,
+) {
+  const commit = makeTurn(turn, claimedCancelling);
+  const work = yield* makeActivationWork({ ...options, token: turn.token });
 
-function drive(options: ActivationOptions, turn: TurnOptions, cancelling: boolean) {
-  return Effect.scoped(
-    Effect.gen(function* () {
-      let event: EngineEvent = {
-        kind: "run_started",
-        at: yield* clockIso,
-      };
+  const turns = Effect.gen(function* () {
+    let event: EngineEvent = { kind: "run_started", at: yield* clockIso };
 
-      const work = yield* makeActivationWork({ ...options, token: turn.token });
+    while (true) {
+      const { disposition, work: next, deadline, cancelling } = yield* commit(event);
 
-      return yield* Effect.acquireUseRelease(
-        Effect.succeed(work),
-        () =>
-          Effect.scoped(
-            Effect.gen(function* () {
-              let previous: TurnSnapshot = { cancelling };
+      if (disposition.kind === "finished") {
+        return disposition.outcome;
+      }
 
-              while (true) {
-                const {
-                  disposition,
-                  work: next,
-                  deadline,
-                  snapshot,
-                } = yield* commitTurn(turn, event, previous);
+      if (disposition.kind === "cancelling") {
+        // A fenced first turn must still dispatch its rehydrated attempts for reconciliation.
+        event = {
+          kind: event.kind === "run_started" ? "run_started" : "cancel_requested",
+          at: yield* clockIso,
+        };
+        continue;
+      }
 
-                previous = snapshot;
+      if (disposition.kind === "suspended") {
+        return { status: "suspended" } as const;
+      }
 
-                if (disposition.kind === "finished") {
-                  return disposition.outcome;
-                }
+      const stopping = options.stopping !== undefined && Deferred.isDoneUnsafe(options.stopping);
+      const draining = disposition.kind === "pausing" || stopping;
+      // Drain admitted work. The next host dispatches any new attempts written by this turn.
+      yield* work.dispatch(next, draining);
 
-                if (disposition.kind === "cancelling") {
-                  event = yield* afterCancelFence(event);
-                  continue;
-                }
+      if (draining && !work.hasAdmittedWork) {
+        return { status: disposition.kind === "pausing" ? "paused" : "released" } as const;
+      }
 
-                if (disposition.kind === "suspended") {
-                  return { status: "suspended" } as const;
-                }
+      event = yield* work.next(cancelling, draining ? null : deadline);
+    }
+  });
 
-                const stopping =
-                  options.stopping !== undefined && Deferred.isDoneUnsafe(options.stopping);
-
-                // A stopping host persists completions but dispatches nothing new. A node this
-                // turn wrote as running is dispatched for the first time by the next host.
-                if (disposition.kind === "pausing" || stopping) {
-                  yield* work.dispatch(
-                    next.filter((item) => item.kind === "abort"),
-                    null,
-                  );
-
-                  if (!(yield* work.hasAdmittedWork)) {
-                    return {
-                      status: disposition.kind === "pausing" ? "paused" : "released",
-                    } as const;
-                  }
-                } else {
-                  yield* work.dispatch(next, deadline);
-                }
-
-                // A cancelling run never suspends, so it may wait here with nothing in flight.
-                event = yield* work.next(snapshot.cancelling);
-              }
-            }),
-          ),
-        (owned, primary) => owned.checkCleanup(primary),
-      );
-    }),
-  );
-}
+  // Join the attempt fibers before inspecting any failure that never reached the inbox reader.
+  return yield* Effect.onExit(Effect.scoped(turns), work.checkCleanup);
+}, Effect.scoped);
 
 export function activate(options: ActivationOptions) {
   const { store, runId, graph } = options;

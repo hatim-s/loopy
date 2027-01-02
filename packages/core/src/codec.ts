@@ -1,7 +1,9 @@
 import { Schema, Struct } from "effect";
 
 // Domain records are built and updated in place by the engine and stores.
-export const struct = <const F extends Schema.Struct.Fields>(fields: F) =>
+export const struct = <const F extends Schema.Struct.Fields>(
+  fields: F,
+): Schema.Struct<{ readonly [K in keyof F]: Schema.mutableKey<F[K]> }> =>
   Schema.Struct(fields).mapFields(Struct.map(Schema.mutableKey));
 
 export const counter = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

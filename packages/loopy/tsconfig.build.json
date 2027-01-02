@@ -6,6 +6,8 @@
     "declaration": true,
     "declarationDir": "dist/types",
     "rootDir": "..",
-    "outDir": "dist"
-  }
+    "outDir": "dist",
+    "paths": {}
+  },
+  "include": ["../*/src"]
 }

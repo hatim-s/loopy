@@ -7,17 +7,19 @@ import {
   openRunStore,
   readDaemonFile,
 } from "@hatimcodes/loopy/local";
-import { Effect, Schema } from "effect";
+import { Effect, Schedule, Schema } from "effect";
 
 const [home, cwd] = Schema.decodeUnknownSync(Schema.Tuple([Schema.String, Schema.String]))(
   process.argv.slice(2),
 );
 
-const cliPath = join(cwd, "node_modules/@hatimcodes/loopy/dist/cli/src/index.js");
+const installed = join(cwd, "node_modules/@hatimcodes/loopy");
+
+const cliPath = join(installed, "dist/cli/src/index.js");
 
 // The packed CLI refuses a daemon that publishes any other version.
 const { version } = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))(
-  await Bun.file(join(cwd, "node_modules/@hatimcodes/loopy/package.json")).json(),
+  await Bun.file(join(installed, "package.json")).json(),
 );
 
 /** Runs the packed CLI against this home and returns its stdout, failing on a nonzero exit. */
@@ -35,7 +37,7 @@ async function packedCli(args: string[], workspace = cwd) {
   ]);
 
   if (exit !== 0) {
-    throw new Error(`Packed CLI ${args.join(" ")} exited ${exit}: ${stdout}${stderr}`);
+    throw new Error(`Packed CLI ${args[0]} exited ${exit}: ${(stderr || stdout).slice(-2048)}`);
   }
 
   return stdout;
@@ -51,8 +53,11 @@ const assertDashboardServed = async (url: string) => {
   }
 
   const asset = await fetch(new URL(script, url));
+  const reader = asset.body?.getReader();
+  const chunk = await reader?.read();
+  await reader?.cancel();
 
-  if (!asset.ok || !(await asset.text()).length) {
+  if (!asset.ok || !chunk?.value?.byteLength) {
     throw new Error("Packaged dashboard JavaScript asset was not served.");
   }
 };
@@ -70,7 +75,7 @@ await Effect.runPromise(
         concurrency: 1,
         port: 0,
         version,
-        assets: join(cwd, "node_modules/@hatimcodes/loopy/dist/dashboard"),
+        assets: join(installed, "dist/dashboard"),
       });
 
       const url = yield* daemon.start;
@@ -89,19 +94,19 @@ await Effect.runPromise(
       );
 
       yield* Effect.forkScoped(daemon.run);
-      const runDeadline = Date.now() + 30_000;
-      let snapshot = yield* service.runSnapshot(id);
+      yield* store.getRun(id).pipe(
+        Effect.repeat({
+          while: (run) => run?.status === "queued" || run?.status === "running",
+          schedule: Schedule.spaced(50),
+        }),
+        Effect.timeout(30_000),
+      );
+      const { run } = yield* service.runSnapshot(id);
 
-      while (
-        Date.now() < runDeadline &&
-        (snapshot.run.status === "queued" || snapshot.run.status === "running")
-      ) {
-        yield* Effect.sleep(50);
-        snapshot = yield* service.runSnapshot(id);
-      }
-
-      if (snapshot.run.status !== "succeeded" || snapshot.run.output !== 42) {
-        throw new Error(JSON.stringify(snapshot));
+      if (run.status !== "succeeded" || run.output !== 42) {
+        throw new Error(
+          `Packed run ${id} ended as ${run.status}. Expected success with output 42.`,
+        );
       }
     }),
   ),

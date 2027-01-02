@@ -4,7 +4,6 @@ import { graphSchema } from "@loopy/contract";
 import { Effect, Schema } from "effect";
 import { approveDemoGraph } from "../../core/_tests_/fixtures/graphs";
 import { newRun } from "../../core/_tests_/fixtures/run";
-import { LocalExecutor } from "../src/executor";
 import { receiptPath } from "../src/executor/receipts";
 import { activate } from "../src/host";
 import { withBundles } from "./fixtures/compiled";
@@ -32,13 +31,9 @@ for (const ending of ["success", "killed", "output_limit", "nonzero"] as const) 
       await Effect.runPromise(store.set(name, value));
     }
 
-    const executor = new LocalExecutor({
-      home: f.home,
-      workspace: f.workspace,
-      mode: "sandbox",
+    const executor = f.executorFor({
       secrets: [{ env: "TOKEN", secret: "bound-token" }, "WINDOWS", "MULTILINE"],
       secretStore: store,
-      bundlePath: () => f.bundle,
     });
 
     const tail = {

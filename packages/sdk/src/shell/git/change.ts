@@ -1,4 +1,4 @@
-import { builtin, PATHS } from "../builtin";
+import { builtin, PATHS, SEPARATED_PATHS } from "../builtin";
 import {
   GIT_BRANCH_FORMAT,
   GIT_TAG_FORMAT,
@@ -17,8 +17,7 @@ export const change = {
       force: { cli: "--force", kind: "boolean" },
       update: { cli: "--update", kind: "boolean" },
     },
-    positionals: PATHS,
-    positionalSeparator: true,
+    ...SEPARATED_PATHS,
   }),
   commit: builtin({
     program: "git",
@@ -33,8 +32,7 @@ export const change = {
       signoff: { cli: "--signoff", kind: "boolean" },
       file: { cli: "-F", kind: "string" },
     },
-    positionals: PATHS,
-    positionalSeparator: true,
+    ...SEPARATED_PATHS,
   }),
   push: builtin({
     program: "git",

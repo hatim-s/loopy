@@ -1,9 +1,9 @@
-import { executionKeyString, type NodeRun } from "@loopy/contract";
-import { type ReactNode, useState } from "react";
+import { executionKeyString, type LogSummaryView, type NodeRun } from "@loopy/contract";
+import { memo, type ReactNode, useState } from "react";
 import { bytes, clockTime, elapsed, nodeElapsed, timestamp } from "../../lib/format";
 import { useLogPages } from "../../lib/pages";
 import { useExecution } from "../../lib/ui-data";
-import type { ExecutionRow, LogRow } from "../../lib/view-models";
+import type { ExecutionRow } from "../../lib/view-models";
 import { JsonBlock } from "../json-preview";
 import { LogDetail, LogMessage } from "../observability/log-table";
 import { Load } from "../ui/load";
@@ -128,7 +128,7 @@ export function AttemptsTab({
 }
 
 // A line opens to the stored record, because pages carry a bounded message.
-function LogLine({ log, attempt }: { log: LogRow; attempt: number }) {
+const LogLine = memo(function LogLine({ log, attempt }: { log: LogSummaryView; attempt: number }) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -155,7 +155,7 @@ function LogLine({ log, attempt }: { log: LogRow; attempt: number }) {
       )}
     </li>
   );
-}
+});
 
 /**
  * The execution's lines, 50 a page, oldest first within the page. A selective filter scans a

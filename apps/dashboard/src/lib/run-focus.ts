@@ -1,8 +1,7 @@
-import type { GraphView, ScopeCountsView } from "@loopy/contract";
+import { type ExecutionPage, executionKeyString, type ScopeCountsView } from "@loopy/contract";
 import { scopeKey } from "./format";
-import type { GraphModel, GraphNode } from "./graph";
-import { firstInside } from "./run-marks";
-import type { ScopeTuple } from "./view-models";
+import type { GraphDefinition, GraphNode } from "./graph";
+import type { ExecutionRow, ScopeTuple } from "./view-models";
 
 export const RUN_VIEWS = ["code", "split", "graph"] as const;
 
@@ -22,11 +21,17 @@ type MapFocus = {
  * runs per item and that map has no item open.
  */
 export function scopeOf(
-  definition: GraphModel,
+  definition: GraphDefinition,
   item: ScopeTuple | null,
   nodeId: string,
 ): ScopeTuple | null {
-  const owner = definition.nodes.find((node) => node.id === nodeId)?.maps.at(-1);
+  const node = definition.byId.get(nodeId);
+
+  if (!node) {
+    return null;
+  }
+
+  const owner = node.maps.at(-1);
 
   if (owner === undefined) {
     return [];
@@ -38,11 +43,11 @@ export function scopeOf(
 }
 
 export function focusOf(
-  definition: GraphModel,
+  definition: GraphDefinition,
   item: ScopeTuple | null,
   selected: string,
 ): MapFocus | null {
-  const node = definition.nodes.find((entry) => entry.id === selected);
+  const node = definition.byId.get(selected);
 
   if (node?.node.kind === "map") {
     return { mapId: node.id, parentScope: scopeOf(definition, item, node.id), inside: false };
@@ -55,6 +60,23 @@ export function focusOf(
     : { mapId, parentScope: scopeOf(definition, item, mapId), inside: true };
 }
 
+function firstInside(graph: GraphDefinition, mapId: string): GraphNode["id"] | null {
+  const map = graph.byId.get(mapId)?.node;
+  let id = map?.kind === "map" ? map.body : undefined;
+
+  while (id !== undefined) {
+    const node = graph.byId.get(id)?.node;
+
+    if (node === undefined || node.kind !== "join") {
+      return node?.id ?? null;
+    }
+
+    id = graph.edges.find((edge) => edge.from === id && edge.kind === "next")?.to;
+  }
+
+  return null;
+}
+
 /**
  * Opening an item from the map's list moves to the first node it runs, where the item's input,
  * output and error live. From a node inside the map, the node stays. Null when the map is
@@ -62,7 +84,7 @@ export function focusOf(
  */
 export function openItemTarget(
   focus: MapFocus,
-  graph: GraphView,
+  graph: GraphDefinition,
   index: number,
 ): { item: ScopeTuple; node?: string } | null {
   if (focus.parentScope === null) {
@@ -87,4 +109,21 @@ export function focusSummary(
   return scopes.find(
     (summary) => summary.nodeId === focus.mapId && scopeKey(summary.parentScope) === parent,
   );
+}
+
+/** An execution key is unique in a scope. A miss on a partial page still needs a lookup. */
+export function pageExecution(
+  page: ExecutionPage | undefined,
+  nodeId: string | null,
+): ExecutionRow | null | undefined {
+  const execution = page?.items.find((item) => item.key.nodeId === nodeId);
+
+  if (!page || !execution) {
+    return page?.next === null ? null : undefined;
+  }
+
+  return {
+    execution,
+    truncatedOutputBytes: page.truncatedOutputs[executionKeyString(execution.key)] ?? null,
+  };
 }

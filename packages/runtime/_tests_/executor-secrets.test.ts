@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { attemptBudgetMs } from "@loopy/core";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { LocalExecutor } from "../src/executor";
 import { fixture } from "./fixtures/executor";
 
 for (const stop of ["abort", "timeout"] as const) {
@@ -14,15 +13,11 @@ for (const stop of ["abort", "timeout"] as const) {
       Effect.gen(function* () {
         const entered = yield* Deferred.make<void>();
 
-        const executor = new LocalExecutor({
-          home: f.home,
-          workspace: f.workspace,
-          mode: "sandbox",
+        const executor = f.executorFor({
           secrets: ["cookie"],
           secretStore: {
             values: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
           },
-          bundlePath: () => f.bundle,
         });
 
         const running = yield* executor

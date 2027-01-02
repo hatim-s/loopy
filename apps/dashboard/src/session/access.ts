@@ -1,6 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
-import { BackendError, type LoopyBackend, type StreamState } from "../backend/backend";
+import {
+  type ApiResult,
+  BackendError,
+  type LoopyBackend,
+  type StreamState,
+} from "../backend/backend";
 import { resetStream } from "../lib/stream/apply";
 import { followSession } from "../lib/stream/follow";
 import { useBackend } from "../router-context";
@@ -41,8 +46,8 @@ const stream = externalValue<ConnectionState>("idle");
 
 const access = externalValue<Access>("checking");
 
-// Bumping this restarts the session stream after it gave up.
-const streamRun = externalValue(0);
+// The access probe already precedes every dashboard query. Reuse its cursor once.
+const streamRun = externalValue<{ initial?: ApiResult<"cursor"> }>({});
 
 export function useConnectionState(): ConnectionState {
   return useSyncExternalStore(stream.subscribe, stream.get);
@@ -67,9 +72,12 @@ export async function checkAccess(backend: LoopyBackend, token: string | null): 
   access.set("checking");
 
   try {
-    await backend.call("cursor", {}, AbortSignal.timeout(PROBE_TIMEOUT_MS));
+    const initial = await backend.call("cursor", {}, AbortSignal.timeout(PROBE_TIMEOUT_MS));
+    streamRun.set({ initial });
     access.set("open");
   } catch (error) {
+    streamRun.set({});
+
     // The probe's own timeout rejects with a DOMException, which also means nothing answered.
     if (!(error instanceof BackendError) || error.code === "unreachable") {
       access.set("unreachable");
@@ -90,7 +98,7 @@ export function closeOnUnauthorized(error: Error): void {
 
 /** Starts a new session stream after the old one stopped in the stale state. */
 export function reconnectStream(): void {
-  streamRun.set(streamRun.get() + 1);
+  streamRun.set({});
 }
 
 export function useSessionStream(): void {
@@ -101,19 +109,23 @@ export function useSessionStream(): void {
   useEffect(() => {
     const controller = new AbortController();
 
-    followSession({ client, backend, signal: controller.signal, onState: stream.set }).catch(
-      (error) => {
-        if (controller.signal.aborted) {
-          return;
-        }
+    followSession({
+      client,
+      backend,
+      ...run,
+      signal: controller.signal,
+      onState: stream.set,
+    }).catch((error) => {
+      if (controller.signal.aborted) {
+        return;
+      }
 
-        stream.set("stale");
+      stream.set("stale");
 
-        if (error instanceof Error) {
-          closeOnUnauthorized(error);
-        }
-      },
-    );
+      if (error instanceof Error) {
+        closeOnUnauthorized(error);
+      }
+    });
 
     return () => {
       controller.abort();

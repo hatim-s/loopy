@@ -1,18 +1,25 @@
 import { basename, dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { type ParserOptions, parseSync, Visitor } from "oxc-parser";
-import { position } from "./diagnostic";
+import { type ParserOptions, parseSync, type Statement, Visitor } from "oxc-parser";
+import { name } from "./ast";
+import { positions } from "./diagnostic";
 
 type Lang = NonNullable<ParserOptions["lang"]>;
 
 export const JS_TS_EXTENSION = /\.[cm]?[jt]sx?$/;
 
-export type TextEdit = { start: number; end: number; text: string };
+type TextEdit = { start: number; end: number; text: string };
 
-export function applyTextEdits(source: string, edits: readonly TextEdit[]): string {
-  return [...edits]
-    .sort((a, b) => b.start - a.start)
-    .reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source);
+export function applyTextEdits(source: string, edits: TextEdit[]): string {
+  let cursor = 0;
+  let result = "";
+
+  for (const { start, end, text } of edits.sort((a, b) => a.start - b.start)) {
+    result += source.slice(cursor, start) + text;
+    cursor = end;
+  }
+
+  return result + source.slice(cursor);
 }
 
 // Bun's js loader accepts JSX, so js parses as jsx.
@@ -22,22 +29,6 @@ const DIALECTS = new Map<Bun.Loader, Lang>([
   ["ts", "ts"],
   ["tsx", "tsx"],
 ]);
-
-export function sourceLoader(path: string): "js" | "jsx" | "ts" | "tsx" {
-  if (path.endsWith(".tsx")) {
-    return "tsx";
-  }
-
-  if (path.endsWith(".jsx")) {
-    return "jsx";
-  }
-
-  if (/\.[cm]?js$/.test(path)) {
-    return "js";
-  }
-
-  return "ts";
-}
 
 function metaValues(path: string) {
   return new Map([
@@ -50,66 +41,53 @@ function metaValues(path: string) {
   ]);
 }
 
-type Program = ReturnType<typeof parseSync>["program"];
-
-type AttributeName = { type: "Identifier"; name: string } | { type: "Literal"; value: unknown };
-
-const attributeName = (key: AttributeName) => (key.type === "Identifier" ? key.name : key.value);
-
-type ModuleDeclaration = Extract<
-  Program["body"][number],
-  { type: "ImportDeclaration" | "ExportNamedDeclaration" | "ExportAllDeclaration" }
->;
-
-// Bun runs a module imported with { type: "macro" } inside the bundling process, outside any
-// sandbox. Bun refuses macros from node_modules, so only author files need this check.
-export function importsMacro(declaration: ModuleDeclaration) {
-  return declaration.attributes.some(
-    (attribute) => attributeName(attribute.key) === "type" && attribute.value.value === "macro",
-  );
-}
-
-function macroDeclaration(program: Program) {
-  return program.body.find(
-    (node) =>
-      (node.type === "ImportDeclaration" ||
-        node.type === "ExportNamedDeclaration" ||
-        node.type === "ExportAllDeclaration") &&
-      importsMacro(node),
+// Bun runs macros in the bundler, outside the sandbox. It refuses them in node_modules.
+export function importsMacro(statement: Statement) {
+  return (
+    (statement.type === "ImportDeclaration" ||
+      statement.type === "ExportNamedDeclaration" ||
+      statement.type === "ExportAllDeclaration") &&
+    statement.attributes.some(
+      (attribute) => name(attribute.key) === "type" && attribute.value.value === "macro",
+    )
   );
 }
 
 function prepareModule(path: string, lang: Lang, source: string) {
-  const values = metaValues(path);
   const author = !path.split(sep).includes("node_modules");
 
-  const { program, errors } = parseSync(path, source, {
+  const parsed = parseSync(path, source, {
     lang,
     sourceType: "module",
     // Without this, (import.meta).url wraps the MetaProperty in a ParenthesizedExpression.
     preserveParens: false,
   });
 
-  if (errors.length > 0) {
+  if (parsed.errors.length > 0) {
     // An author file must parse here, or a macro import could pass unchecked. Bun reports
     // dependency syntax errors itself, at their real position.
     if (author) {
-      throw new Error(`Cannot parse ${path}. ${errors[0]?.message ?? "Fix its syntax."}`);
+      throw new Error(`Cannot parse ${path}. ${parsed.errors[0]?.message ?? "Fix its syntax."}`);
     }
 
     return source;
   }
 
-  const macro = author ? macroDeclaration(program) : undefined;
+  const macro = author ? parsed.program.body.find(importsMacro) : undefined;
 
   if (macro !== undefined) {
-    const { line, column } = position(source, macro.start);
+    const { line, column } = positions(source)(macro.start);
 
     throw new Error(
       `${path}:${line}:${column} imports with { type: "macro" }, which would run code during loopy save. Import the module normally.`,
     );
   }
 
+  if (parsed.module.importMetas.length === 0) {
+    return source;
+  }
+
+  const values = metaValues(path);
   const edits: TextEdit[] = [];
 
   new Visitor({
@@ -129,7 +107,7 @@ function prepareModule(path: string, lang: Lang, source: string) {
         edits.push({ start: node.start, end: node.end, text: JSON.stringify(value) });
       }
     },
-  }).visit(program);
+  }).visit(parsed.program);
 
   return applyTextEdits(source, edits);
 }
@@ -142,28 +120,39 @@ function prepareModule(path: string, lang: Lang, source: string) {
 // Not rewritten: destructuring, computed access such as import.meta["url"], and a
 // module imported with { type: "text" } that mentions import.meta, because Bun does
 // not tell plugins about import attributes.
-export const sourcePaths: Bun.BunPlugin = {
-  name: "loopy-source-paths",
-  setup(build) {
-    build.onLoad({ filter: JS_TS_EXTENSION }, async ({ path, loader }) => {
-      const lang = DIALECTS.get(loader);
+export function sourcePaths(): Bun.BunPlugin {
+  // A compile may bundle several runners that import the same helper.
+  const prepared = new Map<string, string>();
 
-      if (lang === undefined) {
-        return undefined;
-      }
+  return {
+    name: "loopy-source-paths",
+    setup(build) {
+      build.onLoad({ filter: JS_TS_EXTENSION }, async ({ path, loader }) => {
+        const lang = DIALECTS.get(loader);
 
-      const source = await Bun.file(path).text();
+        // The virtual runner reads its own import.meta.url when the bundle starts.
+        if (lang === undefined || build.config.files?.[path] !== undefined) {
+          return undefined;
+        }
 
-      // Keywords cannot be escaped, so a file without these words has no import.meta and no
-      // import attributes. "import" rather than "import.meta": a comment may sit between tokens.
-      if (!source.includes("import") && !source.includes("export")) {
-        return undefined;
-      }
+        const key = `${lang}:${path}`;
+        let contents = prepared.get(key);
 
-      return { contents: prepareModule(path, lang, source), loader };
-    });
-  },
-};
+        if (contents === undefined) {
+          const source = await Bun.file(path).text();
+          // Keywords cannot be escaped. A comment can separate import and .meta.
+          contents =
+            source.includes("import") || source.includes("export")
+              ? prepareModule(path, lang, source)
+              : source;
+          prepared.set(key, contents);
+        }
+
+        return { contents, loader };
+      });
+    },
+  };
+}
 
 // Graphs name code and parser modules relative to the entry's directory, so moving a
 // checkout keeps its revisions. The bundler resolves them back against the same root.

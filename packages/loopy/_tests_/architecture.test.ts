@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { Schema } from "effect";
-import ts from "typescript";
+import { parseSync, Visitor } from "oxc-parser";
 import { bundleForBrowser } from "../../runtime/_tests_/fixtures/bundle";
 import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
 
@@ -89,25 +89,31 @@ function sourceRoot(owner: Package): string {
 
 const GENERATED = new Set(["node_modules", "dist"]);
 
-function sourceFiles(directory: string): string[] {
+function collectSources(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
 
     if (entry.isDirectory()) {
-      return GENERATED.has(entry.name) ? [] : sourceFiles(path);
+      return GENERATED.has(entry.name) ? [] : collectSources(path);
     }
 
     return /\.tsx?$/.test(entry.name) ? [path] : [];
   });
 }
 
-function ownerOf(file: string): Package | undefined {
-  return PACKAGES.find((owner) => {
-    const path = relative(sourceRoot(owner), file);
+const sources = ["packages", "apps", "scripts", "examples"].flatMap((dir) =>
+  collectSources(join(ROOT, dir)),
+);
 
-    return path !== ".." && !path.startsWith("../") && !path.startsWith("/");
-  });
+function inside(directory: string, file: string) {
+  return file.startsWith(`${directory}/`);
 }
+
+function sourceFiles(directory: string) {
+  return sources.filter((file) => inside(directory, file));
+}
+
+const isString = Schema.is(Schema.String);
 
 const fileImports = new Map<string, readonly string[]>();
 
@@ -118,47 +124,38 @@ function importsOf(file: string): readonly string[] {
     return cached;
   }
 
-  const source = ts.createSourceFile(
-    file,
-    readFileSync(file, "utf8"),
-    ts.ScriptTarget.Latest,
-    true,
-  );
+  const source = parseSync(file, readFileSync(file, "utf8"));
+
+  if (source.errors.length) {
+    throw new Error(`${relative(ROOT, file)}: ${source.errors[0]?.message}`);
+  }
 
   const imports: string[] = [];
 
-  const visit = (node: ts.Node): void => {
-    if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-      node.moduleSpecifier &&
-      ts.isStringLiteralLike(node.moduleSpecifier)
-    ) {
-      imports.push(node.moduleSpecifier.text);
-    } else if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments[0] &&
-      ts.isStringLiteralLike(node.arguments[0])
-    ) {
-      imports.push(node.arguments[0].text);
-    } else if (
-      ts.isImportTypeNode(node) &&
-      ts.isLiteralTypeNode(node.argument) &&
-      ts.isStringLiteralLike(node.argument.literal)
-    ) {
-      imports.push(node.argument.literal.text);
-    } else if (
-      ts.isExternalModuleReference(node) &&
-      node.expression &&
-      ts.isStringLiteralLike(node.expression)
-    ) {
-      imports.push(node.expression.text);
-    }
+  // Module records alone miss import types and TypeScript's import-equals syntax.
+  new Visitor({
+    ImportDeclaration: ({ source }) => imports.push(source.value),
+    ExportAllDeclaration: ({ source }) => imports.push(source.value),
+    ExportNamedDeclaration: ({ source }) => {
+      if (source) {
+        imports.push(source.value);
+      }
+    },
+    TSImportType: ({ source }) => imports.push(source.value),
+    TSExternalModuleReference: ({ expression }) => imports.push(expression.value),
+    ImportExpression: ({ source }) => {
+      if (source.type === "Literal" && isString(source.value)) {
+        imports.push(source.value);
+      } else if (source.type === "TemplateLiteral" && source.expressions.length === 0) {
+        const value = source.quasis[0]?.value.cooked;
 
-    ts.forEachChild(node, visit);
-  };
+        if (isString(value)) {
+          imports.push(value);
+        }
+      }
+    },
+  }).visit(source.program);
 
-  visit(source);
   fileImports.set(file, imports);
 
   return imports;
@@ -173,7 +170,7 @@ function resolveImport(file: string, specifier: string): string {
     `${path}.tsx`,
     join(path, "index.ts"),
     join(path, "index.tsx"),
-  ].find((candidate) => existsSync(candidate) && /\.tsx?$/.test(candidate));
+  ].find((candidate) => /\.tsx?$/.test(candidate) && existsSync(candidate));
 
   if (!target) {
     throw new Error(`${relative(ROOT, file)} has an unresolved import (${specifier}).`);
@@ -182,31 +179,36 @@ function resolveImport(file: string, specifier: string): string {
   return target;
 }
 
-/** The public distribution publishes under its npm name; private packages use the @loopy scope. */
-function workspaceName(owner: (typeof PACKAGES)[number]) {
-  return owner === "loopy" ? "@hatimcodes/loopy" : `@loopy/${owner}`;
+const workspaces = new Map(
+  PACKAGES.map((owner) => [owner === "loopy" ? "@hatimcodes/loopy" : `@loopy/${owner}`, owner]),
+);
+
+const BUILTIN = /^(?:node|bun):/;
+
+function packageName(specifier: string) {
+  const [scope = "", name = ""] = specifier.split("/");
+
+  return scope.startsWith("@") ? `${scope}/${name}` : scope;
 }
 
 function workspaceImport(specifier: string) {
-  const owner = PACKAGES.find((candidate) => {
-    const name = workspaceName(candidate);
-
-    return specifier === name || specifier.startsWith(`${name}/`);
-  });
+  const name = packageName(specifier);
+  const owner = workspaces.get(name);
 
   if (!owner) {
-    return undefined;
+    return;
   }
 
-  const name = workspaceName(owner);
+  const key = `.${specifier.slice(name.length)}`;
+  const exported = Object.hasOwn(manifest(packageRoot(owner)).exports ?? {}, key);
 
-  return { owner, key: specifier === name ? "." : `.${specifier.slice(name.length)}` };
+  return { owner, name, exported };
 }
 
 function runtimeLayer(file: string) {
-  return RUNTIME_LAYERS.find((candidate) =>
-    relative(sourceRoot("runtime"), file).startsWith(`${candidate}/`),
-  );
+  const path = relative(sourceRoot("runtime"), file);
+
+  return RUNTIME_LAYERS.find((candidate) => path.startsWith(`${candidate}/`));
 }
 
 function runtimeViolations(file: string, target: string): string[] {
@@ -241,27 +243,30 @@ test("every package and runtime layer directory has an import rule", () => {
   expect(directories(sourceRoot("runtime"))).toEqual([...RUNTIME_LAYERS].sort());
 });
 
-test("workspace source imports follow package ownership and explicit exports", () => {
+test("source imports follow package ownership, explicit exports and declared dependencies", () => {
   const violations: string[] = [];
 
   for (const owner of PACKAGES) {
     const config = manifest(packageRoot(owner));
+    const workspaceDeps = owner === "loopy" ? config.devDependencies : config.dependencies;
+    const root = sourceRoot(owner);
 
-    for (const file of sourceFiles(sourceRoot(owner))) {
+    for (const file of sourceFiles(root)) {
+      const name = relative(ROOT, file);
+      const layer = owner === "runtime" ? runtimeLayer(file) : undefined;
+
       for (const specifier of importsOf(file)) {
-        const name = relative(ROOT, file);
-
         if (specifier.startsWith(".")) {
           const target = resolveImport(file, specifier);
 
-          if (ownerOf(target) !== owner) {
+          if (!inside(root, target)) {
             violations.push(`${name} crosses a package through ${specifier}.`);
           }
 
           if (
             owner === "core" &&
-            !relative(sourceRoot(owner), file).startsWith("engine/") &&
-            relative(sourceRoot(owner), target).startsWith("engine/")
+            !relative(root, file).startsWith("engine/") &&
+            relative(root, target).startsWith("engine/")
           ) {
             violations.push(`${name} may not import the engine layer.`);
           }
@@ -278,6 +283,11 @@ test("workspace source imports follow package ownership and explicit exports", (
         if (!imported) {
           if (specifier.startsWith("@loopy/")) {
             violations.push(`${name} imports an unknown workspace alias (${specifier}).`);
+          } else if (
+            !BUILTIN.test(specifier) &&
+            config.dependencies?.[packageName(specifier)] === undefined
+          ) {
+            violations.push(`${name} imports undeclared ${packageName(specifier)}.`);
           }
 
           continue;
@@ -287,21 +297,15 @@ test("workspace source imports follow package ownership and explicit exports", (
           violations.push(`${name} may not import ${imported.owner} (${specifier}).`);
         }
 
-        const layer = owner === "runtime" ? runtimeLayer(file) : undefined;
-
         if (layer && !RUNTIME_PACKAGES[layer].includes(imported.owner)) {
           violations.push(`${name} in runtime ${layer} may not import ${imported.owner}.`);
         }
 
-        if (!Object.hasOwn(manifest(packageRoot(imported.owner)).exports ?? {}, imported.key)) {
+        if (!imported.exported) {
           violations.push(`${name} imports an undeclared export (${specifier}).`);
         }
 
-        if (
-          (owner === "loopy" ? config.devDependencies : config.dependencies)?.[
-            `@loopy/${imported.owner}`
-          ] !== "workspace:*"
-        ) {
+        if (workspaceDeps?.[imported.name] !== "workspace:*") {
           violations.push(`${name} needs a declared workspace dependency for ${specifier}.`);
         }
       }
@@ -311,22 +315,12 @@ test("workspace source imports follow package ownership and explicit exports", (
   expect(violations).toEqual([]);
 });
 
-function packageDirectoryOf(file: string): Package | undefined {
-  return PACKAGES.find((owner) => {
-    const path = relative(packageRoot(owner), file);
-
-    return path !== ".." && !path.startsWith("../") && !path.startsWith("/");
-  });
+function packageDirectoryOf(file: string) {
+  return PACKAGES.find((owner) => inside(packageRoot(owner), file));
 }
 
 function declares(config: ReturnType<typeof manifest>, name: string) {
   return (config.dependencies?.[name] ?? config.devDependencies?.[name]) !== undefined;
-}
-
-function inside(directory: string, file: string) {
-  const path = relative(directory, file);
-
-  return path !== ".." && !path.startsWith("../");
 }
 
 /**
@@ -338,9 +332,7 @@ function loadedFiles(roots: string[]) {
   const loaded = new Set<string>();
 
   const pending = roots.flatMap((root) =>
-    existsSync(root)
-      ? sourceFiles(root).filter((file) => !relative(root, file).split("/").includes("fixtures"))
-      : [],
+    sourceFiles(root).filter((file) => !relative(root, file).split("/").includes("fixtures")),
   );
 
   for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
@@ -392,46 +384,17 @@ test("package tests import only their own package and the packages below it", ()
         continue;
       }
 
-      const target = manifest(packageRoot(imported.owner));
-
       if (!allowed.includes(imported.owner)) {
         violations.push(`${name} may not import ${imported.owner} (${specifier}).`);
-      } else if (imported.owner !== owner && !declares(config, target.name)) {
+      } else if (imported.owner !== owner && !declares(config, imported.name)) {
         violations.push(`${name} needs a declared workspace dependency for ${specifier}.`);
       }
 
-      if (!Object.hasOwn(target.exports ?? {}, imported.key)) {
+      if (!imported.exported) {
         violations.push(`${name} imports an undeclared export (${specifier}).`);
       }
     }
   }
-
-  expect(violations).toEqual([]);
-});
-
-const BUILTIN = /^(?:node|bun):/;
-
-function packageName(specifier: string) {
-  const [scope = "", name = ""] = specifier.split("/");
-
-  return scope.startsWith("@") ? `${scope}/${name}` : scope;
-}
-
-test("package source declares every third-party import it uses", () => {
-  const violations = PACKAGES.flatMap((owner) => {
-    const config = manifest(packageRoot(owner));
-
-    return sourceFiles(sourceRoot(owner)).flatMap((file) =>
-      importsOf(file)
-        .filter(
-          (specifier) =>
-            !specifier.startsWith(".") && !BUILTIN.test(specifier) && !workspaceImport(specifier),
-        )
-        .map(packageName)
-        .filter((name) => config.dependencies?.[name] === undefined)
-        .map((name) => `${relative(ROOT, file)} imports undeclared ${name}.`),
-    );
-  });
 
   expect(violations).toEqual([]);
 });
@@ -503,11 +466,9 @@ test("apps use public workspace exports and dashboard uses only contract", () =>
         const imported = workspaceImport(specifier);
 
         if (imported) {
-          const target = manifest(packageRoot(imported.owner));
-
           if (
             imported.owner === "loopy" ||
-            !Object.hasOwn(target.exports ?? {}, imported.key) ||
+            !imported.exported ||
             (app === "dashboard" && imported.owner !== "contract")
           ) {
             violations.push(
@@ -515,8 +476,8 @@ test("apps use public workspace exports and dashboard uses only contract", () =>
             );
           }
 
-          if (config.dependencies?.[target.name] !== "workspace:*") {
-            violations.push(`${app} must declare ${target.name} as a workspace dependency.`);
+          if (config.dependencies?.[imported.name] !== "workspace:*") {
+            violations.push(`${app} must declare ${imported.name} as a workspace dependency.`);
           }
         } else if (
           specifier.startsWith(".") &&
@@ -547,15 +508,14 @@ test("app tests and development tools declare the workspace packages they import
           continue;
         }
 
-        const target = manifest(packageRoot(imported.owner));
         const name = relative(ROOT, file);
 
-        if (!Object.hasOwn(target.exports ?? {}, imported.key)) {
+        if (!imported.exported) {
           violations.push(`${name} imports an undeclared export (${specifier}).`);
         }
 
-        if (!declares(config, target.name)) {
-          violations.push(`${name} needs ${app} to declare ${target.name}.`);
+        if (!declares(config, imported.name)) {
+          violations.push(`${name} needs ${app} to declare ${imported.name}.`);
         }
       }
     }
@@ -565,14 +525,12 @@ test("app tests and development tools declare the workspace packages they import
 });
 
 test("relative imports omit extensions and index filenames and nothing uses an @/ alias", () => {
-  const violations = ["packages", "apps", "scripts", "examples"].flatMap((root) =>
-    sourceFiles(join(ROOT, root)).flatMap((file) =>
-      importsOf(file).flatMap((specifier) =>
-        specifier.startsWith("@/") ||
-        (specifier.startsWith(".") && /\.[jt]sx?$|(?:^|\/)index$/.test(specifier))
-          ? [`${relative(ROOT, file)} imports ${specifier}.`]
-          : [],
-      ),
+  const violations = sources.flatMap((file) =>
+    importsOf(file).flatMap((specifier) =>
+      specifier.startsWith("@/") ||
+      (specifier.startsWith(".") && /\.[jt]sx?$|(?:^|\/)index$/.test(specifier))
+        ? [`${relative(ROOT, file)} imports ${specifier}.`]
+        : [],
     ),
   );
 

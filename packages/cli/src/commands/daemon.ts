@@ -17,29 +17,7 @@ import { DASHBOARD_ASSETS, installedDaemonCommand } from "../entry";
 import { CliError, cliIO, cliSync } from "../errors";
 import { printJson, printLine, report } from "../output";
 
-export function portOption(description: string): {
-  readonly type: "integer";
-  readonly value: "port";
-  readonly min: 0;
-  readonly max: 65535;
-  readonly description: string;
-};
-export function portOption(
-  description: string,
-  defaultValue: number,
-): {
-  readonly type: "integer";
-  readonly value: "port";
-  readonly min: 0;
-  readonly max: 65535;
-  readonly default: number;
-  readonly description: string;
-};
-export function portOption(description: string, defaultValue?: number) {
-  const base = { type: "integer", value: "port", min: 0, max: 65535, description } as const;
-
-  return defaultValue === undefined ? base : { ...base, default: defaultValue };
-}
+export const PORT_OPTION = { type: "integer", value: "port", min: 0, max: 65535 } as const;
 
 export const DAEMON_OPTIONS = {
   concurrency: {
@@ -49,7 +27,11 @@ export const DAEMON_OPTIONS = {
     default: 4,
     description: "Runs executed at the same time.",
   },
-  port: portOption("Dashboard and API port; 0 picks a free port.", DEFAULT_PORT),
+  port: {
+    ...PORT_OPTION,
+    default: DEFAULT_PORT,
+    description: "Dashboard and API port. Use 0 to pick a free port.",
+  },
   "lease-ms": {
     type: "integer",
     value: "ms",
@@ -70,46 +52,41 @@ export const runForeground = Effect.fn(function* (
   options: ForegroundOptions,
   onStarted: (url: string) => void,
 ) {
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      const terminated = yield* Deferred.make<void>();
+  const terminated = yield* Deferred.make<void>();
 
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const terminate = () => Deferred.doneUnsafe(terminated, Effect.void);
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const terminate = () => Deferred.doneUnsafe(terminated, Effect.void);
 
-          for (const signal of TERMINATION_SIGNALS) {
-            process.once(signal, terminate);
-          }
+      for (const signal of TERMINATION_SIGNALS) {
+        process.once(signal, terminate);
+      }
 
-          return terminate;
-        }),
-        (terminate) =>
-          Effect.sync(() => {
-            for (const signal of TERMINATION_SIGNALS) {
-              process.removeListener(signal, terminate);
-            }
-          }),
-      );
-
-      const version = yield* cliVersion;
-
-      yield* Effect.raceFirst(
-        runLocalDaemon(
-          {
-            ...options,
-            version,
-            assets: DASHBOARD_ASSETS,
-            onError: (cause, run) =>
-              report(`${run ? `Run ${run.id}: ` : ""}${Cause.pretty(cause)}`),
-          },
-          onStarted,
-        ),
-        Deferred.await(terminated),
-      );
+      return terminate;
     }),
+    (terminate) =>
+      Effect.sync(() => {
+        for (const signal of TERMINATION_SIGNALS) {
+          process.removeListener(signal, terminate);
+        }
+      }),
   );
-});
+
+  const version = yield* cliVersion;
+
+  yield* Effect.raceFirst(
+    runLocalDaemon(
+      {
+        ...options,
+        version,
+        assets: DASHBOARD_ASSETS,
+        onError: (cause, run) => report(`${run ? `Run ${run.id}: ` : ""}${Cause.pretty(cause)}`),
+      },
+      onStarted,
+    ),
+    Deferred.await(terminated),
+  );
+}, Effect.scoped);
 
 export const daemonRun = defineCommand({
   path: ["daemon", "run"],

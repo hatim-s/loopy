@@ -4,13 +4,16 @@ import {
   attemptLogSchema,
   EXECUTION_MODES,
   EXECUTOR_OPERATIONS,
-  type ExecutorError,
+  ExecutorError,
   errorMessage,
   executionKeySchema,
   executionSpecSchema,
   positiveInt,
 } from "@loopy/core";
 import { Schema } from "effect";
+
+export const executionError = (cause: unknown) =>
+  new ExecutorError({ operation: "execute", cause });
 
 const workerOptionsSchema = Schema.Struct({
   home: Schema.String,
@@ -23,7 +26,7 @@ const workerOptionsSchema = Schema.Struct({
 export type WorkerOptions = typeof workerOptionsSchema.Type;
 
 /** The daemon sends resolved artifacts and credentials over a private channel. */
-export const workerRequestSchema = Schema.Struct({
+const workerRequestSchema = Schema.Struct({
   options: workerOptionsSchema,
   key: executionKeySchema,
   attempt: positiveInt,

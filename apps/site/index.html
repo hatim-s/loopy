@@ -12,7 +12,53 @@
     />
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <main class="cover" aria-labelledby="title">
+      <canvas class="pond" aria-hidden="true"></canvas>
+      <header class="bar">
+        <div class="wordmark">
+          <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <path
+              id="loop-mark"
+              d="M20 20c-4.5-7-8-10-11.5-10C5.5 10 3 12.7 3 16.5v7C3 27.3 5.5 30 8.5 30 12 30 15.5 27 20 20Zm0 0c4.5 7 8 10 11.5 10 3 0 5.5-2.7 5.5-6.5v-7C37 12.7 34.5 10 31.5 10 28 10 24.5 13 20 20Z"
+              stroke="currentColor"
+              stroke-width="3.5"
+              stroke-linejoin="round"
+            />
+          </svg>
+          loopy
+        </div>
+        <nav aria-label="Site">
+          <a href="https://github.com/hatim-s/loopy">GitHub</a>
+        </nav>
+      </header>
+      <div class="words">
+        <h1 id="title">Work that keeps going.</h1>
+        <p class="sub">
+          Loopy runs code on your machine and keeps logs for you whenever you come back.
+        </p>
+        <button class="access" type="button">
+          <span id="command">bun add -g @hatimcodes/loopy</span>
+          <span class="copy" aria-live="polite">
+            <span class="todo">Copy</span>
+            <span class="done">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 8.5 6.4 11.6 13 4.6" />
+              </svg>
+              Copied
+            </span>
+          </span>
+        </button>
+      </div>
+      <footer class="bar colophon">
+        <span class="seal">
+          <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <use href="#loop-mark" />
+          </svg>
+        </span>
+        A runtime for your scripts
+        <span class="licence">Apache-2.0</span>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -1,3 +1,4 @@
+import { type ScheduleSummary, scheduleView } from "@loopy/contract";
 import {
   errorMessage,
   nextFire,
@@ -8,6 +9,7 @@ import {
   type Store,
 } from "@loopy/core";
 import type { SqlContext, SqlWrite } from "./context";
+import type { SqlValue } from "./driver";
 import { emit } from "./events";
 import { StoredDataError, StoreRejectedError } from "./operation";
 import { rowToSchedule, type ScheduleRow } from "./rows";
@@ -16,15 +18,20 @@ import { utc } from "./timestamps";
 
 type ScheduleKey = Pick<Schedule, "workspace" | "slug">;
 
+const SCHEDULE_COLUMNS =
+  "s.workspace,s.slug,s.cron,s.tz,s.input_json,s.enabled,s.last_fire_key,s.next_fire_at,s.version";
+
 // Failures recorded for an older version describe a schedule that has since been saved again.
 const CURRENT_FAILURE = "f.workspace=s.workspace AND f.slug=s.slug AND f.version=s.version";
 
-function readSchedule(ctx: SqlContext, { workspace, slug }: ScheduleKey) {
-  return (
-    ctx.db
-      .query<ScheduleRow, [string, string]>("SELECT * FROM schedules WHERE workspace=? AND slug=?")
-      .get(workspace, slug) ?? undefined
-  );
+type ScheduleSettings = Omit<ScheduleRow, "definition_source" | "input_json">;
+
+function readSettings(ctx: SqlContext, { workspace, slug }: ScheduleKey) {
+  return ctx.db
+    .query<ScheduleSettings>(
+      "SELECT workspace,slug,cron,tz,enabled,last_fire_key,next_fire_at,version FROM schedules WHERE workspace=? AND slug=?",
+    )
+    .get(workspace, slug);
 }
 
 function readFailure(ctx: SqlContext, row: ScheduleRow) {
@@ -43,20 +50,60 @@ function emitSchedule(
   row: ScheduleRow,
   kind: "saved" | "fired" | "skipped" | "failed",
   failure: { error: string; retryAt: string | null } | null = null,
-): void {
-  emit(write, {
-    entity: "schedule",
-    kind,
-    runId: null,
-    record: { ...rowToSchedule(row), failure },
-  });
+) {
+  const schedule = rowToSchedule(row);
+  emit(write, { entity: "schedule", kind, runId: null, record: { ...schedule, failure } });
+
+  return schedule;
 }
 
 export function readSchedules(ctx: SqlContext): Schedule[] {
   return ctx.db
-    .query<ScheduleRow, []>("SELECT * FROM schedules ORDER BY rowid")
+    .query<Omit<ScheduleRow, "definition_source">, []>(
+      `SELECT ${SCHEDULE_COLUMNS} FROM schedules s ORDER BY s.rowid`,
+    )
     .all()
     .map(rowToSchedule);
+}
+
+export function readScheduleViews(ctx: SqlContext, workspace?: string) {
+  type Row = Omit<ScheduleRow, "definition_source"> & {
+    error: string | null;
+    retryAt: string | null;
+  };
+
+  const scoped = workspace !== undefined;
+
+  return ctx.db
+    .query<Row, SqlValue[]>(
+      `SELECT ${SCHEDULE_COLUMNS},f.error,f.retry_at AS retryAt FROM schedules s
+       LEFT JOIN schedule_failures f ON ${CURRENT_FAILURE}
+       ${scoped ? "WHERE s.workspace=?" : ""} ORDER BY s.rowid`,
+    )
+    .all(...(scoped ? [workspace] : []))
+    .map((row) =>
+      scheduleView(
+        rowToSchedule(row),
+        row.error === null ? null : { error: row.error, retryAt: row.retryAt },
+      ),
+    );
+}
+
+export function readScheduleSummaries(ctx: SqlContext, workspace: string) {
+  type Row = Omit<ScheduleSummary, "enabled"> & { enabled: number };
+
+  return ctx.db
+    .query<Row, [string]>(
+      "SELECT slug,cron,tz,enabled,next_fire_at AS nextFireAt FROM schedules WHERE workspace=? ORDER BY rowid",
+    )
+    .all(workspace)
+    .map((row) => ({ ...row, enabled: Boolean(row.enabled) }));
+}
+
+export function hasSchedule(ctx: SqlContext, workspace: string, slug: string) {
+  return Boolean(
+    ctx.db.query("SELECT 1 FROM schedules WHERE workspace=? AND slug=?").get(workspace, slug),
+  );
 }
 
 export function readDueSchedules(ctx: SqlContext, now: string, limit: number): ScheduledWork[] {
@@ -131,25 +178,17 @@ export function putSchedule(
     throw new StoredDataError("Schedule was not saved. Restore storage.");
   }
 
-  emitSchedule(write, row, "saved");
-
-  return rowToSchedule(row);
+  return emitSchedule(write, row, "saved");
 }
 
 export function setScheduleEnabled(
   write: SqlWrite,
   { workspace, slug, enabled, nextFireAt }: Parameters<Store["setScheduleEnabled"]>[0],
 ): Schedule {
-  const current = readSchedule(write, { workspace, slug });
+  const current =
+    enabled && nextFireAt === undefined ? readSettings(write, { workspace, slug }) : null;
 
-  if (!current) {
-    throw new StoreRejectedError(
-      `Schedule '${slug}' does not exist. Save the schedule before toggling it.`,
-    );
-  }
-
-  const deadline =
-    nextFireAt === undefined && enabled ? nextEnabledFire(current, write.now) : nextFireAt;
+  const deadline = current ? nextEnabledFire(current, write.now) : nextFireAt;
 
   const row = write.db
     .query<ScheduleRow, [number, string | null, string, string]>(
@@ -159,15 +198,15 @@ export function setScheduleEnabled(
     .get(Number(enabled), deadline === undefined ? null : utc(deadline), workspace, slug);
 
   if (!row) {
-    throw new StoredDataError("Schedule disappeared before commit. Restore storage.");
+    throw new StoreRejectedError(
+      `Schedule '${slug}' does not exist. Save the schedule before toggling it.`,
+    );
   }
 
-  emitSchedule(write, row, "saved");
-
-  return rowToSchedule(row);
+  return emitSchedule(write, row, "saved");
 }
 
-function nextEnabledFire(schedule: ScheduleRow, now: number): string {
+function nextEnabledFire(schedule: ScheduleSettings, now: number): string {
   const prefix = `${schedule.slug}@`;
 
   const lastFire = schedule.last_fire_key?.startsWith(prefix)
@@ -184,7 +223,11 @@ function nextEnabledFire(schedule: ScheduleRow, now: number): string {
 }
 
 export function deleteSchedule(write: SqlWrite, key: ScheduleKey): void {
-  const row = readSchedule(write, key);
+  const row = write.db
+    .query<Pick<ScheduleRow, "version">>(
+      "DELETE FROM schedules WHERE workspace=? AND slug=? RETURNING version",
+    )
+    .get(key.workspace, key.slug);
 
   if (!row) {
     return;
@@ -202,18 +245,12 @@ export function deleteSchedule(write: SqlWrite, key: ScheduleKey): void {
     .query("DELETE FROM schedule_failures WHERE workspace=? AND slug=?")
     .run(key.workspace, key.slug);
 
-  write.db.query("DELETE FROM schedules WHERE workspace=? AND slug=?").run(key.workspace, key.slug);
-  emit(write, {
-    entity: "schedule",
-    kind: "deleted",
-    runId: null,
-    record: { workspace: row.workspace, slug: row.slug },
-  });
+  emit(write, { entity: "schedule", kind: "deleted", runId: null, record: key });
 }
 
 type ObservedSlot = Parameters<Store["skipSchedule"]>[0]["schedule"];
 
-function matchesSlot(row: ScheduleRow, schedule: ObservedSlot): boolean {
+function matchesSlot(row: ScheduleSettings, schedule: ObservedSlot): boolean {
   return (
     row.version === schedule.version &&
     row.enabled === 1 &&
@@ -228,7 +265,7 @@ function advanceSchedule(
   next: string,
   run?: RunRecord,
 ): "fired" | "skipped" | "stale" {
-  const current = readSchedule(write, schedule);
+  const current = readSettings(write, schedule);
 
   if (!current) {
     throw new StoreRejectedError(
@@ -288,26 +325,18 @@ export function failSchedule(
   { schedule, error, retryAt }: Parameters<Store["failSchedule"]>[0],
 ): boolean {
   const { workspace, slug } = schedule;
-  const current = readSchedule(write, schedule);
+  const slot = "workspace=? AND slug=? AND enabled=1 AND version=? AND next_fire_at=?";
 
-  if (!current || !matchesSlot(current, schedule)) {
+  const row = write.db
+    .query<ScheduleRow>(
+      retryAt === null
+        ? `UPDATE schedules SET enabled=0,version=version+1 WHERE ${slot} RETURNING *`
+        : `SELECT * FROM schedules WHERE ${slot}`,
+    )
+    .get(workspace, slug, schedule.version, utc(schedule.nextFireAt));
+
+  if (!row) {
     return false;
-  }
-
-  let row = current;
-
-  if (retryAt === null) {
-    const disabled = write.db
-      .query<ScheduleRow, [string, string]>(
-        `UPDATE schedules SET enabled=0,version=version+1 WHERE workspace=? AND slug=? RETURNING *`,
-      )
-      .get(workspace, slug);
-
-    if (!disabled) {
-      throw new StoredDataError("Schedule disappeared before commit. Restore storage.");
-    }
-
-    row = disabled;
   }
 
   const normalizedRetryAt = retryAt === null ? null : utc(retryAt);

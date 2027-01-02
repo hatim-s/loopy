@@ -1,32 +1,26 @@
-import { basename } from "node:path";
+import { basename, dirname } from "node:path";
 import type { PutLoopyBody, SourceArtifact } from "@loopy/contract";
-import { carriesBundle, type Graph, graphBundles, revision, sha256Hex } from "@loopy/core";
+import { carriesBundle, type Graph, graphBundles, graphRevision, sha256Hex } from "@loopy/core";
 import { loopy } from "@loopy/sdk";
 
 const STAND_IN_BUNDLE = new TextEncoder().encode("export default () => null;\n");
 
-export async function compiledBody(
+const standInHash = sha256Hex(STAND_IN_BUNDLE);
+
+type Options = Partial<
+  Graph["meta"] & Pick<Graph, "input"> & Pick<PutLoopyBody["source"], "workspace">
+>;
+
+export function compiledBody(
   name: string,
   path: string,
-  meta: Partial<PutLoopyBody["graph"]["meta"]> &
-    Partial<PutLoopyBody["source"]> &
-    Partial<Pick<PutLoopyBody["graph"], "input">> = {},
+  { input = {}, workspace = dirname(path), ...meta }: Options = {},
 ): Promise<PutLoopyBody> {
   const graph = loopy(name, { input: {}, run: () => null });
-  graph.input = meta.input ?? {};
+  graph.input = input;
+  graph.meta = { ...graph.meta, ...meta };
 
-  graph.meta = {
-    description: meta.description ?? null,
-    schedule: meta.schedule ?? null,
-    secrets: meta.secrets ?? [],
-    mode: meta.mode ?? "sandbox",
-    scope: meta.scope ?? "project",
-  };
-
-  return builtBody(graph, {
-    path,
-    workspace: meta.workspace ?? path.slice(0, path.lastIndexOf("/")),
-  });
+  return builtBody(graph, { path, workspace });
 }
 
 /**
@@ -39,20 +33,21 @@ export async function builtBody(
   source: PutLoopyBody["source"],
   content?: string,
 ): Promise<PutLoopyBody> {
-  withBundles(graph, await sha256Hex(STAND_IN_BUNDLE));
-  const hash = await revision(graph);
+  withBundles(graph, await standInHash);
+  const bundles = graphBundles(graph);
+  const { revision } = await graphRevision(graph, bundles);
 
   return {
     graph,
-    revision: hash,
-    bundles: graphBundles(graph).map((bundle) => ({ ...bundle, bytes: STAND_IN_BUNDLE })),
+    revision,
+    bundles: bundles.map((bundle) => ({ ...bundle, bytes: STAND_IN_BUNDLE.slice() })),
     replace: false,
     source,
     ...(content !== undefined && {
       sourceArtifact: {
         version: 1,
         status: "available",
-        revision: hash,
+        revision,
         files: [{ id: "file-0", path: basename(source.path), content }],
         ranges: [],
       } satisfies SourceArtifact,

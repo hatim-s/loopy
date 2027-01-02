@@ -31,7 +31,7 @@ function invalidSecretValue(name: string): Error {
   );
 }
 
-export function checkSecretEntry(name: string, value: string) {
+export function checkSecretEntry(name: string, value: unknown): asserts value is string {
   validateSecretName(name);
 
   if (!validSecretValue(value)) {
@@ -61,12 +61,7 @@ function secretValues(entries: ReturnType<typeof jsonObject>) {
   const values: Record<string, string> = {};
 
   for (const [name, value] of Object.entries(entries)) {
-    validateSecretName(name);
-
-    if (!validSecretValue(value)) {
-      throw invalidSecretValue(name);
-    }
-
+    checkSecretEntry(name, value);
     setOwnProperty(values, name, value);
   }
 

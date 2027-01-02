@@ -7,6 +7,7 @@ import {
   type Json,
   MAX_OUTPUT_BYTES,
   parseFieldText,
+  recordField,
   recordFields,
 } from "../src";
 
@@ -63,6 +64,10 @@ test("a trailing ? marks a record field optional and drops from its key", () => 
     { key: "name", optional: false, kind: "string" },
     { key: "count", optional: true, kind: "number" },
   ]);
+  expect(recordField({ "count?": "string", count: "number" }, "count")).toBe("string");
+  expect(recordField({ count: "number", "count?": "string" }, "count")).toBe("number");
+  expect(recordField({ "count??": "number" }, "count?")).toBe("number");
+  expect(recordField({ "count?": "string" }, "count?")).toBeUndefined();
 });
 
 test("JSON text decodes with the HTTP body rule: any nesting, finite numbers only", () => {
@@ -70,5 +75,6 @@ test("JSON text decodes with the HTTP body rule: any nesting, finite numbers onl
 
   expect(JSON.stringify(decodeJsonText(deep))).toBe(deep);
   expect(() => decodeJsonText("1e400")).toThrow();
+  expect(() => decodeJsonText('{"nested":[{"n":1e400}]}')).toThrow();
   expect(() => decodeJsonText("{")).toThrow();
 });

@@ -1,3 +1,4 @@
+import { constDeclarator, isReassigned, resolveVariable, staticMemberName } from "./scope.mjs";
 export function unwrapArrayExpression(node) {
   while (node.type === "ParenthesizedExpression" || node.type === "ChainExpression" || node.type === "TSAsExpression" || node.type === "TSTypeAssertion" || node.type === "TSNonNullExpression" || node.type === "TSSatisfiesExpression") {
     node = node.expression;
@@ -6,29 +7,12 @@ export function unwrapArrayExpression(node) {
 }
 export function resolveArrayBinding(sourceCode, node) {
   node = unwrapArrayExpression(node);
-  if (node.type !== "Identifier")
-    return null;
-  let scope = sourceCode.getScope(node);
-  while (scope !== null) {
-    const variable = scope.set.get(node.name);
-    if (variable !== undefined)
-      return variable;
-    scope = scope.upper;
-  }
-  return null;
+  return node.type === "Identifier" ? resolveVariable(sourceCode, node) : null;
 }
 export function arrayMethodTarget(node) {
   node = unwrapArrayExpression(node);
-  if (node.type !== "MemberExpression")
-    return null;
-  const property = node.property;
-  if (!node.computed && property.type === "Identifier") {
-    return { name: property.name, object: node.object };
-  }
-  if (node.computed && property.type === "Literal" && typeof property.value === "string") {
-    return { name: property.value, object: node.object };
-  }
-  return null;
+  const name = staticMemberName(node);
+  return name === null ? null : { name, object: node.object };
 }
 function isArrayAnnotation(type) {
   if (type.type === "TSArrayType" || type.type === "TSTupleType")
@@ -54,17 +38,12 @@ export function isKnownArrayExpression(sourceCode, node, visited = new Set) {
   if (variable === null || visited.has(variable))
     return false;
   visited.add(variable);
-  if (variable.references.some((reference) => reference.isWrite() && !reference.init))
-    return false;
   for (const identifier of variable.identifiers) {
     const annotation = identifier.typeAnnotation?.typeAnnotation;
-    if (annotation !== undefined)
-      return isArrayAnnotation(annotation);
-  }
-  for (const definition of variable.defs) {
-    if (definition.type === "Variable" && definition.node.type === "VariableDeclarator" && definition.node.id.type === "Identifier" && definition.node.init !== null && definition.node.parent.type === "VariableDeclaration" && definition.node.parent.kind === "const") {
-      return isKnownArrayExpression(sourceCode, definition.node.init, visited);
+    if (annotation) {
+      return !isReassigned(variable) && isArrayAnnotation(annotation);
     }
   }
-  return false;
+  const declarator = constDeclarator(variable);
+  return declarator?.id.type === "Identifier" && isKnownArrayExpression(sourceCode, declarator.init, visited);
 }

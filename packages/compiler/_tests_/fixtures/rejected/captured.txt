@@ -1,3 +1,0 @@
-import {loopy, log, wait, code} from "@hatimcodes/loopy";
-let count=0;
-export default loopy("invalid", {input:{}, run: () => count});

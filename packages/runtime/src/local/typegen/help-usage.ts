@@ -7,9 +7,8 @@ const SECTION_HEADING = /^(?:[A-Za-z][\w /-]*:|[A-Z][A-Z /-]*)\s*$/;
 const POSITIONAL_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 export function section(lines: string[], title: string): string[] {
-  const start = lines.findIndex(
-    (line) => line.trim().replace(/:$/, "").toLowerCase() === title.toLowerCase(),
-  );
+  const heading = title.toLowerCase();
+  const start = lines.findIndex((line) => line.trim().replace(/:$/, "").toLowerCase() === heading);
 
   if (start < 0) {
     return [];
@@ -36,28 +35,7 @@ export function parsePositionalToken(token: string): PositionalDefinition | unde
     return undefined;
   }
 
-  let positional: PositionalDefinition = { name: rawName.toLowerCase(), optional };
-
-  if (variadic) {
-    positional = { ...positional, variadic: true };
-  }
-
-  return positional;
-}
-
-type PositionalCandidates = { tokens: string[][]; fromSection: boolean };
-
-function positionalCandidates(lines: string[]): PositionalCandidates {
-  const argumentsSection = section(lines, "Arguments");
-
-  if (argumentsSection.length) {
-    return {
-      tokens: argumentsSection.map((line) => [line.trim().split(/\s{2,}/)[0] ?? ""]),
-      fromSection: true,
-    };
-  }
-
-  return { tokens: usageLines(lines).map(usageTokens), fromSection: false };
+  return { name: rawName.toLowerCase(), optional, ...(variadic && { variadic: true }) };
 }
 
 export function usageLines(lines: string[]): string[] {
@@ -74,42 +52,44 @@ export function usageLines(lines: string[]): string[] {
 
 export function usageTokens(line: string): string[] {
   const tokens: string[] = [];
+  let previous = 0;
+  let depth = 0;
 
   for (const match of line.matchAll(/\[?<[^>]+>(?:\.\.\.)?\]?|\[[A-Za-z][\w-]*(?:\.\.\.)?\]/g)) {
-    const prefix = line.slice(0, match.index);
+    // Include the last token's brackets once, even when it was a flag value.
+    const prefix = line.slice(previous, match.index);
+    previous = match.index;
+    depth += (prefix.match(/\[/g)?.length ?? 0) - (prefix.match(/\]/g)?.length ?? 0);
 
     if (/(?:^|[\s[])-{1,2}[\w-]+[ =]*$/.test(prefix)) {
       continue;
     }
 
-    const depth = (prefix.match(/\[/g)?.length ?? 0) - (prefix.match(/\]/g)?.length ?? 0);
     tokens.push(depth > 0 && !match[0].startsWith("[") ? `[${match[0]}]` : match[0]);
   }
 
   return tokens;
 }
 
-export function parsePositionals(lines: string[]): PositionalDefinition[] {
-  const { tokens, fromSection } = positionalCandidates(lines);
-  const result: PositionalDefinition[] = [];
-  const seen = new Set<string>();
+export function parsePositionals(lines: string[], usage: string[]): PositionalDefinition[] {
+  const args = section(lines, "Arguments");
+  const result = new Map<string, PositionalDefinition>();
 
-  for (const line of tokens) {
-    if (!fromSection && result.length) {
-      break;
-    }
+  for (const line of args.length ? args : usage) {
+    const tokens = args.length ? [line.trim().split(/\s{2,}/, 1)[0] ?? ""] : usageTokens(line);
 
-    for (const token of line) {
+    for (const token of tokens) {
       const positional = parsePositionalToken(token);
 
-      if (!positional || seen.has(positional.name)) {
-        continue;
+      if (positional && !result.has(positional.name)) {
+        result.set(positional.name, positional);
       }
+    }
 
-      seen.add(positional.name);
-      result.push(positional);
+    if (!args.length && result.size) {
+      break;
     }
   }
 
-  return result;
+  return [...result.values()];
 }

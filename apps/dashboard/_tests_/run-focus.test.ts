@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { graphView } from "@loopy/contract";
 import { code, loopy, map } from "@loopy/sdk";
-import { graphModel } from "../src/lib/graph";
+import { graphDefinition } from "../src/lib/graph";
 import { focusOf, openItemTarget, scopeOf } from "../src/lib/run-focus";
 
 const text = { kind: "value", type: "string" } as const;
@@ -33,7 +33,7 @@ const NESTED = graphView(
   }),
 );
 
-const definition = graphModel(NESTED, null);
+const definition = graphDefinition(NESTED);
 
 function id(label: string) {
   const node = definition.nodes.find((entry) => entry.node.label === label);
@@ -45,7 +45,7 @@ function id(label: string) {
   return node.id;
 }
 
-const [outer, inner] = definition.nodes.find((node) => node.id === id("work"))?.maps ?? [];
+const [outer, inner] = definition.byId.get(id("work"))?.maps ?? [];
 
 if (outer === undefined || inner === undefined) {
   throw new Error("The work node must sit inside two maps.");
@@ -93,15 +93,15 @@ test("opening an item from a map moves to its first node; from inside, the node 
     throw new Error("Each selection must sit in a map.");
   }
 
-  expect(openItemTarget(fromMap, NESTED, 3)).toEqual({
+  expect(openItemTarget(fromMap, definition, 3)).toEqual({
     item: [{ nodeId: outer, index: 3 }],
     node: id("expand"),
   });
-  expect(openItemTarget(fromInside, NESTED, 4)).toEqual({
+  expect(openItemTarget(fromInside, definition, 4)).toEqual({
     item: [
       { nodeId: outer, index: 1 },
       { nodeId: inner, index: 4 },
     ],
   });
-  expect(openItemTarget(unreachable, NESTED, 0)).toBeNull();
+  expect(openItemTarget(unreachable, definition, 0)).toBeNull();
 });

@@ -1,3 +1,24 @@
+const functionBoundaryTypes = new Set([
+  "ArrowFunctionExpression",
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "TSDeclareFunction",
+  "TSEmptyBodyFunctionExpression"
+]);
+
+export function isFunctionDefinition(node) {
+  return functionBoundaryTypes.has(node.type);
+}
+
+export function enclosingFunction(node) {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (isFunctionDefinition(parent)) {
+      return parent;
+    }
+  }
+  return null;
+}
+
 export function containsUnknownType(type) {
   if (type.type === "TSUnknownKeyword")
     return true;
@@ -32,4 +53,19 @@ export function functionParameterBindingName(parameter, sourceCode) {
   const sourceText = sourceCode.getText(parameter);
   const annotationStart = parameter.typeAnnotation?.range[0];
   return annotationStart === undefined ? sourceText : sourceText.slice(0, annotationStart - parameter.range[0]).trimEnd();
+}
+
+export function functionVisitors(check) {
+  return {
+    ArrowFunctionExpression: check,
+    FunctionDeclaration: check,
+    FunctionExpression: check,
+    TSCallSignatureDeclaration: check,
+    TSConstructSignatureDeclaration: check,
+    TSConstructorType: check,
+    TSDeclareFunction: check,
+    TSEmptyBodyFunctionExpression: check,
+    TSFunctionType: check,
+    TSMethodSignature: check
+  };
 }

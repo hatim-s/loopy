@@ -1,4 +1,4 @@
-import { errorMessage, graphBundles, revision, sha256Hex, validateGraph } from "@loopy/core";
+import { errorMessage, graphBundles, graphRevision, sha256Hex, validateGraph } from "@loopy/core";
 import { Data, Effect } from "effect";
 import type { PutLoopyBody } from "./compiled-loopy";
 import { unavailableSource } from "./source-artifact";
@@ -52,23 +52,29 @@ export const validateCompiled = Effect.fn("contract.validateCompiled")(function*
     return yield* invalidBundles;
   }
 
-  if (
-    (yield* Effect.tryPromise({
-      try: () => revision(body.graph),
-      catch: (cause) => new CompiledHashError({ cause }),
-    })) !== body.revision
-  ) {
+  const { revision, graphJson } = yield* Effect.tryPromise({
+    try: () => graphRevision(body.graph, expected),
+    catch: (cause) => new CompiledHashError({ cause }),
+  });
+
+  if (revision !== body.revision) {
     return yield* new CompiledValidationError({
       code: "revision_mismatch",
       message: "The graph revision does not match its contents.",
     });
   }
 
+  const hashes = new Map<Uint8Array, string>();
+
   for (const value of body.bundles) {
-    const hash = yield* Effect.tryPromise({
-      try: () => sha256Hex(value.bytes),
-      catch: (cause) => new CompiledHashError({ cause }),
-    });
+    const hash =
+      hashes.get(value.bytes) ??
+      (yield* Effect.tryPromise({
+        try: () => sha256Hex(value.bytes),
+        catch: (cause) => new CompiledHashError({ cause }),
+      }));
+
+    hashes.set(value.bytes, hash);
 
     if (hash !== value.bundleHash) {
       return yield* new CompiledValidationError({
@@ -93,5 +99,5 @@ export const validateCompiled = Effect.fn("contract.validateCompiled")(function*
     });
   }
 
-  return { bundles: body.bundles, sourceArtifact };
+  return { bundles: body.bundles, sourceArtifact, graphJson };
 });

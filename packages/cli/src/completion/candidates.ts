@@ -1,38 +1,16 @@
 import type { LoopyView } from "@loopy/contract";
-import { type RecordField, type RecordSpec, recordFields } from "@loopy/core";
+import { type RecordSpec, recordField, recordFields } from "@loopy/core";
 import type { Command, Options } from "../command";
 import { GLOBAL_OPTIONS } from "../context";
-import type { InlineStyle } from "./normalize";
+import type { ValueWord } from "./normalize";
 import { COMPLETION_SHELLS, type CompletionCandidate } from "./scripts";
 
 function isShortOptionPrefix(prefix: string): boolean {
   return prefix.startsWith("-") && !prefix.startsWith("--");
 }
 
-function filterPrefix(
-  candidates: readonly CompletionCandidate[],
-  prefix: string,
-): CompletionCandidate[] {
-  return prefix
-    ? candidates.filter((candidate) => candidate.value.startsWith(prefix))
-    : [...candidates];
-}
-
-function formatInlineValue(value: string, style: InlineStyle, optionPrefix?: string): string {
-  switch (style) {
-    case "full": {
-      return `${optionPrefix ?? ""}=${value}`;
-    }
-
-    case "on-equals": {
-      return `=${value}`;
-    }
-
-    case "after-equals":
-    case "plain": {
-      return value;
-    }
-  }
+function filterPrefix(candidates: CompletionCandidate[], prefix: string): CompletionCandidate[] {
+  return prefix ? candidates.filter((candidate) => candidate.value.startsWith(prefix)) : candidates;
 }
 
 export function topLevelCandidates(
@@ -79,14 +57,9 @@ export function shellChoiceCandidates(prefix: string): CompletionCandidate[] {
   return filterPrefix(candidates, prefix);
 }
 
-export function choiceCandidates(
-  choices: readonly string[],
-  prefix: string,
-  style: InlineStyle,
-  optionPrefix?: string,
-): CompletionCandidate[] {
+export function choiceCandidates(choices: readonly string[], { prefix, wordPrefix }: ValueWord) {
   return choices.flatMap((choice) =>
-    choice.startsWith(prefix) ? [{ value: formatInlineValue(choice, style, optionPrefix) }] : [],
+    choice.startsWith(prefix) ? [{ value: `${wordPrefix}${choice}` }] : [],
   );
 }
 
@@ -118,20 +91,6 @@ export function optionCandidates(
   return filterPrefix(candidates, prefix);
 }
 
-function fieldDescription(field: RecordField): string {
-  return `${field.optional ? "optional" : "required"} ${field.kind}`;
-}
-
-function sortFields(fields: readonly RecordField[]): RecordField[] {
-  return [...fields].sort((left, right) => {
-    if (left.optional !== right.optional) {
-      return left.optional ? 1 : -1;
-    }
-
-    return left.key.localeCompare(right.key);
-  });
-}
-
 export function slugCandidates(
   loopies: readonly Pick<LoopyView, "slug" | "description">[],
   prefix: string,
@@ -139,16 +98,14 @@ export function slugCandidates(
   const seen = new Map<string, string | undefined>();
 
   for (const entry of loopies) {
-    if (!seen.has(entry.slug)) {
+    if (entry.slug.startsWith(prefix) && !seen.has(entry.slug)) {
       seen.set(entry.slug, entry.description ?? undefined);
     }
   }
 
-  const candidates = [...seen.entries()]
+  return [...seen.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([value, description]) => ({ value, description }));
-
-  return filterPrefix(candidates, prefix);
 }
 
 export function hasJsonInput(options: Pick<ReadonlySet<string>, "has">): boolean {
@@ -157,91 +114,65 @@ export function hasJsonInput(options: Pick<ReadonlySet<string>, "has">): boolean
 
 const INPUT_SOURCE_OPTIONS: readonly string[] = ["input-json", "input-file"];
 
-export function runFlagCandidates(options: {
-  readonly command: Command;
-  readonly inputSpec: RecordSpec | "schema" | undefined;
+export type RunFlags = {
+  readonly options: Options;
   readonly prefix: string;
   readonly afterSeparator: boolean;
   readonly usedOptions: ReadonlySet<string>;
   readonly usedInputs: ReadonlySet<string>;
-}): CompletionCandidate[] {
-  const { command, inputSpec, prefix, afterSeparator, usedOptions, usedInputs } = options;
-  const reserved = new Set([...Object.keys(GLOBAL_OPTIONS), ...Object.keys(command.options)]);
+};
+
+export function runFlagCandidates(flags: RunFlags, inputSpec?: RecordSpec | "schema") {
+  const { options, prefix, afterSeparator, usedOptions, usedInputs } = flags;
   const jsonInputSelected = hasJsonInput(usedOptions);
-  const fields = inputSpec && inputSpec !== "schema" ? sortFields(recordFields(inputSpec)) : [];
-
-  if (afterSeparator) {
-    if (jsonInputSelected) {
-      return [];
-    }
-
-    const candidates = fields.flatMap((field) =>
-      usedInputs.has(field.key)
-        ? []
-        : [{ value: `--${field.key}`, description: fieldDescription(field) }],
-    );
-
-    return filterPrefix(candidates, prefix);
-  }
-
   const candidates: CompletionCandidate[] = [];
-  const unusedColliding: string[] = [];
+  const colliding = new Set<string>();
 
-  if (!jsonInputSelected) {
-    for (const field of fields) {
-      if (usedInputs.has(field.key)) {
-        continue;
-      }
+  const fields =
+    !jsonInputSelected && inputSpec && inputSpec !== "schema"
+      ? recordFields(inputSpec).sort(
+          (a, b) => Number(a.optional) - Number(b.optional) || a.key.localeCompare(b.key),
+        )
+      : [];
 
-      if (reserved.has(field.key)) {
-        unusedColliding.push(field.key);
-        continue;
-      }
+  for (const { key, optional, kind } of fields) {
+    if (usedInputs.has(key)) {
+      continue;
+    }
 
-      candidates.push({ value: `--${field.key}`, description: fieldDescription(field) });
+    if (!afterSeparator && (Object.hasOwn(GLOBAL_OPTIONS, key) || Object.hasOwn(options, key))) {
+      colliding.add(key);
+    } else {
+      candidates.push({
+        value: `--${key}`,
+        description: `${optional ? "optional" : "required"} ${kind}`,
+      });
     }
   }
 
-  const canSelectInputSource = usedInputs.size === 0 && !jsonInputSelected;
+  if (!afterSeparator) {
+    const unavailable =
+      usedInputs.size || jsonInputSelected
+        ? new Set([...usedOptions, ...INPUT_SOURCE_OPTIONS])
+        : usedOptions;
 
-  const commandOptions = Object.fromEntries(
-    Object.entries(command.options).filter(
-      ([name]) => canSelectInputSource || !INPUT_SOURCE_OPTIONS.includes(name),
-    ),
-  );
+    candidates.push(...optionCandidates(options, unavailable, "", colliding));
 
-  const collidingSet = new Set(unusedColliding);
-  candidates.push(...optionCandidates(commandOptions, usedOptions, "", collidingSet));
+    if (colliding.size) {
+      const names = [...colliding].map((name) => `--${name}`).join(", ");
+      candidates.push({ value: "--", description: `Pass reserved input flags (${names})` });
+    }
 
-  if (!jsonInputSelected && unusedColliding.length > 0) {
-    const names = unusedColliding.map((name) => `--${name}`).join(", ");
-    candidates.push({ value: "--", description: `Pass reserved input flags (${names})` });
+    candidates.push(...optionCandidates(GLOBAL_OPTIONS, usedOptions, prefix, colliding));
   }
-
-  const shortPrefix = isShortOptionPrefix(prefix) ? prefix : "";
-  candidates.push(...optionCandidates(GLOBAL_OPTIONS, usedOptions, shortPrefix, collidingSet));
 
   return filterPrefix(candidates, prefix);
 }
 
-export function inputValueCandidates(options: {
-  readonly inputSpec: RecordSpec | "schema" | undefined;
-  readonly inputName: string;
-  readonly prefix: string;
-  readonly style: InlineStyle;
-  readonly optionPrefix?: string;
-}): CompletionCandidate[] {
-  const { inputSpec, inputName, prefix, style, optionPrefix } = options;
-
-  if (!inputSpec || inputSpec === "schema") {
+export function inputValueCandidates(value: ValueWord, inputSpec?: RecordSpec | "schema") {
+  if (!inputSpec || inputSpec === "schema" || recordField(inputSpec, value.name) !== "boolean") {
     return [];
   }
 
-  const field = recordFields(inputSpec).find((entry) => entry.key === inputName);
-
-  if (field?.kind !== "boolean") {
-    return [];
-  }
-
-  return choiceCandidates(["true", "false"], prefix, style, optionPrefix);
+  return choiceCandidates(["true", "false"], value);
 }

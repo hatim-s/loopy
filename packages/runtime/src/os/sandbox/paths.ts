@@ -14,13 +14,12 @@ export function within(parent: string, child: string): boolean {
   return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
 }
 
-export const executable = Effect.fn(function* (path: string) {
-  return yield* Effect.gen(function* () {
-    yield* filesystem(() => access(path, constants.X_OK));
+export const executable = (path: string) =>
+  filesystem(async () => {
+    await access(path, constants.X_OK);
 
-    return (yield* filesystem(() => stat(path))).isFile();
+    return (await stat(path)).isFile();
   }).pipe(Effect.catchIf(absentPath, () => Effect.succeed(false)));
-});
 
 export const resolveProgram = Effect.fn(function* (program: string, cwd: string, path: string) {
   const candidates = program.includes(sep)

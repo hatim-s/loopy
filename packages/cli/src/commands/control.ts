@@ -4,7 +4,23 @@ import { request } from "../client";
 import { defineCommand, RUN_ID } from "../command";
 import { CliError } from "../errors";
 import { printJson, report } from "../output";
-import { waitForRun } from "../run-result";
+import { readRun } from "../run-result";
+
+function control(action: "stop" | "resume", summary: string) {
+  const route = action === "stop" ? routes.pauseRun : routes.resumeRun;
+
+  return defineCommand({
+    path: [action],
+    summary,
+    options: {},
+    positionals: [RUN_ID],
+    run: (cli) => Effect.map(request(cli, route, { params: { id: cli.args[0] } }), printJson),
+  });
+}
+
+export const stop = control("stop", "Pause a run after its admitted work finishes");
+
+export const resume = control("resume", "Continue a paused, suspended, queued or abandoned run");
 
 export const cancel = defineCommand({
   path: ["cancel"],
@@ -34,7 +50,7 @@ export const cancel = defineCommand({
         return;
       }
 
-      const { run, hasUncertainExecutions } = yield* waitForRun(cli, id);
+      const { run, hasUncertainExecutions } = yield* readRun(cli, id, "run", true);
       printJson({ run, hasUncertainExecutions });
 
       if (run.status !== "cancelled") {

@@ -2,12 +2,8 @@ import { DEFAULT_PAGE_SIZE } from "@loopy/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { LoopySelect } from "../components/loopy-select";
-import { RunTable } from "../components/runs/run-table";
-import { Load, Note } from "../components/ui/load";
-import { PagerFoot } from "../components/ui/pager";
+import { RunHistory } from "../components/runs/run-table";
 import { Segmented } from "../components/ui/segmented";
-import { useClock } from "../lib/clock";
-import { useRunPages } from "../lib/pages";
 import { PERIODS } from "../lib/period";
 import { searchField } from "../lib/search";
 import { statusWord } from "../lib/status";
@@ -50,33 +46,6 @@ const TAB_FILTER = {
   succeeded: { status: "succeeded" },
   cancelled: { status: "cancelled" },
 } satisfies Record<StatusTab, RunListFilters>;
-
-function RunsTable({ filters }: { filters: RunListFilters }) {
-  const pager = useRunPages(filters, DEFAULT_PAGE_SIZE);
-  const now = useClock();
-
-  return (
-    <Load value={pager} pending={<Note>Loading runs.</Note>}>
-      {(page, fetching) => (
-        <>
-          {page.rows.length === 0 ? (
-            <Note>No runs match these filters.</Note>
-          ) : (
-            <RunTable
-              runs={page.rows}
-              now={now}
-              withLoopy={filters.slug === undefined}
-              busy={fetching}
-            />
-          )}
-          <PagerFoot pager={pager} noun="runs">
-            Newest first
-          </PagerFoot>
-        </>
-      )}
-    </Load>
-  );
-}
 
 function RunsPage() {
   const { status = "all", slug, workspace, period } = Route.useSearch();
@@ -129,7 +98,11 @@ function RunsPage() {
             }
           />
         </div>
-        <RunsTable filters={filters} />
+        <RunHistory
+          filters={filters}
+          pageSize={DEFAULT_PAGE_SIZE}
+          empty="No runs match these filters."
+        />
       </section>
     </div>
   );

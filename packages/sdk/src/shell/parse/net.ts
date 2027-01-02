@@ -1,4 +1,5 @@
-import { isRecord, type ParserInput, setOwnProperty } from "@loopy/core";
+import type { ParserInput } from "@loopy/core";
+import { isRecord, setOwnProperty } from "@loopy/core/validation";
 import { jsonValue, unexpected } from "./shared";
 
 type Curl = {
@@ -10,9 +11,7 @@ type Curl = {
   url: string;
 };
 
-const CURL_MARKER = "\n__LOOPY_CURL__";
-
-export const CURL_WRITE_OUT = `${CURL_MARKER}%{json}`;
+export const CURL_MARKER = "\n__LOOPY_CURL__";
 
 function headerBlock(block: string) {
   const [first = "", ...rows] = block.split(/\r?\n/);

@@ -47,17 +47,6 @@ export function parseLog({ stdout }: ParserInput): LogEntry[] {
   return result;
 }
 
-function diffPaths(fields: string[], index: number, path: string, cmd: string) {
-  if (path) {
-    return { entry: { path }, consumed: 0 };
-  }
-
-  const from = required(fields[index + 1], cmd, fields.join("\0"));
-  const to = required(fields[index + 2], cmd, fields.join("\0"));
-
-  return { entry: { path: to, from }, consumed: 2 };
-}
-
 export function parseDiff({ stdout }: ParserInput): DiffEntry[] {
   const fields = nulFields(stdout, "git diff");
   const result: DiffEntry[] = [];
@@ -70,13 +59,24 @@ export function parseDiff({ stdout }: ParserInput): DiffEntry[] {
       unexpected("git diff", line);
     }
 
-    const { entry, consumed } = diffPaths(fields, index, match[3] ?? "", "git diff");
-    result.push({
-      ...entry,
-      added: match[1] === "-" ? null : Number(match[1]),
-      deleted: match[2] === "-" ? null : Number(match[2]),
-    });
-    index += consumed;
+    const path = match[3];
+    const added = match[1] === "-" ? null : Number(match[1]);
+    const deleted = match[2] === "-" ? null : Number(match[2]);
+
+    if (path) {
+      result.push({ path, added, deleted });
+      continue;
+    }
+
+    // With -z, a rename has an empty path followed by the old and new names.
+    const from = fields[++index];
+    const to = fields[++index];
+
+    if (!from || !to) {
+      unexpected("git diff", stdout.slice(0, -1));
+    }
+
+    result.push({ path: to, from, added, deleted });
   }
 
   return result;

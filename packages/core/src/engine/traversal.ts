@@ -1,6 +1,6 @@
 import { errorMessage } from "../errors";
 import type { ExecutionError } from "../executor";
-import { continuation, type Context as GraphContext } from "../graph/context";
+import { continuationTargets, type Context as GraphContext } from "../graph/context";
 import type { Node } from "../graph/nodes";
 import type { NodeId } from "../graph/values";
 import type { Json } from "../json";
@@ -8,8 +8,8 @@ import { control } from "./control";
 import { failNode } from "./failure";
 import { immediate } from "./immediate";
 import { type InvokeResult, invoke } from "./invoke";
-import { type Execution, findNodeRun, runBase, type Transition, write } from "./node-run";
-import { type ResolutionContext, ROOT_CONTEXT } from "./resolve";
+import { type Execution, runBase, type Transition, write } from "./node-run";
+import type { ResolutionContext } from "./resolve";
 
 export type TraversalResult =
   | { kind: "pending" }
@@ -54,7 +54,7 @@ function run(traversal: Traversal, execution: Execution): InvokeResult {
 function evaluate(traversal: Traversal, node: Node, context: ResolutionContext): TraversalResult {
   const { transition, at } = traversal;
   const key = { runId: transition.state.runId, nodeId: node.id, scope: context.scope };
-  const previous = findNodeRun(transition.state, key);
+  const previous = context.runs.get(node.id);
   const execution = { node, key, previous, context };
 
   if (previous?.status === "succeeded") {
@@ -99,7 +99,7 @@ function evaluate(traversal: Traversal, node: Node, context: ResolutionContext):
 export function sequence(
   traversal: Traversal,
   entry: NodeId,
-  context = ROOT_CONTEXT,
+  context: ResolutionContext,
 ): TraversalResult {
   const owner = nodeAt(traversal.graph, entry).scope;
   let id: NodeId | undefined = entry;
@@ -125,7 +125,7 @@ export function sequence(
     }
 
     output = result.output;
-    id = continuation(traversal.graph, node);
+    id = continuationTargets(traversal.graph, node)[0];
   }
 
   return { kind: "succeeded", output };

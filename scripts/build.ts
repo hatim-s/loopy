@@ -1,44 +1,14 @@
-import { chmod, cp, readdir, rm } from "node:fs/promises";
+import { chmod, cp, rm } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
-import { Schema } from "effect";
 import * as ts from "typescript";
+import manifest from "../packages/loopy/package.json" with { type: "json" };
 import { root, runBun } from "./bun";
 
 const packages = resolve(root, "packages");
 
 const packageDist = resolve(packages, "loopy/dist");
 
-const manifestSchema = Schema.Struct({
-  name: Schema.String,
-  exports: Schema.Record(Schema.String, Schema.String),
-});
-
-async function vendoredPackages() {
-  const entries = await readdir(packages, { withFileTypes: true });
-
-  return entries.flatMap((entry) =>
-    entry.isDirectory() && entry.name !== "loopy" ? [entry.name] : [],
-  );
-}
-
-async function packageExports(vendored: readonly string[]) {
-  const exports = new Map<string, string>();
-
-  for (const name of vendored) {
-    const manifest: unknown = await Bun.file(resolve(packages, name, "package.json")).json();
-
-    const decoded = Schema.decodeUnknownSync(manifestSchema)(manifest);
-
-    for (const [subpath, target] of Object.entries(decoded.exports)) {
-      const specifier = decoded.name + (subpath === "." ? "" : subpath.slice(1));
-      exports.set(specifier, relative(packages, resolve(packages, name, target)));
-    }
-  }
-
-  return exports;
-}
-
-function moduleSpecifier(node: ts.StringLiteral) {
+function moduleSpecifier(node: ts.StringLiteralLike) {
   const parent = node.parent;
 
   return (
@@ -51,94 +21,63 @@ function moduleSpecifier(node: ts.StringLiteral) {
   );
 }
 
-async function rewriteModules(directory: string, exports: Map<string, string>) {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const file = resolve(directory, entry.name);
+function vendoredPath(original: string, file: string) {
+  // The compiler sometimes names a core type through a downstream re-export.
+  // Keep the builder and engine independent of the dashboard schemas.
+  const specifier = relative(packageDist, file).startsWith("types/core/")
+    ? "@loopy/core"
+    : original;
 
-    if (entry.isDirectory()) {
-      await rewriteModules(file, exports);
-      continue;
-    }
+  const target = relative(packages, Bun.resolveSync(specifier, root));
 
-    if (!file.endsWith(".js") && !file.endsWith(".d.ts")) {
-      continue;
-    }
-
-    const source = await Bun.file(file).text();
-    const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-    const edits: { start: number; end: number; text: string }[] = [];
-    const declarations = file.endsWith(".d.ts");
-
-    function visit(node: ts.Node) {
-      if (ts.isStringLiteral(node) && moduleSpecifier(node) && node.text.startsWith("@loopy/")) {
-        const target = exports.get(node.text);
-
-        if (!target) {
-          throw new Error(`Unknown private package export '${node.text}' in ${file}`);
-        }
-
-        const emitted = target.replace(/\.tsx?$/, ".js");
-        const targetFile = resolve(packageDist, declarations ? "types" : ".", emitted);
-        const path = relative(dirname(file), targetFile);
-        edits.push({
-          start: node.getStart(parsed),
-          end: node.getEnd(),
-          text: JSON.stringify(path.startsWith(".") ? path : `./${path}`),
-        });
-      }
-
-      ts.forEachChild(node, visit);
-    }
-
-    visit(parsed);
-
-    if (edits.length > 0) {
-      const rewritten = edits
-        .sort((a, b) => b.start - a.start)
-        .reduce(
-          (text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end),
-          source,
-        );
-
-      await Bun.write(file, rewritten);
-    }
+  if (!target.startsWith(`${specifier.split("/")[1]}/src/`)) {
+    throw new Error(`Unknown private package export '${specifier}' in ${file}`);
   }
+
+  const tree = file.endsWith(".d.ts") ? resolve(packageDist, "types") : packageDist;
+  const emitted = resolve(tree, target.replace(/\.tsx?$/, ".js"));
+  const path = relative(dirname(file), emitted);
+
+  return JSON.stringify(path.startsWith(".") ? path : `./${path}`);
 }
 
-await rm(packageDist, { recursive: true, force: true });
+async function rewriteModules(file: string) {
+  const source = await Bun.file(file).text();
 
-const vendored = await vendoredPackages();
+  // A string literal can spell the package name with escapes.
+  if (!source.includes("@loopy/") && !source.includes("\\")) {
+    return source;
+  }
 
-const exports = await packageExports(vendored);
+  const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const paths = new Map<string, string>();
+  let start = 0;
+  let text = "";
 
-const config = resolve(packages, `loopy/.tsconfig.build.generated-${process.pid}.json`);
+  function visit(node: ts.Node) {
+    if (ts.isStringLiteralLike(node) && node.text.startsWith("@loopy/") && moduleSpecifier(node)) {
+      const path = paths.get(node.text) ?? vendoredPath(node.text, file);
+      paths.set(node.text, path);
 
-const paths = Object.fromEntries(
-  [...exports].map(([specifier, target]) => [specifier, [`../${target}`]]),
-);
+      // TypeScript visits children in source order, even in generated declaration files.
+      text += source.slice(start, node.getStart(parsed)) + path;
+      start = node.end;
+    }
 
-await Bun.write(
-  config,
-  JSON.stringify({
-    extends: "./tsconfig.build.json",
-    compilerOptions: { paths },
-    include: ["src", ...vendored.map((name) => `../${name}/src`)],
-  }),
-);
+    ts.forEachChild(node, visit);
+  }
 
-try {
-  // TypeScript 7 is installed as @typescript/native beside the TypeScript 6 JS API that
-  // typescript-eslint and this script's AST walk need; both packages ship a `tsc` bin.
-  const tsc = resolve(root, "node_modules/@typescript/native/bin/tsc");
+  visit(parsed);
 
-  await runBun([tsc, "-p", config], {
-    errorMessage: "Package JavaScript and declaration build failed",
-  });
-} finally {
-  await rm(config, { force: true });
+  if (start === 0) {
+    return source;
+  }
+
+  text += source.slice(start);
+  await Bun.write(file, text);
+
+  return text;
 }
-
-await rewriteModules(packageDist, exports);
 
 async function bundle(
   directory: string,
@@ -166,22 +105,98 @@ async function bundle(
   }
 }
 
-// Snapshotting needs one self-contained worker. The evaluator and author modules need one
-// shared graph builder, with the graph host still beside the built-in parser modules.
-await bundle("runtime/src/executor", ["worker.js"]);
+// The daemon and compiler locate these by path, so no import leads to them.
+const LOCATED = [
+  "runtime/src/executor/worker.js",
+  "sdk/src/graph/index.js",
+  "sdk/src/shell/parse/index.js",
+];
 
-await bundle("sdk/src", ["graph/index.js", "graph-host.js"], { splitting: true });
+function importedPaths(file: string, source: string) {
+  return file.endsWith(".d.ts")
+    ? ts.preProcessFile(source, true, true).importedFiles.map(({ fileName }) => fileName)
+    : new Bun.Transpiler({ loader: "js" })
+        .scanImports(source.replace(/^#!.*/, ""))
+        .map(({ path }) => path);
+}
 
-// Only commands that compile author source load the parser. Keep the graph host's own
-// import.meta so it can locate the evaluator and parser from an installed package.
-await bundle("cli/src", ["index.js"], {
-  splitting: true,
-  external: ["oxc-parser", "*/sdk/src/graph-host.js"],
-});
+function emittedFiles(pattern: string) {
+  return new Set(new Bun.Glob(pattern).scanSync({ cwd: packageDist, absolute: true, dot: true }));
+}
 
-await runBun(["run", "--cwd", "apps/dashboard", "build"], {
-  errorMessage: "Dashboard build failed",
-});
+async function removeUnreached() {
+  const files = emittedFiles("**/*.{js,d.ts}");
+
+  const entries = [
+    manifest.bin.loopy,
+    ...Object.values(manifest.exports).flatMap((entry) => [entry.types, entry.default]),
+  ].map((entry) => resolve(packages, "loopy", entry));
+
+  const shipped = new Set([...entries, ...LOCATED.map((entry) => resolve(packageDist, entry))]);
+
+  // Iterating the set also visits files added while following imports.
+  for (const file of shipped) {
+    if (!files.has(file)) {
+      throw new Error(`Missing ${file}. Check the package exports and their imports.`);
+    }
+
+    const declaration = file.endsWith(".d.ts");
+    const source = declaration ? await rewriteModules(file) : await Bun.file(file).text();
+
+    for (const path of importedPaths(file, source)) {
+      if (path.startsWith(".")) {
+        const extension = declaration ? ".d.ts" : ".js";
+        const target = resolve(dirname(file), path.replace(/\.js$/, ""));
+        const direct = `${target}${extension}`;
+        shipped.add(files.has(direct) ? direct : resolve(target, `index${extension}`));
+      }
+    }
+  }
+
+  await Promise.all(Array.from(files, (file) => (shipped.has(file) ? undefined : rm(file))));
+}
+
+async function compilePackage() {
+  // The TypeScript 6 AST API and TypeScript 7 compiler both ship a tsc bin.
+  const tsc = resolve(root, "node_modules/@typescript/native/bin/tsc");
+
+  await runBun([tsc, "-p", "packages/loopy/tsconfig.build.json"], {
+    errorMessage: "Package JavaScript and declaration build failed",
+  });
+
+  await Promise.all(Array.from(emittedFiles("**/*.js"), rewriteModules));
+
+  // Snapshotting needs one self-contained worker. The evaluator and author modules need one
+  // shared graph builder, with the graph host still beside the built-in parser modules.
+  await bundle("runtime/src/executor", ["worker.js"]);
+
+  await bundle("sdk/src", ["graph/index.js", "graph-host.js"], { splitting: true });
+
+  // Only commands that compile author source load the parser. Keep the graph host's own
+  // import.meta so it can locate the evaluator and parser from an installed package.
+  await bundle("cli/src", ["index.js"], {
+    splitting: true,
+    external: ["oxc-parser", "*/sdk/src/graph-host.js"],
+  });
+
+  await removeUnreached();
+}
+
+await rm(packageDist, { recursive: true, force: true });
+
+const builds = await Promise.allSettled([
+  compilePackage(),
+  runBun(["run", "--cwd", "apps/dashboard", "build"], { errorMessage: "Dashboard build failed" }),
+]);
+
+const failures = builds.filter((result) => result.status === "rejected");
+
+if (failures.length > 0) {
+  throw new AggregateError(
+    failures.map((result) => result.reason),
+    "Build failed.",
+  );
+}
 
 await cp(resolve(root, "apps/dashboard/dist"), resolve(packageDist, "dashboard"), {
   recursive: true,

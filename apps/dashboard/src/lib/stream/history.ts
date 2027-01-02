@@ -1,9 +1,12 @@
-import type { RunView } from "@loopy/contract";
+import type { runMatchesQuery } from "@loopy/contract";
 import type { Query, QueryClient } from "@tanstack/react-query";
 
 const STREAM_HISTORY_LIMIT = 2048;
 
-export type SeenRun = { sequence: number; run: RunView };
+export type SeenVersion = { sequence: number; updatedAt: string };
+
+// A replay fence can outlive the run page. Never retain the run's input or output with it.
+type SeenRun = SeenVersion & Parameters<typeof runMatchesQuery>[1];
 
 /**
  * What this cache session has already applied. Lists have no wire cursor, so replay protection
@@ -13,7 +16,7 @@ export type SeenRun = { sequence: number; run: RunView };
 export type StreamHistory = {
   sequences: Map<string, number>;
   runs: Map<string, SeenRun>;
-  lists: WeakMap<Query, Map<string, SeenRun>>;
+  lists: WeakMap<Query, Map<string, SeenVersion>>;
 };
 
 const histories = new WeakMap<QueryClient, StreamHistory>();
@@ -28,10 +31,6 @@ export function historyOf(client: QueryClient): StreamHistory {
   histories.set(client, history);
 
   return history;
-}
-
-export function seenRun(client: QueryClient, id: string): RunView | undefined {
-  return histories.get(client)?.runs.get(id)?.run;
 }
 
 export function forgetHistory(client: QueryClient): void {

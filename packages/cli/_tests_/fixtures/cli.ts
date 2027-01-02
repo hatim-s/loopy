@@ -14,10 +14,10 @@ interface Place {
 }
 
 /** Spawns the CLI with PATH and the fixture's own directories as its whole environment. */
-export function spawnCli<In extends "pipe" | "ignore" | ReadableStream<Uint8Array>>(
+export function spawnCli(
   { cwd, home, keyringDir }: Place,
   args: readonly string[],
-  stdin: In,
+  stdin: "ignore" | Uint8Array | ReadableStream<Uint8Array>,
 ) {
   // The same preload applies if this CLI starts a daemon in the fixture workspace.
   const bunOptions =
@@ -40,9 +40,7 @@ export function spawnCli<In extends "pipe" | "ignore" | ReadableStream<Uint8Arra
   });
 }
 
-export async function cli(place: Place, ...args: string[]) {
-  const child = spawnCli(place, args, "ignore");
-
+export async function capture(child: Bun.ReadableSubprocess) {
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
@@ -50,4 +48,8 @@ export async function cli(place: Place, ...args: string[]) {
   ]);
 
   return { stdout, stderr, code };
+}
+
+export function cli(place: Place, ...args: string[]) {
+  return capture(spawnCli(place, args, "ignore"));
 }

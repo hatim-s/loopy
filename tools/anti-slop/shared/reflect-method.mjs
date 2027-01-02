@@ -1,17 +1,22 @@
-import { resolveVariable } from "./scope.mjs";
-function isGlobalReflect(sourceCode, expression) {
-  if (expression.type !== "Identifier" || expression.name !== "Reflect")
-    return false;
-  if (sourceCode.isGlobalReference(expression))
-    return true;
-  const variable = resolveVariable(sourceCode, expression);
-  return variable === null || variable.defs.length === 0;
-}
-export function isGlobalReflectMethodCall(sourceCode, callee, methodName) {
-  if (!("property" in callee) || !("object" in callee) || !("computed" in callee))
-    return false;
-  if (!isGlobalReflect(sourceCode, callee.object))
-    return false;
-  const property = callee.property;
-  return callee.computed ? property.type === "Literal" && property.value === methodName : property.type === "Identifier" && property.name === methodName;
+import { resolveVariable, staticMemberName } from "./scope.mjs";
+
+export function reflectRule(method, { description, messageId, message }) {
+  return {
+    meta: { type: "problem", docs: { description }, messages: { [messageId]: message } },
+    create(context) {
+      return {
+        CallExpression(node) {
+          const { callee } = node;
+          if (staticMemberName(callee) !== method) {
+            return;
+          }
+          const owner = callee.object;
+          if (owner.type === "Identifier" && owner.name === "Reflect" &&
+            !resolveVariable(context.sourceCode, owner)?.defs.length) {
+            context.report({ node, messageId });
+          }
+        }
+      };
+    }
+  };
 }

@@ -1,4 +1,4 @@
-import { currentBuilder } from "../builder";
+import { currentBuilder } from "../loopy";
 import type { AuthorValue } from "../ref";
 import { validateLabel } from "../validate";
 

@@ -8,20 +8,11 @@ import {
 } from "./command";
 import { GLOBAL_OPTIONS } from "./context";
 import { CliError } from "./errors";
-import {
-  locateCommand,
-  lookupOption,
-  type OptionToken,
-  optionText,
-  parseSeparatedFlag,
-  recordInput,
-  stripPathArgs,
-  tokenize,
-  unknownOptionError,
-} from "./tokens";
+import { locateCommand, lookupOption, scanArguments, tokenize } from "./tokens";
 
-/** Options that only make sense with no command, such as `loopy --version`. */
+/** Options accepted without a command. */
 export const TOP_LEVEL_OPTIONS = {
+  ...GLOBAL_OPTIONS,
   version: { type: "boolean", short: "v", description: "Print the loopy version" },
 } as const satisfies Options;
 
@@ -54,118 +45,14 @@ function unknownCommand(commands: readonly Command[], words: readonly string[]) 
   return new CliError({ message: `${problem} Use loopy ${group} ${choices}.` });
 }
 
-/** After `--`, reserved option names are inputs too. */
-const parseSeparatedInputs = Effect.fn(function* (
-  args: readonly string[],
-  start: number,
-  inputs: Map<string, string>,
-) {
-  for (let index = start; index < args.length; index++) {
-    const arg = args[index] ?? "";
-
-    if (!arg.startsWith("--")) {
-      return yield* new CliError({ message: `Expected a loopy input flag, received '${arg}'.` });
-    }
-
-    const flag = parseSeparatedFlag(args, index);
-    yield* recordInput(inputs, flag);
-
-    if (!flag.inline) {
-      index++;
-    }
-  }
-});
-
-type StrictWalk = {
-  readonly command: Command;
-  readonly args: readonly string[];
-  readonly known: Options;
-  readonly flags: Set<string>;
-  readonly values: Map<string, string>;
-  readonly inputs: Map<string, string>;
-  readonly consumed: Set<number>;
-};
-
-const parseOptionToken = Effect.fn(function* (walk: StrictWalk, token: OptionToken) {
-  const spec = lookupOption(walk.known, token.name);
-
-  if (spec?.type === "boolean") {
-    if (token.inlineValue) {
-      return yield* new CliError({ message: `Option ${token.rawName} does not take a value.` });
-    }
-
-    walk.flags.add(token.name);
-
-    return;
-  }
-
-  if (spec) {
-    walk.values.set(token.name, yield* optionText(token));
-
-    return;
-  }
-
-  if (!walk.command.namedInput || !token.rawName.startsWith("--")) {
-    return yield* unknownOptionError(walk.command, token.rawName);
-  }
-
-  const inline = token.inlineValue === true;
-
-  yield* recordInput(walk.inputs, {
-    name: token.name,
-    value: inline ? token.value : walk.args[token.index + 1],
-    inline,
-  });
-
-  if (!inline) {
-    walk.consumed.add(token.index + 1);
-  }
-});
-
-const parseArguments = Effect.fn(function* (
-  command: Command,
-  known: Options,
-  args: readonly string[],
-) {
-  const walk: StrictWalk = {
-    command,
-    args,
-    known,
-    flags: new Set(),
-    values: new Map(),
-    inputs: new Map(),
-    consumed: new Set(),
-  };
-
-  const positionals: string[] = [];
-
-  for (const token of tokenize(args, known)) {
-    if (walk.consumed.has(token.index)) {
-      continue;
-    }
-
-    if (token.kind === "positional") {
-      positionals.push(token.value);
-    } else if (token.kind === "option") {
-      yield* parseOptionToken(walk, token);
-    } else if (command.namedInput) {
-      yield* parseSeparatedInputs(args, token.index + 1, walk.inputs);
-      break;
-    }
-  }
-
-  return { flags: walk.flags, values: walk.values, positionals, inputs: walk.inputs };
-});
-
-/** With no command, only global and top-level options are meaningful. */
 const parseTopLevel = Effect.fn(function* (args: readonly string[]) {
-  const known: Options = { ...GLOBAL_OPTIONS, ...TOP_LEVEL_OPTIONS };
-
-  const options = tokenize(args, known).flatMap((token) =>
+  const options = tokenize(args, TOP_LEVEL_OPTIONS).flatMap((token) =>
     token.kind === "option" ? [token] : [],
   );
 
-  const unknown = options.find((token) => lookupOption(known, token.name) === undefined);
+  const unknown = options.find(
+    (token) => lookupOption(TOP_LEVEL_OPTIONS, token.name) === undefined,
+  );
 
   if (unknown) {
     return yield* new CliError({
@@ -223,12 +110,8 @@ export const parseCommandLine = Effect.fn(function* (
     return yield* unknownCommand(commands, located.words);
   }
 
-  const remaining = stripPathArgs(args, located.pathIndices);
-
-  const { flags, values, positionals, inputs } = yield* parseArguments(
-    command,
-    located.options,
-    remaining,
+  const { flags, values, positionals, inputs } = yield* Effect.fromResult(
+    scanArguments(located, args),
   );
 
   const parsed: Arguments = {

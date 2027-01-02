@@ -1,10 +1,10 @@
 import { type ParseArgsOptionDescriptor, parseArgs } from "node:util";
-import { Effect } from "effect";
+import { Result } from "effect";
 import type { Command, OptionSpec, Options } from "./command";
 import { GLOBAL_OPTIONS } from "./context";
 import { CliError } from "./errors";
 
-export type OptionToken = Extract<ReturnType<typeof tokenize>[number], { kind: "option" }>;
+type OptionToken = Extract<ReturnType<typeof tokenize>[number], { kind: "option" }>;
 
 function parseArgsOption(spec: OptionSpec): ParseArgsOptionDescriptor {
   if (spec.type !== "boolean") {
@@ -30,22 +30,6 @@ export function tokenize(args: readonly string[], options: Options) {
 
 export function lookupOption(known: Options, name: string): OptionSpec | undefined {
   return Object.hasOwn(known, name) ? known[name] : undefined;
-}
-
-export function stripPathArgs(args: readonly string[], pathIndices: ReadonlySet<number>): string[] {
-  return args.flatMap((arg, index) => (pathIndices.has(index) ? [] : [arg]));
-}
-
-export function parseSeparatedFlag(args: readonly string[], index: number) {
-  const arg = args[index] ?? "";
-  const equals = arg.indexOf("=");
-  const inline = equals >= 0;
-
-  return {
-    name: arg.slice(2, inline ? equals : undefined),
-    value: inline ? arg.slice(equals + 1) : args[index + 1],
-    inline,
-  };
 }
 
 /** Leading positionals name the command; every option any command declares may come before it. */
@@ -84,49 +68,142 @@ export function locateCommand(commands: readonly Command[], args: readonly strin
   };
 }
 
-export function unknownOptionError(command: Command | undefined, rawName: string) {
-  const path = command?.path.join(" ") ?? "";
+type Walk = {
+  readonly args: readonly string[];
+  readonly cursor: number;
+  readonly flags: Set<string>;
+  readonly values: Map<string, string>;
+  readonly inputs: Map<string, string>;
+  consumed?: number;
+  pending?: string;
+};
 
-  return new CliError({
-    message: `Unknown option '${rawName}' for loopy ${path}. Run loopy ${path} --help for usage.`,
-  });
-}
+function scanInput(walk: Walk, index: number, token?: OptionToken) {
+  const arg = walk.args[index] ?? "";
 
-export const optionText = Effect.fn(function* (token: OptionToken) {
-  if (token.value === undefined || (!token.inlineValue && token.value.startsWith("-"))) {
-    return yield* new CliError({
-      message: `Option ${token.rawName} requires a value. Use ${token.rawName}=value for a value starting with -.`,
+  if (!arg.startsWith("--")) {
+    return new CliError({ message: `Expected a loopy input flag, received '${arg}'.` });
+  }
+
+  const equals = arg.indexOf("=");
+  const inline = token ? token.inlineValue === true : equals >= 0;
+  const name = token?.name ?? arg.slice(2, inline ? equals : undefined);
+
+  if (!inline && index + 1 === walk.cursor) {
+    walk.pending = name;
+
+    return;
+  }
+
+  if (!name) {
+    return new CliError({ message: "Expected a loopy input flag such as --key value." });
+  }
+
+  if (walk.inputs.has(name)) {
+    return new CliError({ message: `Loopy input --${name} was provided more than once.` });
+  }
+
+  const value = inline ? (token?.value ?? arg.slice(equals + 1)) : walk.args[index + 1];
+
+  if (value === undefined || (!inline && value.startsWith("--"))) {
+    return new CliError({
+      message: `Loopy input --${name} requires a value. Use --${name}=value for a value starting with --.`,
     });
   }
 
-  return token.value;
-});
+  walk.inputs.set(name, value);
 
-export function recordInput(
-  inputs: Map<string, string>,
-  { name, value, inline }: { name: string; value: string | undefined; inline: boolean },
-) {
-  if (!name) {
-    return Effect.fail(
-      new CliError({ message: "Expected a loopy input flag such as --key value." }),
-    );
+  if (!inline) {
+    walk.consumed = index + 1;
   }
 
-  if (inputs.has(name)) {
-    return Effect.fail(
-      new CliError({ message: `Loopy input --${name} was provided more than once.` }),
-    );
+  return undefined;
+}
+
+type Located = ReturnType<typeof locateCommand>;
+
+function scanOption(walk: Walk, { command, options }: Located, token: OptionToken) {
+  const { name, rawName, inlineValue, value, index } = token;
+  const spec = lookupOption(options, name);
+
+  if (!spec) {
+    if (command?.namedInput && rawName.startsWith("--")) {
+      return scanInput(walk, index, token);
+    }
+
+    const path = command?.path.join(" ") ?? "";
+
+    return new CliError({
+      message: `Unknown option '${rawName}' for loopy ${path}. Run loopy ${path} --help for usage.`,
+    });
   }
 
-  if (value === undefined || (!inline && value.startsWith("--"))) {
-    return Effect.fail(
-      new CliError({
-        message: `Loopy input --${name} requires a value. Use --${name}=value for a value starting with --.`,
-      }),
-    );
+  if (spec.type === "boolean") {
+    if (inlineValue) {
+      return new CliError({ message: `Option ${rawName} does not take a value.` });
+    }
+
+    walk.flags.add(name);
+  } else if (!inlineValue && index + 1 === walk.cursor) {
+    walk.pending = name;
+  } else if (value === undefined || (!inlineValue && value.startsWith("-"))) {
+    return new CliError({
+      message: `Option ${rawName} requires a value. Use ${rawName}=value for a value starting with -.`,
+    });
+  } else {
+    walk.values.set(name, value);
   }
 
-  inputs.set(name, value);
+  return undefined;
+}
 
-  return Effect.void;
+/** A completion cursor can consume a value. Its suffix supplies options but may be incomplete. */
+export function scanArguments(located: Located, args: readonly string[], cursor = Infinity) {
+  const { pathIndices, options, command } = located;
+
+  const walk: Walk = {
+    args: args.flatMap((arg, index) => (pathIndices.has(index) ? [] : [arg])),
+    cursor: cursor - pathIndices.size,
+    flags: new Set(),
+    values: new Map(),
+    inputs: new Map(),
+  };
+
+  const positionals: string[] = [];
+  let separator = Infinity;
+
+  for (const token of tokenize(walk.args, options)) {
+    if (token.index === walk.consumed || token.index === walk.cursor) {
+      continue;
+    }
+
+    let error: CliError | undefined;
+
+    if (token.kind === "option-terminator") {
+      separator = token.index;
+    } else if (token.kind === "option") {
+      error = scanOption(walk, located, token);
+    } else if (command?.namedInput && token.index > separator) {
+      error = scanInput(walk, token.index);
+    } else if (token.index < walk.cursor) {
+      positionals.push(token.value);
+    }
+
+    if (error && token.index < walk.cursor) {
+      return Result.fail(error);
+    }
+  }
+
+  const { flags, values, inputs, pending } = walk;
+
+  return Result.succeed({
+    command,
+    options,
+    flags,
+    values,
+    inputs,
+    positionals,
+    pending,
+    afterSeparator: separator < walk.cursor,
+  });
 }

@@ -4,7 +4,6 @@ import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { ExecutionSpec } from "@loopy/core";
 import { Effect, Schema } from "effect";
-import { LocalExecutor } from "../src/executor";
 import { receiptPath } from "../src/executor/receipts";
 import { commandSpec, fixture } from "./fixtures/executor";
 import { fixtureSecretStore } from "./fixtures/secret-store";
@@ -25,9 +24,9 @@ test("code protocol captures stderr logs and leading stdout, and retains its tru
 
   expect(result).toEqual({
     kind: "succeeded",
-    output: { input: { name: "Hatim" } },
+    output: { input: f.spec.input },
     logs: [
-      { message: "hello", data: { name: "Hatim" } },
+      { message: "hello", data: f.spec.input },
       { message: "stdout", data: "noise\n" },
     ],
   });
@@ -49,18 +48,8 @@ test("code sandbox cannot read a sibling host file or write outside the workspac
     `let read = false, write = false, imported = false; try {await Bun.file(${JSON.stringify(privateFile)}).text(); read = true;} catch {} try {await Bun.write(${JSON.stringify(join(f.root, "escape"))}, "bad"); write = true;} catch {} try {await import(${JSON.stringify(privateFile)}); imported = true;} catch {} process.stdout.write(JSON.stringify({read, write, imported})+"\\n");`,
   );
 
-  for (const [index, mode] of ["sandbox", "full"].entries()) {
-    if (mode !== "sandbox" && mode !== "full") {
-      throw new Error("Unknown mode.");
-    }
-
-    const executor = new LocalExecutor({
-      home: join(f.root, "home"),
-      workspace: f.workspace,
-      mode,
-      secrets: [],
-      bundlePath: () => f.bundle,
-    });
+  for (const [index, mode] of (["sandbox", "full"] as const).entries()) {
+    const executor = f.executorFor({ mode });
 
     expect(
       await Effect.runPromise(
@@ -90,10 +79,13 @@ test("timeout terminates the process group including an inherited grandchild", a
   expect(() => process.kill(pid, 0)).toThrow();
 });
 
-function spawnCaller(
-  { home, workspace, bundle, key }: Awaited<ReturnType<typeof fixture>>,
+async function killCallerAfter(
+  f: Awaited<ReturnType<typeof fixture>>,
   spec: ExecutionSpec,
+  ready: () => Promise<boolean>,
 ) {
+  const { home, workspace, bundle, key } = f;
+
   const caller = Bun.spawn(
     [process.execPath, "--no-env-file", resolve(import.meta.dir, "fixtures/executor-caller.ts")],
     {
@@ -104,12 +96,16 @@ function spawnCaller(
     },
   );
 
-  onCleanup(async () => {
-    caller.kill();
+  try {
+    await ready();
+  } finally {
+    caller.kill("SIGKILL");
     await caller.exited;
-  });
+    await writeFile(join(workspace, "release"), "release");
+  }
 
-  return caller;
+  // Re-execution waits for the surviving worker to publish its receipt.
+  return Effect.runPromise(f.executor.execute(key, 1, spec, new AbortController().signal));
 }
 
 test("a worker finishes its receipt after the caller process is killed", async () => {
@@ -119,20 +115,15 @@ test("a worker finishes its receipt after the caller process is killed", async (
     f.bundle,
     'while (!(await Bun.file("release").exists())) { await Bun.sleep(10); } process.stdout.write("42\\n");',
   );
-  const caller = spawnCaller(f, f.spec);
 
-  await until(
-    "the worker to claim its receipt",
-    async () => (await Effect.runPromise(f.executor.lookup(f.key, 1))).kind === "started",
+  const result = await killCallerAfter(f, f.spec, () =>
+    until(
+      "the worker to claim its receipt",
+      async () => (await Effect.runPromise(f.executor.lookup(f.key, 1))).kind === "started",
+    ),
   );
-  caller.kill("SIGKILL");
-  await caller.exited;
-  await writeFile(join(f.workspace, "release"), "release");
 
-  // Execute waits for the surviving worker's receipt instead of running the attempt again.
-  expect(
-    await Effect.runPromise(f.executor.execute(f.key, 1, f.spec, new AbortController().signal)),
-  ).toMatchObject({ kind: "succeeded", output: 42 });
+  expect(result).toMatchObject({ kind: "succeeded", output: 42 });
 });
 
 test("a command writes its receipt when its caller disconnects after the first live log", async () => {
@@ -149,19 +140,11 @@ test("a command writes its receipt when its caller disconnects after the first l
     timeoutMs: 15_000,
   };
 
-  const caller = spawnCaller(f, spec);
+  const result = await killCallerAfter(f, spec, () =>
+    waitForFile(join(f.workspace, "received-log")),
+  );
 
-  try {
-    await waitForFile(join(f.workspace, "received-log"));
-    caller.kill("SIGKILL");
-    await caller.exited;
-  } finally {
-    await writeFile(join(f.workspace, "release"), "release");
-  }
-
-  expect(
-    await Effect.runPromise(f.executor.execute(f.key, 1, spec, new AbortController().signal)),
-  ).toEqual({
+  expect(result).toEqual({
     kind: "succeeded",
     output: { stdout: "before\nafter\n", stderr: "", exitCode: 0 },
     logs: [
@@ -173,8 +156,7 @@ test("a command writes its receipt when its caller disconnects after the first l
 
 test("only declared secrets reach bundles and receipts contain redacted results and logs", async () => {
   const f = await fixture();
-  const home = join(f.root, "home");
-  const secrets = fixtureSecretStore(home);
+  const secrets = fixtureSecretStore(f.home);
   await Effect.runPromise(secrets.set("LOOPY_EXPOSED", "super-private"));
   await Effect.runPromise(secrets.set("LOOPY_UNDECLARED", "also-private"));
   await writeFile(join(f.workspace, ".env"), "LOOPY_UNDECLARED=also-private\n");
@@ -183,14 +165,7 @@ test("only declared secrets reach bundles and receipts contain redacted results 
     'process.stderr.write(JSON.stringify({message: process.env.LOOPY_EXPOSED,data:null})+"\\n"); process.stdout.write(JSON.stringify({token:process.env.LOOPY_EXPOSED,other:process.env.LOOPY_UNDECLARED ?? null})+"\\n");',
   );
 
-  const executor = new LocalExecutor({
-    home,
-    workspace: f.workspace,
-    mode: "sandbox",
-    secrets: ["LOOPY_EXPOSED"],
-    secretStore: secrets,
-    bundlePath: () => f.bundle,
-  });
+  const executor = f.executorFor({ secrets: ["LOOPY_EXPOSED"], secretStore: secrets });
 
   const result = await Effect.runPromise(
     executor.execute(f.key, 1, f.spec, new AbortController().signal),
@@ -202,7 +177,7 @@ test("only declared secrets reach bundles and receipts contain redacted results 
     logs: [{ message: "[redacted]", data: null }],
   });
   expect(
-    await readFile(await Effect.runPromise(receiptPath(join(f.root, "home"), f.key, 1)), "utf8"),
+    await readFile(await Effect.runPromise(receiptPath(f.home, f.key, 1)), "utf8"),
   ).not.toContain("super-private");
 
   await Effect.runPromise(secrets.remove("LOOPY_EXPOSED"));
@@ -214,11 +189,7 @@ test("only declared secrets reach bundles and receipts contain redacted results 
 test("worker bundle preparation fails through the infrastructure channel before claiming", async () => {
   const f = await fixture();
 
-  const executor = new LocalExecutor({
-    home: f.home,
-    workspace: f.workspace,
-    mode: "sandbox",
-    secrets: [],
+  const executor = f.executorFor({
     secretStore: fixtureSecretStore(f.home),
     bundlePath: () => join(f.home, "missing.js"),
   });
@@ -237,13 +208,9 @@ test("worker bundle preparation fails through the infrastructure channel before 
 test("a missing declared secret fails the step without retrying or claiming", async () => {
   const f = await fixture();
 
-  const executor = new LocalExecutor({
-    home: f.home,
-    workspace: f.workspace,
-    mode: "sandbox",
+  const executor = f.executorFor({
     secrets: ["MISSING_FIXTURE_SECRET"],
     secretStore: fixtureSecretStore(f.home),
-    bundlePath: () => f.bundle,
   });
 
   const result = await Effect.runPromise(
@@ -263,13 +230,7 @@ test("a missing declared secret fails the step without retrying or claiming", as
 test("a workspace inside the Loopy home fails the step before a worker starts", async () => {
   const f = await fixture();
 
-  const executor = new LocalExecutor({
-    home: f.home,
-    workspace: f.home,
-    mode: "full",
-    secrets: [],
-    bundlePath: () => f.bundle,
-  });
+  const executor = f.executorFor({ workspace: f.home, mode: "full" });
 
   const result = await Effect.runPromise(
     executor.execute(f.key, 1, f.spec, new AbortController().signal),
@@ -321,54 +282,10 @@ test("worker abort returns infrastructure failure and reconciles to nonretryable
   }
 });
 
-test("scratch cleanup failure preserves the known command result and records a redacted diagnostic", async () => {
-  const f = await fixture();
-
-  const spec = commandSpec([
-    "/bin/sh",
-    "-c",
-    'mkdir "$TMPDIR/locked"; touch "$TMPDIR/locked/file"; chmod 000 "$TMPDIR/locked"; printf %s "$TMPDIR"',
-  ]);
-
-  let scratch: string | undefined;
-
-  try {
-    const result = await Effect.runPromise(
-      f.executor.execute(f.key, 1, spec, new AbortController().signal),
-    );
-
-    if (result.kind !== "succeeded") {
-      throw new Error("Expected captured command output.");
-    }
-
-    const output = Schema.decodeUnknownSync(
-      Schema.Struct({ stdout: Schema.String, stderr: Schema.String, exitCode: Schema.Number }),
-    )(result.output);
-
-    scratch = output.stdout;
-    expect(result.logs).toContainEqual(expect.objectContaining({ message: "cleanup" }));
-    expect(await Effect.runPromise(f.executor.lookup(f.key, 1))).toMatchObject({
-      kind: "finished",
-      result,
-    });
-  } finally {
-    if (scratch !== undefined) {
-      await chmod(join(scratch, "locked"), 0o700);
-      await rm(scratch, { recursive: true, force: true });
-    }
-  }
-});
-
 test("a post-claim staging failure stays infrastructure and seals the attempt against replay", async () => {
   const f = await fixture();
 
-  const executor = new LocalExecutor({
-    home: f.home,
-    workspace: f.workspace,
-    mode: "sandbox",
-    secrets: [],
-    bundlePath: () => f.home,
-  });
+  const executor = f.executorFor({ bundlePath: () => f.home });
 
   const result = await Effect.runPromise(
     executor.execute(f.key, 1, f.spec, new AbortController().signal).pipe(Effect.result),
@@ -404,10 +321,6 @@ for (const problem of ["program", "cwd", "env", "loop", "flags"] as const) {
           : ["/bin/echo", "ok"],
     );
 
-    if (spec.kind !== "command") {
-      throw new Error("Expected command fixture.");
-    }
-
     if (problem === "cwd") {
       spec.cwd = "missing-fixture-directory";
     }
@@ -439,45 +352,45 @@ for (const problem of ["program", "cwd", "env", "loop", "flags"] as const) {
   });
 }
 
-test("a timed-out command retains output and cleanup diagnostics together", async () => {
-  const f = await fixture();
+for (const outcome of ["success", "timeout"] as const) {
+  test(`failed scratch cleanup preserves the command's ${outcome} and captured output`, async () => {
+    const f = await fixture();
 
-  const spec = commandSpec([
-    "/bin/sh",
-    "-c",
-    'mkdir "$TMPDIR/locked"; touch "$TMPDIR/locked/file"; chmod 000 "$TMPDIR/locked"; printf %s "$TMPDIR"; sleep 10',
-  ]);
+    const lock =
+      'mkdir "$TMPDIR/locked"; touch "$TMPDIR/locked/file"; chmod 000 "$TMPDIR/locked"; printf %s "$TMPDIR"';
 
-  if (spec.kind !== "command") {
-    throw new Error("Expected command fixture.");
-  }
+    const spec = commandSpec(
+      ["/bin/sh", "-c", outcome === "timeout" ? `${lock}; sleep 10` : lock],
+      { timeout: 2000 },
+    );
 
-  spec.timeoutMs = 2000;
-  let scratch: string | undefined;
-
-  try {
     const result = await Effect.runPromise(
       f.executor.execute(f.key, 1, spec, new AbortController().signal),
     );
 
     const stdout = result.logs.find((log) => log.message === "stdout");
-    scratch = Schema.decodeUnknownSync(Schema.NonEmptyString)(stdout?.data);
-    expect(result).toMatchObject({
-      kind: "failed",
-      error: { code: "execution", message: expect.stringContaining("timed out") },
-    });
-    expect(result.logs).toContainEqual(expect.objectContaining({ message: "cleanup" }));
-    expect(await Effect.runPromise(f.executor.lookup(f.key, 1))).toMatchObject({
-      kind: "finished",
-      result,
-    });
-  } finally {
-    if (scratch !== undefined) {
+    const scratch = Schema.decodeUnknownSync(Schema.NonEmptyString)(stdout?.data);
+
+    onCleanup(async () => {
       if (existsSync(join(scratch, "locked"))) {
         await chmod(join(scratch, "locked"), 0o700);
       }
 
       await rm(scratch, { recursive: true, force: true });
-    }
-  }
-});
+    });
+
+    expect(result).toMatchObject(
+      outcome === "success"
+        ? { kind: "succeeded", output: { stdout: scratch, stderr: "", exitCode: 0 } }
+        : {
+            kind: "failed",
+            error: { code: "execution", message: expect.stringContaining("timed out") },
+          },
+    );
+    expect(result.logs).toContainEqual(expect.objectContaining({ message: "cleanup" }));
+    expect(await Effect.runPromise(f.executor.lookup(f.key, 1))).toMatchObject({
+      kind: "finished",
+      result,
+    });
+  });
+}

@@ -4,6 +4,7 @@ import type { SqlDriver, SqlStatement, SqlTransactionMode, SqlValue } from "./dr
 
 export class BunSqlDriver implements SqlDriver {
   private readonly db: Database;
+  readonly supportsOctetLength: boolean;
 
   constructor(file: string) {
     if (file !== ":memory:") {
@@ -17,18 +18,14 @@ export class BunSqlDriver implements SqlDriver {
     }
 
     this.db = new Database(file, { create: true });
+    this.supportsOctetLength =
+      this.db.query("SELECT 1 FROM pragma_function_list WHERE name='octet_length'").get() !== null;
   }
 
   query<Row = Record<string, SqlValue>, Params extends SqlValue[] = SqlValue[]>(
     sql: string,
   ): SqlStatement<Row, Params> {
-    const statement = this.db.query<Row, SqlValue[]>(sql);
-
-    return {
-      get: (...params) => statement.get(...params),
-      all: (...params) => statement.all(...params),
-      run: (...params) => ({ changes: statement.run(...params).changes }),
-    };
+    return this.db.query<Row, SqlValue[]>(sql);
   }
 
   exec(sql: string): void {

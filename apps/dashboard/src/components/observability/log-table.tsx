@@ -1,17 +1,16 @@
-import { nodeIdParts } from "@loopy/contract";
+import { type LogSummaryView, nodeIdParts } from "@loopy/contract";
 import { Link } from "@tanstack/react-router";
 import { Schema } from "effect";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, memo, type ReactNode, useState } from "react";
 import { preciseTime, shortId } from "../../lib/format";
 import { useLog } from "../../lib/ui-data";
-import type { LogRow } from "../../lib/view-models";
 import { JsonBlock } from "../json-preview";
 import { Load } from "../ui/load";
 import { LevelPill } from "../ui/status";
 
 const isText = Schema.is(Schema.String);
 
-export function LogMessage({ log }: { log: Pick<LogRow, "message" | "textPreview"> }) {
+export function LogMessage({ log }: { log: Pick<LogSummaryView, "message" | "textPreview"> }) {
   if (log.textPreview === undefined) {
     return log.message;
   }
@@ -24,7 +23,7 @@ export function LogMessage({ log }: { log: Pick<LogRow, "message" | "textPreview
   );
 }
 
-export function LogDetail({ log }: { log: LogRow }) {
+export function LogDetail({ log }: { log: LogSummaryView }) {
   const detail = useLog(log.id);
 
   return (
@@ -67,12 +66,56 @@ const COLUMNS = [
   { key: "open", label: <span className="sr-only">Full line</span>, className: "w-16" },
 ] satisfies { key: string; label: ReactNode; className?: string }[];
 
+const LogCells = memo(function LogCells({
+  log,
+  withRun,
+}: {
+  log: LogSummaryView;
+  withRun: boolean;
+}) {
+  return (
+    <>
+      <td className="font-mono text-xs text-muted tabular-nums" title={log.at}>
+        {preciseTime(log.at)}
+      </td>
+      <td>
+        <LevelPill level={log.level} />
+      </td>
+      {withRun && (
+        <td className="max-w-48 truncate text-xs">
+          <Link
+            to="/runs/$runId"
+            params={{ runId: log.runId }}
+            className="text-ink hover:text-active"
+          >
+            {log.slug} <span className="font-mono text-muted">{shortId(log.runId)}</span>
+          </Link>
+        </td>
+      )}
+      <td className="max-w-44 truncate font-mono text-xs">
+        <Link
+          to="/runs/$runId"
+          params={{ runId: log.runId }}
+          search={{ node: log.nodeId }}
+          className="text-ink hover:text-active"
+        >
+          {nodeIdParts(log.nodeId).local}
+          {log.attempt > 1 && <span className="text-faint"> try {log.attempt}</span>}
+        </Link>
+      </td>
+      <td className="max-w-0 truncate font-mono text-xs" title={log.textPreview ?? log.message}>
+        <LogMessage log={log} />
+      </td>
+    </>
+  );
+});
+
 export function LogTable({
   rows,
   busy,
   withRun,
 }: {
-  rows: LogRow[];
+  rows: LogSummaryView[];
   busy: boolean;
   withRun: boolean;
 }) {
@@ -95,40 +138,7 @@ export function LogTable({
           {rows.map((log) => (
             <Fragment key={log.id}>
               <tr aria-selected={open === log.id}>
-                <td className="font-mono text-xs text-muted tabular-nums" title={log.at}>
-                  {preciseTime(log.at)}
-                </td>
-                <td>
-                  <LevelPill level={log.level} />
-                </td>
-                {withRun && (
-                  <td className="max-w-48 truncate text-xs">
-                    <Link
-                      to="/runs/$runId"
-                      params={{ runId: log.runId }}
-                      className="text-ink hover:text-active"
-                    >
-                      {log.slug} <span className="font-mono text-muted">{shortId(log.runId)}</span>
-                    </Link>
-                  </td>
-                )}
-                <td className="max-w-44 truncate font-mono text-xs">
-                  <Link
-                    to="/runs/$runId"
-                    params={{ runId: log.runId }}
-                    search={{ node: log.nodeId }}
-                    className="text-ink hover:text-active"
-                  >
-                    {nodeIdParts(log.nodeId).local}
-                    {log.attempt > 1 && <span className="text-faint"> try {log.attempt}</span>}
-                  </Link>
-                </td>
-                <td
-                  className="max-w-0 truncate font-mono text-xs"
-                  title={log.textPreview ?? log.message}
-                >
-                  <LogMessage log={log} />
-                </td>
+                <LogCells log={log} withRun={withRun} />
                 <td className="text-right">
                   <button
                     type="button"
@@ -136,7 +146,7 @@ export function LogTable({
                     aria-expanded={open === log.id}
                     onClick={() => setOpen(open === log.id ? null : log.id)}
                   >
-                    {log.hasData ? "Data" : "Open"}
+                    {log.dataBytes > 0 ? "Data" : "Open"}
                   </button>
                 </td>
               </tr>

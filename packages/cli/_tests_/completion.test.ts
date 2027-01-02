@@ -1,38 +1,22 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RecordSpec } from "@loopy/core";
-import { readDaemonFile } from "@loopy/runtime/local";
+import { Registry, readDaemonFile } from "@loopy/runtime/local";
+import { Effect } from "effect";
 import { fixture } from "../../compiler/_tests_/fixtures/project";
+import { compiledBody } from "../../runtime/_tests_/fixtures/compiled";
 import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
 import { startTestDaemon } from "../../runtime/_tests_/fixtures/server";
-import { run as runCommand } from "../src/commands/run";
 import { analyzeCompletion } from "../src/completion/analyze";
-import { inputValueCandidates, runFlagCandidates } from "../src/completion/candidates";
 import { formatCandidates } from "../src/completion/scripts";
 import { COMMANDS } from "../src/table";
-import { usage } from "../src/usage";
-import { CLI, cli } from "./fixtures/cli";
-
-const SAMPLE_SPEC: RecordSpec = {
-  env: "string",
-  count: "number",
-  "tag?": "string",
-  "dryRun?": "boolean",
-  home: "string",
-  "help?": "boolean",
-};
+import { CLI, capture, cli } from "./fixtures/cli";
 
 type ShellEnv = {
   readonly cwd: string;
   readonly home: string;
   readonly binDir: string;
   readonly zdotdir?: string;
-};
-
-type CompletionCase = {
-  readonly words: readonly string[];
-  readonly cword: number;
 };
 
 function makeLoopyShim(directory: string): string {
@@ -68,13 +52,11 @@ async function runShell(shell: "/bin/bash" | "/bin/zsh", script: string, options
     stderr: "pipe",
   });
 
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
+  const { stdout, code, stderr } = await capture(child);
+  expect(code, stderr).toBe(0);
+  expect(stderr).toBe("");
 
-  return { stdout, stderr, code };
+  return stdout;
 }
 
 function splitCases(stdout: string, count: number): string[][] {
@@ -85,11 +67,11 @@ function splitCases(stdout: string, count: number): string[][] {
 }
 
 /** Loads the bash completion script once and runs multiple Tab invocations in one session. */
-async function runBashSession(options: ShellEnv, cases: readonly CompletionCase[]) {
-  const body = cases.flatMap(({ words, cword }) => [
+async function runBashSession(options: ShellEnv, cases: readonly string[][]) {
+  const body = cases.flatMap((words) => [
     'printf "%s\\n" "---CASE---"',
     `COMP_WORDS=(${words.map((word) => JSON.stringify(word)).join(" ")})`,
-    `COMP_CWORD=${cword}`,
+    `COMP_CWORD=${words.length - 1}`,
     "_loopy_completion",
     'for item in "${COMPREPLY[@]}"; do printf "%s\\n" "$item"; done',
   ]);
@@ -100,17 +82,13 @@ async function runBashSession(options: ShellEnv, cases: readonly CompletionCase[
     ...body,
   ].join("\n");
 
-  const result = await runShell("/bin/bash", script, options);
-  expect(result.code).toBe(0);
-  expect(result.stderr).toBe("");
-
-  return splitCases(result.stdout, cases.length);
+  return splitCases(await runShell("/bin/bash", script, options), cases.length);
 }
 
 /** Loads the zsh completion script once and runs multiple Tab invocations in one session. */
 async function runZshSession(
   options: ShellEnv & { readonly zdotdir: string },
-  cases: readonly CompletionCase[],
+  cases: readonly string[][],
   mode: "eval" | "fpath" = "eval",
 ) {
   const setup =
@@ -128,10 +106,10 @@ async function runZshSession(
           '[[ "${_comps[loopy]}" == "_loopy" ]] || exit 92',
         ];
 
-  const body = cases.flatMap(({ words, cword }) => [
+  const body = cases.flatMap((words) => [
     'print -r -- "---CASE---"',
     `words=(${words.map((word) => JSON.stringify(word)).join(" ")})`,
-    `CURRENT=${cword + 1}`,
+    `CURRENT=${words.length}`,
     "_loopy",
   ]);
 
@@ -141,324 +119,117 @@ async function runZshSession(
     ...body,
   ].join("\n");
 
-  const result = await runShell("/bin/zsh", script, options);
-  expect(result.code).toBe(0);
-  expect(result.stderr).toBe("");
-
-  return splitCases(result.stdout, cases.length);
+  return splitCases(await runShell("/bin/zsh", script, options), cases.length);
 }
 
 async function savedDaemonFixture() {
-  const seed = fixture("deploy-app", "run: () => null");
-  const f = { ...seed, home: join(seed.cwd, "daemon home") };
-  const marker = join(f.cwd, "ran.txt");
-  const trapMarker = join(f.cwd, "trap.txt");
+  const cwd = qualityTestRoot("completion");
+  const home = join(cwd, "daemon home");
+  const registry = await Effect.runPromise(Registry.make(home));
+  const file = join(cwd, "deploy-app.loopy.ts");
 
+  const project = await compiledBody("deploy-app", file, {
+    description: "Deploy an app",
+    input: {
+      env: "string",
+      count: "number",
+      "tag?": "string",
+      "dryRun?": "boolean",
+      home: "string",
+      "help?": "boolean",
+    },
+  });
+
+  const global = await compiledBody("global-sync", join(cwd, "global-sync.loopy.ts"), {
+    description: "Sync global state",
+    scope: "global",
+    input: { target: "string", "verbose?": "boolean", "cwd?": "string" },
+  });
+
+  await Effect.runPromise(registry.save(project));
+  await Effect.runPromise(registry.save(global));
+
+  // Completion must read the saved schema even if its author file has changed.
+  const trapMarker = join(cwd, "trap.txt");
   writeFileSync(
-    f.file,
-    `import { loopy, sh } from "@hatimcodes/loopy";
-export default loopy("deploy-app", {
-  description: "Deploy an app",
-  input: {
-    env: "string",
-    count: "number",
-    "tag?": "string",
-    "dryRun?": "boolean",
-    home: "string",
-    "help?": "boolean",
-  },
-  run: ({ input }) => {
-    sh(["sh", "-c", "echo ran > ${marker}"]);
-    return input.get("env");
-  },
-});`,
-  );
-
-  const globalFile = join(f.cwd, "global-sync.loopy.ts");
-
-  writeFileSync(
-    globalFile,
-    `import { loopy } from "@hatimcodes/loopy";
-export default loopy("global-sync", {
-  description: "Sync global state",
-  scope: "global",
-  input: {
-    target: "string",
-    "verbose?": "boolean",
-    "cwd?": "string",
-  },
-  run: ({ input }) => input.get("target"),
-});`,
-  );
-
-  writeFileSync(
-    join(f.cwd, "trap.loopy.ts"),
+    file,
     `import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(trapMarker)}, "executed");
 export default {};`,
   );
 
-  await startTestDaemon(f);
-  expect((await cli(f, "save", f.file)).code).toBe(0);
-  expect((await cli(f, "save", globalFile)).code).toBe(0);
+  await startTestDaemon({ cwd, home });
 
-  return { ...f, marker, trapMarker };
+  return { cwd, home, trapMarker };
 }
 
-test("usage lists completion command and hides internal __complete", () => {
-  const help = usage(COMMANDS);
-  expect(help).toContain("loopy completion <shell>");
-  expect(help).not.toContain("__complete");
-});
+const GLOBAL_FLAGS = ["--home", "--cwd", "--require-daemon", "--help"];
 
-test("analyzeCompletion handles commands, subcommands, choices, prefixes, and normal CLI syntax", () => {
-  const top = analyzeCompletion(COMMANDS, "zsh", 1, ["loopy", ""]);
-  expect(top.kind).toBe("static");
+const RUN_FLAGS = ["--wait", "--output-only"];
 
-  if (top.kind === "static") {
-    const values = top.candidates.map((candidate) => candidate.value);
-    expect(values).toContain("run");
-    expect(values).toContain("completion");
-    expect(values).not.toContain("__complete");
+const INPUT_FLAGS = ["--input-json", "--input-file"];
+
+function staticValues(shell: "bash" | "zsh", ...words: string[]) {
+  const query = analyzeCompletion(COMMANDS, shell, words.length, ["loopy", ...words]);
+
+  if (query.kind !== "static") {
+    throw new Error(`Expected static completions, got ${query.kind}`);
   }
 
+  return query.candidates.map(({ value }) => value);
+}
+
+test("completion handles shell-specific word breaks and skips daemon lookups for JSON input", () => {
+  const top = staticValues("zsh", "");
+  expect(top).toContain("completion");
+  expect(top).not.toContain("__complete");
+  expect(staticValues("zsh", "daemon", "s")).toEqual(["status", "stop"]);
+  expect(staticValues("zsh", "completion", "")).toEqual(["zsh", "bash"]);
+  expect(staticValues("zsh", "--home", "")).toEqual([]);
+  expect(staticValues("zsh", "graph", "app", "--format", "t")).toEqual(["text"]);
+  expect(staticValues("zsh", "graph", "app", "--format=j")).toEqual(["--format=json"]);
+  expect(staticValues("bash", "graph", "app", "--format", "=", "j")).toEqual(["json"]);
+  expect(staticValues("bash", "graph", "app", "--format", "=")).toEqual(["=json", "=text"]);
+
+  for (const flag of ["--input-json={}", "--input-file=config.json"]) {
+    expect(staticValues("zsh", flag, "run", "global-sync", "--")).toEqual([
+      ...RUN_FLAGS,
+      ...GLOBAL_FLAGS,
+    ]);
+    expect(staticValues("bash", "run", "global-sync", flag, "--wait", "--")).toEqual([
+      "--output-only",
+      ...GLOBAL_FLAGS,
+    ]);
+  }
+});
+
+test("a partial command after the cursor can set the home without discarding candidates", () => {
   for (const shell of ["bash", "zsh"] as const) {
     expect(
-      analyzeCompletion(COMMANDS, shell, 2, ["loopy", "run", "", "--home", "/other-home", "--cwd"]),
-    ).toMatchObject({ kind: "slugs", home: "/other-home" });
+      analyzeCompletion(COMMANDS, shell, 2, [
+        "loopy",
+        "run",
+        "dep",
+        "--home",
+        "/other-home",
+        "--cwd",
+      ]),
+    ).toMatchObject({ kind: "slugs", prefix: "dep", home: "/other-home" });
   }
 
   const beforeRun = analyzeCompletion(COMMANDS, "zsh", 1, [
     "loopy",
     "--",
     "run",
-    "my-script",
-    "--dry-run",
+    "deploy-app",
+    "--dryRun",
     "true",
   ]);
 
-  expect(
-    beforeRun.kind === "static" && beforeRun.candidates.some(({ value }) => value === "--home"),
-  ).toBe(true);
-  expect(analyzeCompletion(COMMANDS, "bash", 2, ["loopy", "run", "", "--cwd"]).kind).toBe("slugs");
-
-  expect(analyzeCompletion(COMMANDS, "zsh", 2, ["loopy", "daemon", "s"])).toEqual({
+  expect(beforeRun).toMatchObject({
     kind: "static",
-    candidates: [
-      { value: "status", description: expect.any(String) },
-      { value: "stop", description: expect.any(String) },
-    ],
+    candidates: expect.arrayContaining([expect.objectContaining({ value: "--home" })]),
   });
-
-  expect(analyzeCompletion(COMMANDS, "zsh", 2, ["loopy", "completion", ""])).toEqual({
-    kind: "static",
-    candidates: [
-      { value: "zsh", description: expect.any(String) },
-      { value: "bash", description: expect.any(String) },
-    ],
-  });
-
-  expect(analyzeCompletion(COMMANDS, "zsh", 4, ["loopy", "graph", "app", "--format", "t"])).toEqual(
-    {
-      kind: "static",
-      candidates: [{ value: "text" }],
-    },
-  );
-
-  expect(analyzeCompletion(COMMANDS, "zsh", 3, ["loopy", "graph", "app", "--format=j"])).toEqual({
-    kind: "static",
-    candidates: [{ value: "--format=json" }],
-  });
-
-  expect(
-    analyzeCompletion(COMMANDS, "bash", 5, ["loopy", "graph", "app", "--format", "=", "j"]),
-  ).toEqual({
-    kind: "static",
-    candidates: [{ value: "json" }],
-  });
-
-  expect(
-    analyzeCompletion(COMMANDS, "bash", 4, ["loopy", "graph", "app", "--format", "="]),
-  ).toEqual({
-    kind: "static",
-    candidates: [{ value: "=json" }, { value: "=text" }],
-  });
-
-  expect(
-    analyzeCompletion(COMMANDS, "zsh", 4, ["loopy", "--home", "/tmp/h", "run", "dep"]),
-  ).toEqual({
-    kind: "slugs",
-    prefix: "dep",
-    home: "/tmp/h",
-    cwd: undefined,
-  });
-
-  expect(
-    analyzeCompletion(COMMANDS, "bash", 5, ["loopy", "--home", "=", "/tmp/h", "run", "dep"]),
-  ).toEqual({
-    kind: "slugs",
-    prefix: "dep",
-    home: "/tmp/h",
-    cwd: undefined,
-  });
-
-  expect(analyzeCompletion(COMMANDS, "zsh", 4, ["loopy", "run", "deploy", "--env", ""])).toEqual({
-    kind: "input-value",
-    slug: "deploy",
-    inputName: "env",
-    prefix: "",
-    style: "plain",
-    home: undefined,
-    cwd: undefined,
-  });
-
-  expect(analyzeCompletion(COMMANDS, "zsh", 2, ["loopy", "--home", ""])).toEqual({
-    kind: "static",
-    candidates: [],
-  });
-});
-
-test("completion shares input tracking across the command path and skips graph queries for JSON input", () => {
-  expect(
-    analyzeCompletion(COMMANDS, "zsh", 4, ["loopy", "--target=alpha", "run", "global-sync", "--t"]),
-  ).toMatchObject({
-    kind: "run-flags",
-    usedInputs: new Set(["target"]),
-  });
-
-  for (const flag of ["--input-json={}", "--input-file=config.json"]) {
-    expect(
-      analyzeCompletion(COMMANDS, "zsh", 4, ["loopy", flag, "run", "global-sync", "--"]),
-    ).toMatchObject({
-      kind: "static",
-      candidates: [
-        { value: "--wait" },
-        { value: "--output-only" },
-        { value: "--home" },
-        { value: "--cwd" },
-        { value: "--require-daemon" },
-        { value: "--help" },
-      ],
-    });
-  }
-});
-
-test("runFlagCandidates orders required before optional, avoids collisions before --, and unlocks them after --", () => {
-  const before = runFlagCandidates({
-    command: runCommand,
-    inputSpec: SAMPLE_SPEC,
-    prefix: "--",
-    afterSeparator: false,
-    usedOptions: new Set(),
-    usedInputs: new Set(),
-  });
-
-  expect(before.map((candidate) => candidate.value)).toEqual([
-    "--count",
-    "--env",
-    "--dryRun",
-    "--tag",
-    "--input-json",
-    "--input-file",
-    "--wait",
-    "--output-only",
-    "--",
-    "--home",
-    "--cwd",
-    "--require-daemon",
-    "--help",
-  ]);
-  expect(before[0]?.description).toBe("required number");
-  expect(before[2]?.description).toBe("optional boolean");
-  expect(before.find((candidate) => candidate.value === "--home")?.description).toContain(
-    "use -- --home for workflow input",
-  );
-
-  const after = runFlagCandidates({
-    command: runCommand,
-    inputSpec: SAMPLE_SPEC,
-    prefix: "--",
-    afterSeparator: true,
-    usedOptions: new Set(["home"]),
-    usedInputs: new Set(["env"]),
-  });
-
-  expect(after.map((candidate) => candidate.value)).toEqual([
-    "--count",
-    "--home",
-    "--dryRun",
-    "--help",
-    "--tag",
-  ]);
-
-  const withNamedInput = runFlagCandidates({
-    command: runCommand,
-    inputSpec: SAMPLE_SPEC,
-    prefix: "--",
-    afterSeparator: false,
-    usedOptions: new Set(),
-    usedInputs: new Set(["env"]),
-  });
-
-  expect(withNamedInput.map((candidate) => candidate.value)).not.toContain("--env");
-  expect(withNamedInput.map((candidate) => candidate.value)).not.toContain("--input-json");
-  expect(withNamedInput.map((candidate) => candidate.value)).not.toContain("--input-file");
-  expect(withNamedInput.map((candidate) => candidate.value)).toContain("--wait");
-
-  const withJsonInput = runFlagCandidates({
-    command: runCommand,
-    inputSpec: SAMPLE_SPEC,
-    prefix: "--",
-    afterSeparator: false,
-    usedOptions: new Set(["input-json", "wait"]),
-    usedInputs: new Set(),
-  });
-
-  expect(withJsonInput.map((candidate) => candidate.value)).toEqual([
-    "--output-only",
-    "--home",
-    "--cwd",
-    "--require-daemon",
-    "--help",
-  ]);
-
-  const schemaInput = runFlagCandidates({
-    command: runCommand,
-    inputSpec: "schema",
-    prefix: "--",
-    afterSeparator: false,
-    usedOptions: new Set(),
-    usedInputs: new Set(),
-  });
-
-  expect(schemaInput.map((candidate) => candidate.value)).toEqual([
-    "--input-json",
-    "--input-file",
-    "--wait",
-    "--output-only",
-    "--home",
-    "--cwd",
-    "--require-daemon",
-    "--help",
-  ]);
-
-  expect(
-    inputValueCandidates({
-      inputSpec: SAMPLE_SPEC,
-      inputName: "dryRun",
-      prefix: "t",
-      style: "full",
-      optionPrefix: "--dryRun",
-    }),
-  ).toEqual([{ value: "--dryRun=true" }]);
-  expect(
-    inputValueCandidates({
-      inputSpec: SAMPLE_SPEC,
-      inputName: "env",
-      prefix: "",
-      style: "plain",
-    }),
-  ).toEqual([]);
 });
 
 test("formatCandidates strips control characters for zsh and bash", () => {
@@ -483,23 +254,18 @@ test("bash adapter completes saved slugs and input flags in isolated home and un
   const unrelatedCwd = qualityTestRoot("completion-bash-unrelated", { outsideCheckout: true });
 
   const projectResults = await runBashSession({ cwd: f.cwd, home: f.home, binDir }, [
-    { words: ["loopy", "run", ""], cword: 2 },
-    { words: ["loopy", "run", "dep"], cword: 2 },
-    { words: ["loopy", "schedule", ""], cword: 2 },
-    { words: ["loopy", "runs", "gl"], cword: 2 },
-    { words: ["loopy", "graph", ""], cword: 2 },
-    { words: ["loopy", "run", "deploy-app", "--"], cword: 3 },
-    { words: ["loopy", "run", "deploy-app", "--e"], cword: 3 },
-    {
-      words: ["loopy", "run", "deploy-app", "--env", "=", "prod", "--count", "-2", "--"],
-      cword: 8,
-    },
-    { words: ["loopy", "run", "deploy-app", "--dryRun", "=", "t"], cword: 5 },
-    { words: ["loopy", "run", "deploy-app", "--", "--"], cword: 4 },
-    {
-      words: ["loopy", "--home", "=", f.home, "run", "deploy-app", "--", "--h"],
-      cword: 7,
-    },
+    ["loopy", "run", ""],
+    ["loopy", "run", "dep"],
+    ["loopy", "schedule", ""],
+    ["loopy", "runs", "gl"],
+    ["loopy", "graph", ""],
+    ["loopy", "run", "deploy-app", "--"],
+    ["loopy", "run", "deploy-app", "--e"],
+    ["loopy", "run", "deploy-app", "--env", "=", "prod", "--count", "-2", "--"],
+    ["loopy", "run", "deploy-app", "--env", ""],
+    ["loopy", "run", "deploy-app", "--dryRun", "=", "t"],
+    ["loopy", "run", "deploy-app", "--", "--"],
+    ["loopy", "--home", "=", f.home, "run", "deploy-app", "--", "--h"],
   ]);
 
   expect(projectResults).toEqual([
@@ -508,64 +274,28 @@ test("bash adapter completes saved slugs and input flags in isolated home and un
     ["deploy-app", "global-sync"],
     ["global-sync"],
     ["deploy-app", "global-sync"],
-    [
-      "--count",
-      "--env",
-      "--dryRun",
-      "--tag",
-      "--input-json",
-      "--input-file",
-      "--wait",
-      "--output-only",
-      "--",
-      "--home",
-      "--cwd",
-      "--require-daemon",
-      "--help",
-    ],
+    ["--count", "--env", "--dryRun", "--tag", ...INPUT_FLAGS, ...RUN_FLAGS, "--", ...GLOBAL_FLAGS],
     ["--env"],
-    [
-      "--dryRun",
-      "--tag",
-      "--wait",
-      "--output-only",
-      "--",
-      "--home",
-      "--cwd",
-      "--require-daemon",
-      "--help",
-    ],
+    ["--dryRun", "--tag", ...RUN_FLAGS, "--", ...GLOBAL_FLAGS],
+    [],
     ["true"],
     ["--count", "--env", "--home", "--dryRun", "--help", "--tag"],
     ["--home", "--help"],
   ]);
 
   const unrelatedResults = await runBashSession({ cwd: unrelatedCwd, home: f.home, binDir }, [
-    { words: ["loopy", "run", ""], cword: 2 },
-    { words: ["loopy", "run", "global-sync", "--"], cword: 3 },
-    { words: ["loopy", "run", "global-sync", "--", "--c"], cword: 4 },
+    ["loopy", "run", ""],
+    ["loopy", "run", "global-sync", "--"],
+    ["loopy", "run", "global-sync", "--", "--c"],
   ]);
 
   expect(unrelatedResults).toEqual([
     ["deploy-app", "global-sync"],
-    [
-      "--target",
-      "--verbose",
-      "--input-json",
-      "--input-file",
-      "--wait",
-      "--output-only",
-      "--",
-      "--home",
-      "--cwd",
-      "--require-daemon",
-      "--help",
-    ],
+    ["--target", "--verbose", ...INPUT_FLAGS, ...RUN_FLAGS, "--", ...GLOBAL_FLAGS],
     ["--cwd"],
   ]);
 
   expect(JSON.parse((await cli(f, "runs")).stdout)).toEqual([]);
-  expect(existsSync(f.marker)).toBe(false);
   expect(existsSync(f.trapMarker)).toBe(false);
 }, 15_000);
 
@@ -578,10 +308,10 @@ test("zsh adapter completes saved slugs and input flags via eval and fpath in is
   const [slugs, flags, inlineBool, afterSep] = await runZshSession(
     { cwd: f.cwd, home: f.home, binDir, zdotdir },
     [
-      { words: ["loopy", "run", ""], cword: 2 },
-      { words: ["loopy", "run", "deploy-app", "--"], cword: 3 },
-      { words: ["loopy", "run", "deploy-app", "--dryRun=t"], cword: 3 },
-      { words: ["loopy", "run", "deploy-app", "--", "--h"], cword: 4 },
+      ["loopy", "run", ""],
+      ["loopy", "run", "deploy-app", "--"],
+      ["loopy", "run", "deploy-app", "--dryRun=t"],
+      ["loopy", "run", "deploy-app", "--", "--h"],
     ],
     "eval",
   );
@@ -594,14 +324,17 @@ test("zsh adapter completes saved slugs and input flags via eval and fpath in is
     "--tag:optional string",
   ]);
   expect(flags).toContain("--:Pass reserved input flags (--home, --help)");
+  expect(flags?.find((item) => item.startsWith("--home:"))).toContain(
+    "use -- --home for workflow input",
+  );
   expect(inlineBool).toEqual(["--dryRun=true"]);
   expect(afterSep).toEqual(["--home:required string", "--help:optional boolean"]);
 
   const [fpathSlugs, fpathFlags] = await runZshSession(
     { cwd: f.cwd, home: f.home, binDir, zdotdir: qualityTestRoot("completion-zdotdir-fpath") },
     [
-      { words: ["loopy", "run", "dep"], cword: 2 },
-      { words: ["loopy", "run", "deploy-app", "--e"], cword: 3 },
+      ["loopy", "run", "dep"],
+      ["loopy", "run", "deploy-app", "--e"],
     ],
     "fpath",
   );
@@ -612,9 +345,9 @@ test("zsh adapter completes saved slugs and input flags via eval and fpath in is
   const [unrelatedSlugs, unrelatedAfterSep, repeatedInput] = await runZshSession(
     { cwd: unrelatedCwd, home: f.home, binDir, zdotdir },
     [
-      { words: ["loopy", "run", ""], cword: 2 },
-      { words: ["loopy", "run", "global-sync", "--", "--c"], cword: 4 },
-      { words: ["loopy", "--target=alpha", "run", "global-sync", "--t"], cword: 4 },
+      ["loopy", "run", ""],
+      ["loopy", "run", "global-sync", "--", "--c"],
+      ["loopy", "--target=alpha", "run", "global-sync", "--t"],
     ],
     "eval",
   );
@@ -624,7 +357,6 @@ test("zsh adapter completes saved slugs and input flags via eval and fpath in is
   expect(unrelatedAfterSep).toEqual(["--cwd:optional string"]);
 
   expect(JSON.parse((await cli(f, "runs")).stdout)).toEqual([]);
-  expect(existsSync(f.marker)).toBe(false);
   expect(existsSync(f.trapMarker)).toBe(false);
 }, 15_000);
 
@@ -636,23 +368,11 @@ test("tabbing when the daemon is stopped never spawns a daemon and still complet
   expect(readDaemonFile(f.home)).toBeUndefined();
 
   const results = await runBashSession(env, [
-    { words: ["loopy", "run", ""], cword: 2 },
-    { words: ["loopy", "run", "missing", "--"], cword: 3 },
+    ["loopy", "run", ""],
+    ["loopy", "run", "missing", "--"],
   ]);
 
-  expect(results).toEqual([
-    [],
-    [
-      "--input-json",
-      "--input-file",
-      "--wait",
-      "--output-only",
-      "--home",
-      "--cwd",
-      "--require-daemon",
-      "--help",
-    ],
-  ]);
+  expect(results).toEqual([[], [...INPUT_FLAGS, ...RUN_FLAGS, ...GLOBAL_FLAGS]]);
   expect(readDaemonFile(f.home)).toBeUndefined();
 });
 
@@ -697,7 +417,7 @@ async function completeInTerminal(
   { cwd, home, binDir }: ShellEnv,
   cases: readonly string[],
 ) {
-  const capture =
+  const insertion =
     shell === "bash"
       ? 'local entry; entry="$(history 1)"; printf "\\nINSERTED:loopy %s\\n" "${entry#*  loopy }"'
       : 'printf "\\nINSERTED:%s\\n" "$LOOPY_LINE"';
@@ -711,7 +431,7 @@ async function completeInTerminal(
           "bindkey '^J' _loopy_record",
         ]
       : ["set -o history"]),
-    `loopy() { if [[ "$1" == __complete ]]; then command loopy "$@"; else ${capture}; fi; }`,
+    `loopy() { if [[ "$1" == __complete ]]; then command loopy "$@"; else ${insertion}; fi; }`,
     `eval "$(command loopy completion ${shell})"`,
     "PS1='loopy-test> '",
   ].join("\n");
@@ -734,11 +454,7 @@ async function completeInTerminal(
     stderr: "pipe",
   });
 
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
+  const { stdout, stderr, code } = await capture(child);
 
   expect(stderr).toBe("");
   expect(code).toBe(0);

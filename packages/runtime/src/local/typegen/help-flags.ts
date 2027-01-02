@@ -34,20 +34,14 @@ function choicesAfter(lines: string[], start: number): string[] | undefined {
   return undefined;
 }
 
-function descriptionLines(options: string[], index: number): string[] {
-  const description: string[] = [options[index] ?? ""];
+function description(options: string[], index: number) {
+  let end = index + 1;
 
-  for (let next = index + 1; next < options.length; next += 1) {
-    const candidate = options[next] ?? "";
-
-    if (OPTION_START.test(candidate)) {
-      break;
-    }
-
-    description.push(candidate);
+  while (end < options.length && !OPTION_START.test(options[end] ?? "")) {
+    end += 1;
   }
 
-  return description;
+  return options.slice(index, end).join(" ");
 }
 
 function flagKind(placeholder: string | undefined): CommandFlag["kind"] {
@@ -71,29 +65,18 @@ function parseFlagMatch(match: RegExpExecArray, options: string[], index: number
       placeholder?.includes("...") ||
       (kind === "string" && placeholder?.endsWith("s")) ||
       /\b(?:repeatable|can be repeated|multiple)\b|\b(?:assign|add|request) (?:people|[a-z]+s)\b/i.test(
-        descriptionLines(options, index).join(" "),
+        description(options, index),
       ),
   );
 
-  let flag: CommandFlag = { cli, kind };
-
-  if (repeatable) {
-    flag = { ...flag, repeatable: true };
-  }
-
-  if (optionalValue) {
-    flag = { ...flag, optionalValue: true };
-  }
-
-  if (match[4] || match[2] === "=") {
-    flag = { ...flag, style: "equals" };
-  }
-
-  if (choices?.length) {
-    flag = { ...flag, choices };
-  }
-
-  return flag;
+  return {
+    cli,
+    kind,
+    ...(repeatable && { repeatable: true }),
+    ...(optionalValue && { optionalValue: true }),
+    ...((match[4] || match[2] === "=") && { style: "equals" }),
+    ...(choices?.length && { choices }),
+  };
 }
 
 export function parseFlags(lines: string[], warnings: string[]) {

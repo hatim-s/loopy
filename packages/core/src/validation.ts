@@ -1,3 +1,5 @@
+import type { Json } from "./json";
+
 // BOUNDARY: JSON files, HTTP bodies and imported module fields remain untrusted until their domain validators check each field.
 type UnknownRecord = Record<string, unknown>;
 
@@ -32,4 +34,34 @@ export function isNumber(value: unknown): value is number {
 
 export function isBoolean(value: unknown): value is boolean {
   return typeof value === "boolean";
+}
+
+/** Keep command parser bundles independent of the schema runtime. */
+export function decodeJsonText(text: string): Json {
+  let value: Json;
+
+  try {
+    value = JSON.parse(text);
+  } catch (cause) {
+    throw new Error("Expected a valid JSON string", { cause });
+  }
+
+  // JSON.parse turns 1e400 into Infinity. A reviver would also limit valid nesting depth.
+  const pending: Json[][] = [[value]];
+
+  for (let items = pending.pop(); items; items = pending.pop()) {
+    for (const item of items) {
+      if (isNumber(item) && !Number.isFinite(item)) {
+        throw new Error("Expected JSON value");
+      }
+
+      if (Array.isArray(item)) {
+        pending.push(item);
+      } else if (isRecord(item)) {
+        pending.push(Object.values(item));
+      }
+    }
+  }
+
+  return value;
 }

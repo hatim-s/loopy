@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Schema } from "effect";
@@ -17,21 +17,14 @@ const { devDependencies: pinned } = Schema.decodeUnknownSync(
 )(await Bun.file(join(repository, "package.json")).json());
 
 async function assertPrivateImportsAbsent(directory: string) {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const file = join(directory, entry.name);
+  const files = new Bun.Glob("**/*.{js,d.ts}");
 
-    if (entry.isDirectory()) {
-      await assertPrivateImportsAbsent(file);
-    } else if (file.endsWith(".js") || file.endsWith(".d.ts")) {
-      const source = await Bun.file(file).text();
+  const specifier =
+    /(?:from\s*|import\s*(?:\(\s*)?|Bun\.resolveSync\(\s*|import\.meta\.resolve\(\s*)["']@loopy\//;
 
-      if (
-        /(?:from\s*|import\s*(?:\(\s*)?|Bun\.resolveSync\(\s*|import\.meta\.resolve\(\s*)["']@loopy\//.test(
-          source,
-        )
-      ) {
-        throw new Error(`Packed file still references a private package: ${file}`);
-      }
+  for await (const file of files.scan({ cwd: directory, absolute: true, dot: true })) {
+    if (specifier.test(await Bun.file(file).text())) {
+      throw new Error(`Packed file still references a private package: ${file}`);
     }
   }
 }

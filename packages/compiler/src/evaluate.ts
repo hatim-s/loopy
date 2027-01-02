@@ -1,10 +1,10 @@
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { boundaryOptions, diagnosticSchema, graphSchema } from "@loopy/contract";
 import { errorMessage } from "@loopy/core";
 import { spawnCaptured, withBundleSandbox } from "@loopy/runtime/os";
-import { evaluatorSource, graphEntry } from "@loopy/sdk/graph-host";
+import { evaluatorSource } from "@loopy/sdk/graph-host";
 import { Effect, Schema } from "effect";
 import {
   AuthorDiagnostics,
@@ -13,8 +13,7 @@ import {
   compilerIO,
   graphDiagnostics,
 } from "./errors";
-import { JS_TS_EXTENSION, sourceLoader, typescriptPaths } from "./source-paths";
-import { type AuthorModule, SDK_SPECIFIER } from "./types";
+import type { AuthorModule } from "./types";
 
 const reportedDiagnostic = Schema.decodeUnknownResult(
   Schema.fromJsonString(diagnosticSchema),
@@ -38,41 +37,18 @@ export const evaluate = Effect.fn(function* (
         );
 
         const entry = join(canonicalScratch, "evaluate.ts");
-        yield* compilerIO("write evaluator entry", entry, () =>
-          writeFile(entry, evaluatorSource(file)),
-        );
-        const sources = new Map(modules.map((module) => [module.file, module.evaluated]));
 
         const result = yield* compilerIO("build evaluator", file, () =>
           Bun.build({
             throw: false,
             entrypoints: [entry],
+            files: {
+              [entry]: evaluatorSource(file),
+              ...Object.fromEntries(modules.map((module) => [module.file, module.evaluated])),
+            },
             target: "bun",
             format: "esm",
-            plugins: [
-              typescriptPaths,
-              {
-                name: "restricted-author-source",
-                setup(build) {
-                  // The pattern only narrows which imports reach the callback; the callback
-                  // matches the specifier exactly.
-                  build.onResolve({ filter: new RegExp(`^${SDK_SPECIFIER}`) }, ({ path }) =>
-                    path === SDK_SPECIFIER ? { path: graphEntry() } : undefined,
-                  );
-                  build.onLoad({ filter: JS_TS_EXTENSION }, ({ path }) => {
-                    const source = sources.get(path);
-
-                    return source === undefined
-                      ? undefined
-                      : {
-                          contents: source,
-                          resolveDir: dirname(path),
-                          loader: sourceLoader(path),
-                        };
-                  });
-                },
-              },
-            ],
+            minify: { whitespace: true },
           }),
         );
 
@@ -83,10 +59,7 @@ export const evaluate = Effect.fn(function* (
         }
 
         const executable = join(canonicalScratch, "evaluate.js");
-        const bytes = yield* compilerIO("read evaluator bytes", file, () => output.arrayBuffer());
-        yield* compilerIO("write evaluator", executable, () =>
-          writeFile(executable, new Uint8Array(bytes)),
-        );
+        yield* compilerIO("write evaluator", executable, () => Bun.write(executable, output));
 
         // The scratch workspace holds only the evaluator, so no state inside it needs hiding.
         const captured = yield* withBundleSandbox(
@@ -109,10 +82,9 @@ export const evaluate = Effect.fn(function* (
               ),
             ProcessFilesystemError: (cause) =>
               Effect.fail(new CompilationError({ operation: "stage evaluator", file, cause })),
-          }),
-          Effect.catchTag(
-            "CommandExecutionError",
-            (cause): Effect.Effect<never, AuthorDiagnostics | CompilationError> =>
+            CommandExecutionError: (
+              cause,
+            ): Effect.Effect<never, AuthorDiagnostics | CompilationError> =>
               cause.reason === "timeout" ||
               cause.reason === "output_limit" ||
               cause.reason === "rejected"
@@ -120,7 +92,7 @@ export const evaluate = Effect.fn(function* (
                 : Effect.fail(
                     new CompilationError({ operation: "execute evaluator", file, cause }),
                   ),
-          ),
+          }),
         );
 
         if (captured.exitCode !== 0) {

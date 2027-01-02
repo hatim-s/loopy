@@ -50,30 +50,34 @@ function run(gl: WebGL2RenderingContext, { cover, words, canvas }: Parts) {
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const ink = token(cover, "--ink");
   const blue = token(cover, "--lamp");
-  const shade = blend(ink, blue, 0.5);
+  const paint = program(gl, FISH_VERTEX, FISH_PIXELS);
+  const water = program(gl, WATER_VERTEX, WATER_PIXELS);
+  const { skin, moving, faces, quad } = meshes(gl);
 
-  const passes = {
-    fish: program(gl, FISH_VERTEX, FISH_PIXELS),
-    water: program(gl, WATER_VERTEX, WATER_PIXELS),
-    ...meshes(gl),
+  const uniform = {
+    matte: paint.at("matte"),
+    tint: paint.at("tint"),
+    taps: water.at("taps"),
+    count: water.at("count"),
+    time: water.at("time"),
   };
 
   gl.enable(gl.BLEND);
+  gl.clearColor(0, 0, 0, 0);
+  gl.useProgram(water.made);
+  gl.uniform1f(water.at("grain"), GRAIN);
+  gl.uniform3f(water.at("lit"), 1, 1, 1);
+  gl.uniform3f(water.at("shade"), ...blend(ink, blue, 0.5));
 
   let fish: Fish[] = [];
   let loop: Loop | undefined;
-  let width = 0;
-  let height = 0;
-  let ratio = 1;
-  let veil: readonly [number, number, number, number] = [0, 0, 1, 1];
   const taps: Tap[] = [];
 
   function measure() {
     const box = cover.getBoundingClientRect();
-    width = box.width;
-    height = box.height;
+    const { width, height } = box;
     // An ink picture is soft, so it gains nothing past 1.5 device pixels per pixel.
-    ratio = Math.min(devicePixelRatio || 1, 1.5);
+    const ratio = Math.min(devicePixelRatio || 1, 1.5);
     canvas.width = Math.ceil(width * ratio);
     canvas.height = Math.ceil(height * ratio);
     canvas.style.width = `${canvas.width / ratio}px`;
@@ -89,15 +93,15 @@ function run(gl: WebGL2RenderingContext, { cover, words, canvas }: Parts) {
       : Math.min(width * 0.172, height * 0.3);
 
     loop = trace(r, cx, cy, upright);
-    veil = [cx, cy, text.width * (upright ? 0.8 : 0.96), text.height * (upright ? 0.86 : 0.98)];
-  }
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    const rx = text.width * (upright ? 0.8 : 0.96);
+    const ry = text.height * (upright ? 0.86 : 0.98);
 
-  function use(pass: typeof passes.fish) {
-    gl.useProgram(pass.made);
-    gl.uniform2f(pass.at("size"), canvas.width / ratio, canvas.height / ratio);
-    gl.uniform4f(pass.at("veil"), ...veil);
-
-    return pass.at;
+    for (const pass of [paint, water]) {
+      gl.useProgram(pass.made);
+      gl.uniform2f(pass.size, canvas.width / ratio, canvas.height / ratio);
+      gl.uniform4f(pass.veil, cx, cy, rx, ry);
+    }
   }
 
   function draw(now: number) {
@@ -105,30 +109,27 @@ function run(gl: WebGL2RenderingContext, { cover, words, canvas }: Parts) {
       return;
     }
 
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-
-    const at = use(passes.fish);
-    gl.bindVertexArray(passes.skin);
+    gl.useProgram(paint.made);
+    gl.bindVertexArray(skin);
+    gl.bindBuffer(gl.ARRAY_BUFFER, moving);
 
     for (const one of fish) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, passes.moving);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, swim(loop, one, now));
 
       if (one.matte) {
         // The nearer fish hides the one below it. Its paper stays clear.
         gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
         gl.bindTexture(gl.TEXTURE_2D, one.matte);
-        gl.uniform1i(at("matte"), 1);
-        gl.drawElements(gl.TRIANGLES, passes.faces, gl.UNSIGNED_SHORT, 0);
+        gl.uniform1i(uniform.matte, 1);
+        gl.drawElements(gl.TRIANGLES, faces, gl.UNSIGNED_SHORT, 0);
       }
 
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.bindTexture(gl.TEXTURE_2D, one.picture);
-      gl.uniform1i(at("matte"), 0);
-      gl.uniform3f(at("tint"), ...one.tint);
-      gl.drawElements(gl.TRIANGLES, passes.faces, gl.UNSIGNED_SHORT, 0);
+      gl.uniform1i(uniform.matte, 0);
+      gl.uniform3f(uniform.tint, ...one.tint);
+      gl.drawElements(gl.TRIANGLES, faces, gl.UNSIGNED_SHORT, 0);
     }
 
     // The breeze and the rings go over the fish as light and shade only.
@@ -136,21 +137,18 @@ function run(gl: WebGL2RenderingContext, { cover, words, canvas }: Parts) {
       taps.shift();
     }
 
-    const water = use(passes.water);
-    gl.bindVertexArray(passes.quad);
+    gl.useProgram(water.made);
+    gl.bindVertexArray(quad);
 
     if (taps.length) {
       gl.uniform3fv(
-        water("taps"),
+        uniform.taps,
         taps.flatMap((tap) => [tap.x, tap.y, Math.max(0, now - tap.at)]),
       );
     }
 
-    gl.uniform1i(water("count"), taps.length);
-    gl.uniform1f(water("time"), now);
-    gl.uniform1f(water("grain"), GRAIN);
-    gl.uniform3f(water("lit"), 1, 1, 1);
-    gl.uniform3f(water("shade"), ...shade);
+    gl.uniform1i(uniform.count, taps.length);
+    gl.uniform1f(uniform.time, now);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 

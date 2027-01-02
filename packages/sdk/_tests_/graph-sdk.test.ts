@@ -44,7 +44,7 @@ import {
 } from "../src/graph";
 import type { AuthorValue } from "../src/graph/ref";
 import { GraphBuildError } from "../src/graph-host";
-import { capture } from "./fixtures/command-capture";
+import { argv } from "./fixtures/command-capture";
 
 function compile(run: () => AuthorValue) {
   const result = loopy("test", { input: {}, run });
@@ -104,55 +104,29 @@ test("approve-demo reproduces the canonical graph exactly", () => {
   expect(decode(graphSchema)(result)).toEqual(approveDemoGraph);
 });
 
-const simple = [
-  [
-    "code",
-    () =>
-      code("work", {
-        in: { nested: { count: 1 } },
-        out: { kind: "record", fields: { words: "number" } },
-        module: "./work.ts",
-      }),
-    {
+test("a sequence preserves nested values and joins the returned ref", () => {
+  const graph = compile(() => {
+    const output = code("work", {
       in: { nested: { count: 1 } },
-      module: { path: "./work.ts", bundleHash: null },
       out: { kind: "record", fields: { words: "number" } },
-    },
-  ],
-  [
-    "command",
-    () => sh.exec(["echo", "hello"], { label: "echo" }),
-    { key: "sh.exec", argv: ["echo", "hello"], flags: {}, parse: null },
-  ],
-  [
-    "wait",
-    () =>
-      wait("approval", {
-        timeout: "1h",
-        payload: { kind: "record", fields: { approved: "boolean" } },
-      }),
-    { timeout: "1h", payload: { kind: "record", fields: { approved: "boolean" } } },
-  ],
-  ["sleep", () => sleep("1m"), { duration: "1m" }],
-  ["format", () => format("{n}", { n: 3 }), { template: "{n}", values: { n: 3 } }],
-  ["log", () => log("hello", { ok: true }), { message: "hello", data: { ok: true } }],
-  ["now", now, {}],
-  ["uuid", uuid, {}],
-  ["random", random, {}],
-] as const;
-
-for (const [kind, run, expected] of simple) {
-  test(`${kind} records a node and connects its final join`, () => {
-    const graph = compile(run);
-    expect(graph.nodes).toHaveLength(2);
-    expect(graph.nodes[0]).toMatchObject({ kind, ...expected });
-    expect(graph.nodes[1]).toMatchObject({
-      kind: "join",
-      result: { kind: "value", value: { ref: graph.entry, path: [] } },
+      module: "./work.ts",
     });
-    expect<unknown>(graph.edges).toEqual([{ from: graph.entry, to: "1:join", kind: "next" }]);
+
+    sleep("1m");
+    log("hello", { ok: true });
+    format("{n}", { n: 3 });
+
+    return output;
   });
-}
+
+  expect(graph.nodes).toMatchObject([
+    { kind: "code", in: { nested: { count: 1 } } },
+    { kind: "sleep", duration: "1m" },
+    { kind: "log", message: "hello", data: { ok: true } },
+    { kind: "format", template: "{n}", values: { n: 3 } },
+    { kind: "join", result: { kind: "value", value: { ref: graph.entry, path: [] } } },
+  ]);
+});
 
 test("fail is terminal and never receives a scope join", () => {
   const graph = compile(() => fail("stop"));
@@ -264,43 +238,6 @@ test("subgraphs expand inline with nested prefixes and shared allocation", () =>
     "1:outer/now",
     "2:join",
   ]);
-});
-
-test("all shell namespaces use descriptors and record parsers without executing them", () => {
-  const graph = compile(() => ({
-    git: git.status({}, { label: "status" }),
-    fs: fs.ls({}, { label: "ls" }),
-    text: text.wc({}, { label: "wc" }),
-    net: net.curl({ args: ["https://example.com"] }, { label: "curl" }),
-    archive: archive.tar({ args: ["file"], flags: { list: true } }, { label: "tar" }),
-    custom: defineCommand(
-      {
-        key: "custom",
-        program: "echo",
-        parse: "./not-executed.ts",
-      },
-      { kind: "value", type: "json" },
-    )({}, { label: "custom" }),
-  }));
-
-  const commands = graph.nodes.filter((node) => node.kind === "command");
-  expect(commands.map((node) => node.key)).toEqual([
-    "git.status",
-    "fs.ls",
-    "text.wc",
-    "net.curl",
-    "archive.tar",
-    "custom",
-  ]);
-  expect(commands.map((node) => node.parse?.module)).toEqual([
-    null,
-    null,
-    null,
-    null,
-    undefined,
-    "./not-executed.ts",
-  ]);
-  expect(commands[1]?.argv).toEqual(["find", "."]);
 });
 
 test("command argv, flags and options preserve symbolic values", () => {
@@ -621,9 +558,14 @@ test("dynamic flags preserve all descriptor rendering rules for the executor", (
     },
   });
   expect(graph.nodes.map((node) => node.kind)).toEqual(["wait", "command", "join"]);
+  expect(
+    argv(() =>
+      command({ args: ["operand"], flags: { enabled: false, count: 7, tag: ["a", "b"] } }),
+    ),
+  ).toEqual([["tool", "sub", "--", "operand", "-n7", "--tag=a", "--tag=b"]]);
 });
 
-test("size rejects declared non-string scalars and unknown fields are errors", () => {
+test("size rejects declared number fields", () => {
   rejects("invalid_size", () =>
     compile(() => {
       const output = wait("number", { payload: { kind: "record", fields: { count: "number" } } });
@@ -650,28 +592,6 @@ test("raw shell identities and fs.ls's separate raw descriptor survive", () => {
   });
 });
 
-test("stored descriptor data renders false booleans, attached values and ordered flags", () => {
-  const command = defineCommand({
-    key: "render",
-    program: "tool",
-    path: ["sub"],
-    style: "equals",
-    flagsAfterPositionals: true,
-    positionalSeparator: true,
-    flags: {
-      enabled: { cli: "--enabled", kind: "boolean" },
-      count: { cli: "-n", kind: "number", style: "attached" },
-      tag: { cli: "--tag", kind: "string", repeatable: true },
-    },
-  });
-
-  const f = capture(() => {
-    command({ args: ["operand"], flags: { enabled: false, count: 7, tag: ["a", "b"] } });
-  });
-
-  expect(f.executor.calls[0]?.args).toEqual(["sub", "--", "operand", "-n7", "--tag=a", "--tag=b"]);
-});
-
 test("collect maps infer success and failure outcomes while fail maps preserve values", () => {
   const result = loopy("map-types", {
     input: { names: "string[]", counts: "number[]", flags: "boolean[]", records: "json[]" },
@@ -695,7 +615,7 @@ test("collect maps infer success and failure outcomes while fail maps preserve v
   expect(validateGraph(result)).toEqual([]);
 });
 
-test("known command fields resolve through main's validator without synthetic value nodes", () => {
+test("command fields resolve in predicates and parser modules are recorded without execution", () => {
   const graph = compile(() => {
     const status = git.status();
     const response = net.curl({ args: ["https://example.com"] });
@@ -703,6 +623,12 @@ test("known command fields resolve through main's validator without synthetic va
     const command = sh(["echo", "hello"]);
     const archived = archive.tar({ args: ["file"], flags: { list: true } });
     const file = fs.cat({ args: ["file"] });
+    fs.ls();
+    text.wc();
+    defineCommand(
+      { key: "custom", program: "echo", parse: "./not-executed.ts" },
+      { kind: "value", type: "json" },
+    )();
 
     return branch(
       and(
@@ -719,7 +645,26 @@ test("known command fields resolve through main's validator without synthetic va
   });
 
   expect(graph.nodes[0]).toMatchObject({ id: "0:git.status", label: null });
-  expect(graph.nodes[3]).toMatchObject({ id: "3:sh.exec", label: null });
+  expect(graph.nodes[3]).toMatchObject({
+    id: "3:sh.exec",
+    label: null,
+    argv: ["echo", "hello"],
+    flags: {},
+    parse: null,
+  });
+  expect(graph.nodes[6]).toMatchObject({ key: "fs.ls", argv: ["find", "."] });
+  const commands = graph.nodes.filter((node) => node.kind === "command");
+  expect(commands.map((node) => [node.key, node.parse?.module])).toEqual([
+    ["git.status", null],
+    ["net.curl", null],
+    ["text.grep", null],
+    ["sh.exec", undefined],
+    ["archive.tar", undefined],
+    ["fs.cat", undefined],
+    ["fs.ls", null],
+    ["text.wc", null],
+    ["custom", "./not-executed.ts"],
+  ]);
 });
 
 test("reserved value keys and opaque JSON comparisons are rejected", () => {
@@ -770,8 +715,10 @@ for (const [kind, control] of [
 test("parallel projections and rescue error fields retain their core types", () => {
   compile(() => {
     const result = parallel({ a: uuid, n: random });
-    eq(result.get("a"), "id");
-    gt(result.get("n"), 0);
+    branch(and(eq(result.get("a"), "id"), gt(result.get("n"), 0)), {
+      yes: () => true,
+      no: () => false,
+    });
 
     return rescue(
       () => fail("failed"),
@@ -811,17 +758,11 @@ for (const [kind, control] of [
   ],
 ] as const) {
   test(`${kind} with no successful arm tails keeps its join without plumbing diagnostics`, () => {
-    const result = loopy("test", {
-      input: {},
-      run: () => {
-        control();
+    compile(() => {
+      control();
 
-        return log("after");
-      },
+      return log("after");
     });
-
-    expect(validateGraph(result)).toEqual([]);
-    expect(decode(graphSchema)(result)).toEqual(result);
   });
 }
 
@@ -851,42 +792,6 @@ test("a branch arm ending in fail after another node does not widen its result",
   });
 });
 
-test("rescue resolves a non-returning finally body to its numeric handler", () => {
-  const graph = compile(() =>
-    rescue(
-      () =>
-        finally_(
-          () => fail("oops"),
-          () => log("cleanup"),
-        ),
-      () => 3,
-    ),
-  );
-
-  expect(graphTypeResolver(graph)({ ref: "0:rescue", path: [] })).toBe("number");
-  expect(
-    graph.nodes.filter((node) => node.kind === "join" && node.result.kind === "none"),
-  ).toHaveLength(2);
-});
-
-test("author references to an all-failing branch remain unresolved", () => {
-  const result = loopy("never-ref", {
-    input: {},
-    run: () => {
-      const failed = branch(lte(1, 1), {
-        yes: () => fail("yes"),
-        no: () => fail("no"),
-      });
-
-      return log("author ref", failed);
-    },
-  });
-
-  const diagnostics = validateGraph(result);
-  expect(diagnostics.map(({ code }) => code)).toEqual(["unresolved_ref"]);
-  expect(diagnostics[0]?.node).toBe(result.nodes.find((node) => node.kind === "log")?.id);
-});
-
 test("a rescue accepts a map body ending in fail", () => {
   const result = loopy("failing-map", {
     input: { items: "string[]" },
@@ -901,46 +806,36 @@ test("a rescue accepts a map body ending in fail", () => {
   expect(decode(graphSchema)(result)).toEqual(result);
 });
 
-for (const label of ["__proto__", "constructor", "prototype"]) {
-  const fields = { [label]: "string" } as const;
-  const schema = { kind: "record", fields: {} } as const;
-  const callbacks = { [label]: () => 1 };
+test.each(["__proto__", "constructor", "prototype"])(
+  "rejects reserved name %s at each author boundary",
+  (label) => {
+    const fields = { [label]: "string" } as const;
+    const schema = { kind: "record", fields: {} } as const;
+    const callbacks = { [label]: () => 1 };
+    const error = `Label "${label}" is reserved`;
 
-  const cases: [string, () => void][] = [
-    ["parallel", () => compile(() => parallel(callbacks))],
-    ["switch", () => compile(() => switch_(uuid(), { ...callbacks, default: () => 2 }))],
-    ["code", () => compile(() => code(label, { in: {}, out: schema, module: "./a.ts" }))],
-    ["command", () => compile(() => sh(["echo"], { label }))],
-    ["wait", () => compile(() => wait(label, { payload: schema }))],
-    ["subgraph", () => subgraph(label, uuid)],
-    ["input fields", () => loopy("reserved", { input: fields, run: () => null })],
-    [
-      "code inputs",
-      () => compile(() => code("code", { in: { [label]: 1 }, out: schema, module: "./a.ts" })),
-    ],
-    [
-      "output fields",
-      () =>
-        compile(() => code("code", { in: {}, out: { kind: "record", fields }, module: "./a.ts" })),
-    ],
-    ["wait fields", () => compile(() => wait("wait", { payload: { kind: "record", fields } }))],
-    ["record values", () => compile(() => ({ [label]: 1 }))],
-    [
-      "map records",
-      () =>
-        loopy("map", {
-          input: { items: "string[]" },
-          run: ({ input }) => map(input.get("items"), () => ({ [label]: 1 }), { onError: "fail" }),
-        }),
-    ],
-  ];
+    const cases = {
+      parallel: () => parallel(callbacks),
+      switch: () => switch_(uuid(), { ...callbacks, default: () => 2 }),
+      code: () => code(label, { in: {}, out: schema, module: "./a.ts" }),
+      command: () => sh(["echo"], { label }),
+      wait: () => wait(label, { payload: schema }),
+      codeInputs: () => code("code", { in: { [label]: 1 }, out: schema, module: "./a.ts" }),
+      outputFields: () =>
+        code("code", { in: {}, out: { kind: "record", fields }, module: "./a.ts" }),
+      waitFields: () => wait("wait", { payload: { kind: "record", fields } }),
+      recordValues: () => ({ [label]: 1 }),
+      mapRecords: () => map(fs.ls(), () => ({ [label]: 1 }), { onError: "fail" }),
+    };
 
-  for (const [site, callback] of cases) {
-    test(`${site} rejects reserved name ${label}`, () => {
-      expect(callback).toThrow(`Label "${label}" is reserved`);
-    });
-  }
-}
+    for (const [site, run] of Object.entries(cases)) {
+      expect(() => compile(run), site).toThrow(error);
+    }
+
+    expect(() => subgraph(label, uuid)).toThrow(error);
+    expect(() => loopy("reserved", { input: fields, run: () => null })).toThrow(error);
+  },
+);
 
 test("arm dictionaries contain only own callbacks", () => {
   const arms = { own: () => 1 };
@@ -949,37 +844,48 @@ test("arm dictionaries contain only own callbacks", () => {
   expect(graph.nodes[0]).toMatchObject({ branches: { own: "1:join" } });
 });
 
-test("an author reference to a parallel with one failing arm is unresolved", () => {
-  const result = loopy("never-parallel-ref", {
-    input: {},
-    run: () => {
-      const failed = parallel({ bad: () => fail("oops"), good: () => 1 });
+const failingParallel = () => parallel({ bad: () => fail("oops"), good: () => 1 });
 
-      return log("author ref", failed);
-    },
+for (const [kind, control] of [
+  ["branch", () => branch(lte(1, 1), { yes: () => fail("yes"), no: () => fail("no") })],
+  ["parallel", failingParallel],
+] as const) {
+  test(`an author reference to a non-returning ${kind} is unresolved`, () => {
+    const graph = loopy("never-ref", { input: {}, run: () => log("author ref", control()) });
+    const diagnostics = validateGraph(graph);
+    expect(diagnostics.map(({ code }) => code)).toEqual(["unresolved_ref"]);
+    expect(diagnostics[0]?.node).toBe(graph.nodes.find((node) => node.kind === "log")?.id);
+    expect(graphTypeResolver(graph)({ ref: `0:${kind}`, path: [] })).toBe("never");
+    expect(graph.nodes.find((node) => node.kind === "join" && node.scope === null)).toMatchObject({
+      result: { kind: "none" },
+    });
   });
+}
 
-  const diagnostics = validateGraph(result);
-  expect(diagnostics.map(({ code }) => code)).toEqual(["unresolved_ref"]);
-  expect(diagnostics[0]?.node).toBe(result.nodes.find((node) => node.kind === "log")?.id);
-  expect(graphTypeResolver(result)({ ref: "0:parallel", path: [] })).toBe("never");
-  expect(result.nodes.find((node) => node.kind === "join" && node.scope === null)).toMatchObject({
-    result: { kind: "none" },
+for (const [kind, control] of [
+  [
+    "finally",
+    () =>
+      finally_(
+        () => fail("oops"),
+        () => log("cleanup"),
+      ),
+  ],
+  ["parallel", failingParallel],
+] as const) {
+  test(`rescue resolves a non-returning ${kind} to its numeric handler`, () => {
+    const graph = compile(() =>
+      rescue(
+        () => control(),
+        () => 3,
+      ),
+    );
+
+    const resolve = graphTypeResolver(graph);
+    expect(resolve({ ref: `1:${kind}`, path: [] })).toBe("never");
+    expect(resolve({ ref: "0:rescue", path: [] })).toBe("number");
+    expect(
+      graph.nodes.filter((node) => node.kind === "join" && node.result.kind === "none"),
+    ).toHaveLength(2);
   });
-});
-
-test("rescue resolves a parallel with one failing arm to its numeric handler", () => {
-  const graph = compile(() =>
-    rescue(
-      () => parallel({ bad: () => fail("oops"), good: () => 1 }),
-      () => 3,
-    ),
-  );
-
-  const resolve = graphTypeResolver(graph);
-  expect(resolve({ ref: "1:parallel", path: [] })).toBe("never");
-  expect(resolve({ ref: "0:rescue", path: [] })).toBe("number");
-  expect(
-    graph.nodes.filter((node) => node.kind === "join" && node.result.kind === "none"),
-  ).toHaveLength(2);
-});
+}

@@ -9,6 +9,7 @@ import { GraphBuilder } from "./builder";
 import { parseDefinition } from "./definition";
 import type { AuthorValue, Ref } from "./ref";
 import type { InferRecord } from "./types";
+import { refuse } from "./validate";
 
 /**
  * Stored secrets that every step reads from its environment. A list keeps the stored names. A map
@@ -29,6 +30,14 @@ export type LoopyDefinition<S extends RecordSpec> = {
 /** The compiled graph `loopy()` returns; a definition file default-exports it. */
 export type LoopyGraph = Graph;
 
+let activeBuilder: GraphBuilder | null = null;
+
+export function currentBuilder(): GraphBuilder {
+  return (
+    activeBuilder ?? refuse("inactive_builder", "Create nodes inside a synchronous loopy run.")
+  );
+}
+
 export function loopy<const S extends RecordSpec>(
   name: string,
   definition: LoopyDefinition<S>,
@@ -36,14 +45,20 @@ export function loopy<const S extends RecordSpec>(
   const { input, inputValidation, meta } = parseDefinition(name, definition);
   const builder = new GraphBuilder(name, input, meta, inputValidation);
 
-  return builder.run(() =>
-    builder.finish(
-      definition.run({
-        input: builder.ref<InferRecord<S>, InferRecord<S>>(INPUT_REF, {
-          kind: "record",
-          fields: input,
-        }),
-      }),
-    ),
-  );
+  if (activeBuilder) {
+    refuse("inactive_builder", "Finish the active builder before starting another loopy.");
+  }
+
+  activeBuilder = builder;
+
+  try {
+    const ref = builder.ref<InferRecord<S>, InferRecord<S>>(INPUT_REF, {
+      kind: "record",
+      fields: input,
+    });
+
+    return builder.finish(definition.run({ input: ref }));
+  } finally {
+    activeBuilder = null;
+  }
 }

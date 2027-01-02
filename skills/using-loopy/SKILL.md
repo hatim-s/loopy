@@ -7,7 +7,7 @@ description: Author, save, run, schedule or troubleshoot local Loopy scripts. Us
 
 ## Choose a script
 
-Run `loopy list` and `loopy graph <slug>` to check for a saved match and read its input schema. Slugs are global within one Loopy home. The workspace is the caller's directory unless you pass `--cwd`. Verify the checkout before running a command there. A saved command can use files that change in the workspace.
+Run `loopy list --summary` and `loopy graph <slug>` to check for a saved match and read its input schema. Slugs are global within one Loopy home. The workspace is the caller's directory unless you pass `--cwd`. Verify the checkout before running a command there. A saved command can use files that change in the workspace.
 
 ## Split the work into steps
 
@@ -49,15 +49,15 @@ Compile with `loopy graph path/to/script.loopy.ts --format text`. Test a change 
 ## Execute and reconcile
 
 ```sh
-loopy save project-greeting.loopy.ts
+loopy save project-greeting.loopy.ts --summary
 loopy run project-greeting --name Ada --wait
-loopy runs project-greeting
+loopy runs project-greeting --summary --limit 5
 ```
 
 - Use `--wait` to get a terminal run record. Failure or cancellation exits nonzero. Add `--output-only` for complete JSON output when the caller only needs the result. A plain `run` returns an admission record.
-- For concurrent observation, capture the ID at admission and use `loopy logs <id> --follow`. Attach with `loopy inspect <id> --wait --result` for the complete result. Check `run.status` and `hasUncertainExecutions`. A successful inspection can describe a failed run. Record ID, revision, workspace, outcome and artifact evidence.
+- For concurrent observation, capture the ID at admission and use `loopy logs <id> --tail 20 --follow`. To resume, pass `--after <seq>` with the last log sequence you read. Attach with `loopy inspect <id> --wait --result` for the complete result. Check `run.status` and `hasUncertainExecutions`. A successful inspection can describe a failed run. Record ID, revision, workspace, outcome and artifact evidence.
 - To stop a run, use `loopy cancel <id> --wait`. Running steps are killed, `finally` cleanup runs, and a step stopped mid-run is recorded `uncertain` and never retried. Check its side effects before running it again.
-- If contact is lost, recover by ID or locate the original run with `loopy runs <slug>`. Reconcile remote effects before resubmitting. A true `hasUncertainExecutions` in the snapshot means an execution lost its completion receipt, even if a rescue returned success. Keep the workspace and verify what happened.
+- If contact is lost, recover by ID or locate the original run with `loopy runs <slug> --summary`. Reconcile remote effects before resubmitting. A true `hasUncertainExecutions` in the snapshot means an execution lost its completion receipt, even if a rescue returned success. Keep the workspace and verify what happened.
 - For a bounded agent loop, keep the decision and approval in the agent. Pass the next step only validated inputs. Stop at verified success, missing authority, an uncertain write, or the agreed attempt or time limit. Save the run IDs with the loop receipt.
 - After upgrading Loopy, data commands refuse the older daemon with `Run loopy daemon restart.` Restart it only when interrupting its running steps is acceptable. A stop waits 30 seconds for running steps, then interrupts them, and the snapshot of an interrupted run reports `hasUncertainExecutions`.
 - For authorized recurring work, use `loopy schedule <slug> --cron '<expr>' --tz <zone> --input-json '<json>'` in the intended workspace. Check the next slot and failures with `loopy schedules --all`. Confirm there is only one scheduler for the job. A supervised runner can pass `--require-daemon` to prevent autostart.

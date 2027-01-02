@@ -1,4 +1,5 @@
 import type { OutSchema, ParserInput } from "@loopy/core";
+import { isRecord } from "@loopy/core/validation";
 import type { CommandDeclaration, Prepare } from "../descriptor";
 import {
   type CallMode,
@@ -12,15 +13,15 @@ export type Parser<R> = (result: ParserInput) => R;
 
 export const PATHS = [{ name: "paths", optional: true, variadic: true }] as const;
 
+export const SEPARATED_PATHS = { positionals: PATHS, positionalSeparator: true } as const;
+
 /** A symbol key keeps host metadata off the author call surface the compiler enumerates. */
 export const BUILTIN = Symbol("loopy.command.builtin");
 
 export type Hosted = { readonly [BUILTIN]: { key: string; parse: Parser<unknown> | null } };
 
 /** A built-in waits for its namespace to name it, so its node key always equals its call path. */
-class Builtin<C> {
-  constructor(readonly create: (key: string) => C) {}
-}
+type Builtin<C> = (key: string) => C;
 
 export function builtin<const D extends CommandDeclaration>(
   descriptor: D,
@@ -42,11 +43,10 @@ export function builtin<
     ? { out: parsed.out, prepare: parsed.prepare, parser: { module: null } }
     : { out: commandOutput, parser: null };
 
-  return new Builtin((key) =>
+  return (key: string) =>
     Object.assign(commandCall(key, descriptor, mode, parsed?.raw ?? descriptor), {
       [BUILTIN]: { key, parse: parsed?.parse ?? null },
-    }),
-  );
+    });
 }
 
 type Table = { readonly [name: string]: Builtin<unknown> | Table };
@@ -63,7 +63,7 @@ export function namespace<const T extends Table>(prefix: string, table: T): Comm
   const entries = Object.entries(table).map(([name, entry]) => {
     const key = `${prefix}.${name}`;
 
-    return [name, entry instanceof Builtin ? entry.create(key) : namespace(key, entry)] as const;
+    return [name, isRecord(entry) ? namespace(key, entry) : entry(key)] as const;
   });
 
   // SAFETY: Each entry keeps its name and becomes its own call or nested table, as Commands<T> maps.

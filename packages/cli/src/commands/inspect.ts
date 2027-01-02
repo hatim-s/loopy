@@ -1,9 +1,7 @@
-import { routes } from "@loopy/contract";
 import { Effect } from "effect";
-import { request } from "../client";
 import { defineCommand, RUN_ID } from "../command";
 import { printJson } from "../output";
-import { runOutput, waitForRun } from "../run-result";
+import { readRun, runOutput } from "../run-result";
 
 export const inspect = defineCommand({
   path: ["inspect"],
@@ -23,9 +21,12 @@ export const inspect = defineCommand({
     Effect.gen(function* () {
       const [id] = cli.args;
 
-      const snapshot = cli.values.wait
-        ? yield* waitForRun(cli, id)
-        : yield* request(cli, routes.run, { params: { id } });
+      const snapshot = yield* readRun(
+        cli,
+        id,
+        cli.values.result ? "result" : "full",
+        cli.values.wait,
+      );
 
       if (!cli.values.result) {
         printJson(snapshot);

@@ -84,10 +84,11 @@ loopy run catalog-agent --model local-model --port 1234 --question "What do a pe
 ## Run, inspect and schedule
 
 ```sh
-loopy list
+loopy list --summary
+loopy runs hello --summary --limit 5
 loopy inspect <run-id>
 loopy inspect <run-id> --wait --result
-loopy logs <run-id> --follow
+loopy logs <run-id> --tail 20 --follow
 loopy stop <run-id>
 loopy resume <run-id>
 loopy cancel <run-id>
@@ -100,9 +101,11 @@ loopy schedule hello --enable
 loopy schedule hello --off
 ```
 
-Data commands use authenticated daemon HTTP. Only daemon control opens local SQLite.
+Data commands use authenticated daemon HTTP. Only daemon control opens local SQLite. JSON output is indented in a terminal and compact when piped or redirected.
 
-`logs --follow` prints one JSON record per line, including command stdout and stderr as the worker receives them. Code and parser steps can send structured logs on stderr. Bundle stdout carries the result. A program that buffers its own output must flush it. Loopy can hold a possible secret prefix until enough text arrives to redact it safely. A run's stored log sequence lets a follower resume after a disconnect.
+For scripts and agents, `loopy save <file> --summary` prints just the slug and revision. `loopy list --summary` skips input schemas, schedules and run history. `loopy runs [slug] --summary` prints each run's ID, slug, workspace, status and last update. Use `--limit` to request 1 to 200 recent runs.
+
+`logs --follow` prints one JSON record per line, including command stdout and stderr as the worker receives them. Code and parser steps can send structured logs on stderr. Bundle stdout carries the result. A program that buffers its own output must flush it. Loopy can hold a possible secret prefix until enough text arrives to redact it safely. Use `--after 42` to resume after log sequence 42 and `--tail 20` to start with the last 20 matching records. The tail limit accepts 1 to 200 and applies only to the initial read. A follower continues in order across reconnects.
 
 Use `inspect` to check the status and pinned revision. Pass `--wait` to attach to an existing run until it finishes. Add `--result` for the run ID, slug, revision, workspace, status and complete output or error without inputs or node history. A successful inspection can describe a failed or cancelled run. Read `run.status` before using the result.
 

@@ -28,6 +28,7 @@ export const types = defineCommand({
           binary: binary.includes("/") ? resolve(cli.cwd, binary) : binary,
           path: [...path],
           name: cli.values.name ?? null,
+          includeHelp: false,
         },
       });
 

@@ -2,31 +2,23 @@ import {
   counter,
   EXECUTION_MODES,
   hookRecordSchema,
-  jsonSchema,
   LOOPY_SCOPES,
   nodeRunSchema,
   positiveInt,
   recordSpecSchema,
-  runOutcomeSchema,
+  runSchema,
   runtimeEventMembers,
   scheduleFailureSchema,
   scheduleSchema,
   struct,
 } from "@loopy/core";
-import { Schema, Struct, Tuple } from "effect";
+import { Schema, Struct } from "effect";
 import { statusCountsSchema } from "./dashboard";
 
-const runBaseSchema = struct({
-  id: Schema.String,
-  slug: Schema.String,
-  revision: Schema.String,
-  workspace: Schema.String,
-  input: jsonSchema,
+export const runViewSchema = runSchema({
   truncatedFields: Schema.optional(
     struct({ input: Schema.optional(counter), output: Schema.optional(counter) }),
   ),
-  createdAt: Schema.String,
-  updatedAt: Schema.String,
   owner: Schema.NullOr(
     struct({
       pid: Schema.NullOr(counter),
@@ -45,20 +37,6 @@ const runBaseSchema = struct({
     }),
   ),
 });
-
-export const runViewSchema = Schema.Union([
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("queued") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("running") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("pausing") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("paused") }),
-  struct({ ...runBaseSchema.fields, status: Schema.Literal("cancelling") }),
-  struct({
-    ...runBaseSchema.fields,
-    status: Schema.Literal("suspended"),
-    wakeAt: Schema.NullOr(Schema.String),
-  }),
-  ...runOutcomeSchema.mapMembers(Tuple.map(Schema.fieldsAssign(runBaseSchema.fields))).members,
-]);
 
 export type RunView = Schema.Schema.Type<typeof runViewSchema>;
 
@@ -98,16 +76,23 @@ export const loopyViewSchema = struct({
 
 export type LoopyView = Schema.Schema.Type<typeof loopyViewSchema>;
 
+const cursor = { cursor: counter, epoch: Schema.String };
+
+export const cursorViewSchema = struct(cursor);
+
+export type CursorView = Schema.Schema.Type<typeof cursorViewSchema>;
+
+const runSummary = { run: runViewSchema, hasUncertainExecutions: Schema.Boolean, ...cursor };
+
+export const runSummaryViewSchema = struct(runSummary);
+
 export const runSnapshotViewSchema = struct({
-  run: runViewSchema,
-  hasUncertainExecutions: Schema.Boolean,
+  ...runSummary,
   nodeRuns: Schema.Array(nodeRunSchema).pipe(Schema.mutable),
   nodeRunsNext: Schema.NullOr(Schema.String),
   truncatedOutputs: Schema.Record(Schema.String, Schema.mutableKey(counter)),
   hooksTruncated: Schema.Boolean,
   hooks: Schema.Array(hookRecordSchema).pipe(Schema.mutable),
-  cursor: counter,
-  epoch: Schema.String,
 });
 
 export type RunSnapshotView = Schema.Schema.Type<typeof runSnapshotViewSchema>;
@@ -138,10 +123,3 @@ export const serverEventSchema = Schema.Union([
 ]);
 
 export type ServerEvent = Schema.Schema.Type<typeof serverEventSchema>;
-
-export const cursorViewSchema = struct({
-  cursor: counter,
-  epoch: Schema.String,
-});
-
-export type CursorView = Schema.Schema.Type<typeof cursorViewSchema>;

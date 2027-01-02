@@ -1,5 +1,5 @@
 import type { Json } from "@loopy/contract";
-import { executionKeyString, isPendingWait, type RunRecord } from "@loopy/core";
+import { isPendingWait, type RunRecord } from "@loopy/core";
 import { Effect } from "effect";
 import type { ServiceContext } from "./context";
 import { requireDefinition } from "./definition";
@@ -88,7 +88,7 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
 
   const cancelRun = Effect.fn("mutations.cancelRun")(function* (id: string) {
     // Reports a missing run with the same guidance as every other run command.
-    yield* requireRun(id);
+    yield* context.requireRunReference(id);
     const request = yield* store.requestCancel(id);
 
     if (request.kind === "rejected") {
@@ -102,46 +102,49 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
     return yield* view(yield* requireRun(id));
   });
 
-  const resolveNamedHook = Effect.fn("mutations.resolveNamedHook")(function* (
-    id: string,
-    name: string,
+  const resolve = Effect.fn("mutations.resolveHook")(function* (
+    target: { token: string } | { runId: string; name: string },
     payload: Json,
   ) {
-    const run = yield* requireRun(id);
     const at = yield* now;
-    const named = (yield* store.getWaits(id)).filter((wait) => wait.name === name);
+    let result;
 
-    const nodes = new Map(
-      (named.length === 0 ? [] : yield* store.getNodeRuns(id)).map((node) => [
-        executionKeyString(node.key),
-        node,
-      ]),
-    );
+    if ("token" in target) {
+      result = yield* store.resolveWait({ ...target, payload, at });
+    } else if (store.resolveNamedWait) {
+      yield* context.requireRunReference(target.runId);
+      result = yield* store.resolveNamedWait({ ...target, payload, at });
+    } else {
+      const run = yield* requireRun(target.runId);
+      let token: string | undefined;
 
-    const waits = named.filter((wait) =>
-      isPendingWait({ wait, node: nodes.get(executionKeyString(wait.executionKey)), run, at }),
-    );
+      for (const wait of yield* store.getWaits(run.id)) {
+        if (wait.name !== target.name || wait.resolvedAt || wait.expiredAt) {
+          continue;
+        }
 
-    if (waits.length > 1) {
-      return yield* Effect.fail(
-        new ServiceError(
-          "bad_request",
-          "More than one pending wait has this name. Resolve a specific hook token.",
-        ),
-      );
+        const node = yield* store.getNodeRun(wait.executionKey);
+
+        if (isPendingWait({ wait, run, at, node })) {
+          if (token !== undefined) {
+            return yield* Effect.fail(
+              new ServiceError(
+                "bad_request",
+                "More than one pending wait has this name. Resolve a specific hook token.",
+              ),
+            );
+          }
+
+          token = wait.token;
+        }
+      }
+
+      if (token === undefined) {
+        return yield* Effect.fail(new ServiceError("unknown_hook"));
+      }
+
+      result = yield* store.resolveWait({ token, payload, at });
     }
-
-    const wait = waits[0];
-
-    if (!wait) {
-      return yield* Effect.fail(new ServiceError("unknown_hook"));
-    }
-
-    return yield* resolveHook(wait.token, payload);
-  });
-
-  const resolveHook = Effect.fn("mutations.resolveHook")(function* (token: string, payload: Json) {
-    const result = yield* store.resolveWait({ token, payload, at: yield* now });
 
     if (result.kind === "rejected") {
       return yield* Effect.fail(new ServiceError(result.code, result.message));
@@ -150,5 +153,13 @@ export function makeRunOperations(context: ServiceContext, { view }: RunViews) {
     return yield* view(yield* requireRun(result.runId));
   });
 
-  return { startRun, pauseRun, resumeRun, cancelRun, resolveNamedHook, resolveHook };
+  return {
+    startRun,
+    pauseRun,
+    resumeRun,
+    cancelRun,
+    resolveNamedHook: (runId: string, name: string, payload: Json) =>
+      resolve({ runId, name }, payload),
+    resolveHook: (token: string, payload: Json) => resolve({ token }, payload),
+  };
 }

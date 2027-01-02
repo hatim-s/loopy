@@ -3,9 +3,9 @@ import { Effect } from "effect";
 import { request } from "../client";
 import { defineCommand } from "../command";
 import { CliError } from "../errors";
-import { graphInput, INPUT_FILE, INPUT_JSON, INPUT_SOURCE_HINT } from "../input";
+import { graphInput, INPUT_FILE, INPUT_JSON } from "../input";
 import { printJson, report } from "../output";
-import { runOutput, waitForRun } from "../run-result";
+import { readRun, runOutput } from "../run-result";
 
 export const run = defineCommand({
   path: ["run"],
@@ -34,25 +34,9 @@ export const run = defineCommand({
         return yield* new CliError({ message: "Use --output-only with --wait." });
       }
 
-      const sources =
-        Number(cli.namedInput !== undefined) +
-        Number(cli.values["input-json"] !== undefined) +
-        Number(cli.values["input-file"] !== undefined);
-
-      if (sources > 1) {
-        return yield* new CliError({
-          message: INPUT_SOURCE_HINT,
-        });
-      }
-
-      const { graph } = yield* request(cli, routes.graph, {
-        params: { slug },
-        query: { workspace: cli.cwd },
-      });
-
       const started = yield* request(cli, routes.startRun, {
         params: { slug },
-        body: { input: yield* graphInput(graph.input, cli), workspace: cli.cwd },
+        body: { input: yield* graphInput(cli, slug), workspace: cli.cwd },
       });
 
       if (!wait) {
@@ -61,7 +45,12 @@ export const run = defineCommand({
         return;
       }
 
-      const { run, hasUncertainExecutions } = yield* waitForRun(cli, started.id);
+      const { run, hasUncertainExecutions } = yield* readRun(
+        cli,
+        started.id,
+        outputOnly ? "result" : "run",
+        true,
+      );
 
       if (run.status === "failed") {
         return yield* new CliError({ message: `Run ${run.id} failed. ${run.error}` });

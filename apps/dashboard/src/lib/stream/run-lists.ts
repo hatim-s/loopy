@@ -1,50 +1,39 @@
 import {
   type RunPage,
   type RunSnapshotView,
-  type RunsQuery,
   type RunView,
   runMatchesQuery,
   type ServerEvent,
 } from "@loopy/contract";
 import type { Query, QueryClient } from "@tanstack/react-query";
 import { keys } from "../keys";
-import { historyOf, remember, type SeenRun, type StreamHistory, seenRun } from "./history";
+import { historyOf, remember, type SeenVersion, type StreamHistory } from "./history";
 import { type HookEvent, newer, waitingAfter } from "./snapshot";
 
 type RunEvent = Extract<ServerEvent, { entity: "run" }>;
 
 type ListWrite = { history: StreamHistory; event: RunEvent };
 
-function cachedLists(client: QueryClient) {
-  return client
-    .getQueryCache()
-    .findAll({ queryKey: keys.runLists })
-    .flatMap((query) => {
-      const key = query.queryKey;
+function* cachedLists(client: QueryClient, runId: string) {
+  for (const query of client.getQueryCache().findAll({ queryKey: keys.runLists })) {
+    const key = query.queryKey;
 
-      return key[0] === "runs" && key.length === 2 ? [{ query, key, filters: key[1] }] : [];
-    });
-}
-
-function mapPage(page: RunPage | undefined, update: (runs: RunView[]) => RunView[]) {
-  return page && { ...page, runs: update(page.runs) };
-}
-
-function replaceMember(runs: RunView[], next: RunView, filters: RunsQuery): RunView[] {
-  return runs.flatMap((run) => {
-    if (run.id !== next.id || !newer(run, next)) {
-      return [run];
+    if (key[0] !== "runs" || key.length !== 2) {
+      continue;
     }
 
-    return runMatchesQuery(filters, next) ? [next] : [];
-  });
+    const page = client.getQueryData<RunPage>(key);
+    const index = page?.runs.findIndex((item) => item.id === runId) ?? -1;
+
+    yield { query, key, filters: key[1], page, index, previous: page?.runs[index] };
+  }
 }
 
 function acceptListRun(previous: RunView | undefined, query: Query, write: ListWrite): boolean {
   const { history, event } = write;
-  const runs = history.lists.get(query) ?? new Map<string, SeenRun>();
+  const runs = history.lists.get(query) ?? new Map<string, SeenVersion>();
   const saved = runs.get(event.record.id);
-  const current = previous ?? saved?.run;
+  const current = previous ?? saved;
 
   if (
     event.sequence <= (saved?.sequence ?? -1) ||
@@ -53,7 +42,7 @@ function acceptListRun(previous: RunView | undefined, query: Query, write: ListW
     return false;
   }
 
-  remember(runs, event.record.id, { sequence: event.sequence, run: event.record });
+  remember(runs, event.record.id, { sequence: event.sequence, updatedAt: event.record.updatedAt });
   history.lists.set(query, runs);
 
   return true;
@@ -61,19 +50,25 @@ function acceptListRun(previous: RunView | undefined, query: Query, write: ListW
 
 function updateMembership(client: QueryClient, run: RunView, write?: ListWrite): Set<string> {
   const missing = new Set<string>();
-  const seen = seenRun(client, run.id);
+  const seen = historyOf(client).runs.get(run.id);
 
-  for (const { query, key, filters } of cachedLists(client)) {
-    const previous = client.getQueryData<RunPage>(key)?.runs.find((item) => item.id === run.id);
-
+  for (const { query, key, filters, page, index, previous } of cachedLists(client, run.id)) {
     if (write !== undefined && !acceptListRun(previous, query, write)) {
       continue;
     }
 
-    if (previous !== undefined) {
-      client.setQueryData<RunPage>(key, (current) =>
-        mapPage(current, (runs) => replaceMember(runs, run, filters)),
-      );
+    const matches = runMatchesQuery(filters, run);
+
+    if (page && previous && newer(previous, run)) {
+      const runs = page.runs.slice();
+
+      if (matches) {
+        runs[index] = run;
+      } else {
+        runs.splice(index, 1);
+      }
+
+      client.setQueryData<RunPage>(key, { ...page, runs });
     }
 
     // A fetch in flight read the server before this write. If the run could have matched the
@@ -84,9 +79,12 @@ function updateMembership(client: QueryClient, run: RunView, write?: ListWrite):
 
     const stale =
       query.state.fetchStatus === "fetching" &&
-      (before === undefined ? write?.event.kind !== "created" : runMatchesQuery(filters, before));
+      (before === undefined
+        ? write?.event.kind !== "created" &&
+          runMatchesQuery({ ...filters, status: undefined, waiting: undefined }, run)
+        : runMatchesQuery(filters, before));
 
-    if (stale || (previous === undefined && runMatchesQuery(filters, run))) {
+    if (stale || (previous === undefined && matches)) {
       missing.add(query.queryHash);
     }
   }
@@ -95,16 +93,13 @@ function updateMembership(client: QueryClient, run: RunView, write?: ListWrite):
 }
 
 export function applyHookToLists(client: QueryClient, event: HookEvent): void {
-  for (const { key } of cachedLists(client)) {
-    client.setQueryData<RunPage>(key, (current) =>
-      mapPage(current, (runs) =>
-        runs.map((run) =>
-          run.id === event.record.runId && event.at >= run.updatedAt
-            ? { ...run, waitingOn: waitingAfter(run, event) }
-            : run,
-        ),
-      ),
-    );
+  for (const { key, page, index, previous } of cachedLists(client, event.record.runId)) {
+    if (page && previous && event.at >= previous.updatedAt) {
+      const waitingOn = waitingAfter(previous, event);
+      const runs = page.runs.slice();
+      runs[index] = { ...previous, waitingOn };
+      client.setQueryData<RunPage>(key, { ...page, runs });
+    }
   }
 }
 
@@ -147,21 +142,33 @@ export function applyRunEvent(client: QueryClient, event: RunEvent) {
 
   if (
     previous !== undefined &&
-    (event.sequence <= previous.sequence || !newer(previous.run, event.record))
+    (event.sequence <= previous.sequence || !newer(previous, event.record))
   ) {
     return { missing, statusChanged: false };
   }
 
-  remember(history.runs, event.record.id, { sequence: event.sequence, run: event.record });
+  const { id, slug, status, workspace, createdAt, updatedAt, waitingOn } = event.record;
+  remember(history.runs, id, {
+    sequence: event.sequence,
+    id,
+    slug,
+    status,
+    workspace,
+    createdAt,
+    updatedAt,
+    waitingOn,
+  });
 
-  return { missing, statusChanged: previous?.run.status !== event.record.status };
+  return { missing, statusChanged: previous?.status !== status };
 }
 
 export function applyRunView(client: QueryClient, run: RunView): void {
-  client.setQueryData<RunSnapshotView>(
-    keys.run(run.id),
-    (snapshot) => snapshot && (newer(snapshot.run, run) ? { ...snapshot, run } : snapshot),
-  );
+  const key = keys.run(run.id);
+  const state = client.getQueryState<RunSnapshotView>(key);
+
+  if (state?.data && !state.isInvalidated && newer(state.data.run, run)) {
+    client.setQueryData(key, { ...state.data, run });
+  }
 
   refetchLists(client, updateMembership(client, run));
   void client.invalidateQueries({ queryKey: keys.loopies });

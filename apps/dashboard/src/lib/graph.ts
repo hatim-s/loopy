@@ -1,12 +1,11 @@
 import {
+  controlArms,
   executionKeyString,
   type GraphView,
   isTerminalRun,
   type NodeRun,
   type RunStatus,
 } from "@loopy/contract";
-import { controlArms } from "./control-arms";
-import { scopeKey } from "./format";
 import { kindDetail } from "./graph-text";
 import { byUrgency, type NodeRunStatus } from "./status";
 import type { ScopeTuple } from "./view-models";
@@ -71,14 +70,7 @@ export type GraphNodeModel = {
   state: NodeState;
 };
 
-export type GraphEdgeModel = {
-  id: string;
-  from: GraphEdge["from"];
-  to: GraphEdge["to"];
-  kind: DrawnEdge["kind"];
-  label: string | null;
-  taken: boolean;
-};
+export type GraphEdgeModel = DrawnEdge & { id: string; taken: boolean };
 
 type ExecutionCoverage = { scope: ScopeTuple; complete: boolean };
 
@@ -90,12 +82,8 @@ export type GraphModel = {
   orphans: NodeRun[];
 };
 
-function nodeState(executions: NodeRun[], run: RunStatus | null, complete: boolean): NodeState {
-  if (run === null) {
-    return { kind: "definition" };
-  }
-
-  const [first, ...rest] = executions;
+function nodeState(executions: NodeRun[], run: RunStatus, complete: boolean): NodeState {
+  const first = executions[0];
 
   if (first === undefined) {
     if (!complete) {
@@ -105,10 +93,10 @@ function nodeState(executions: NodeRun[], run: RunStatus | null, complete: boole
     return { kind: "idle", reason: isTerminalRun(run) ? "not_run" : "not_started" };
   }
 
-  const counts: Partial<Record<NodeRunStatus, number>> = { [first.status]: 1 };
+  const counts: Partial<Record<NodeRunStatus, number>> = {};
   let status = first.status;
 
-  for (const execution of rest) {
+  for (const execution of executions) {
     counts[execution.status] = (counts[execution.status] ?? 0) + 1;
     status = byUrgency(execution.status, status) < 0 ? execution.status : status;
   }
@@ -122,66 +110,70 @@ function nodeState(executions: NodeRun[], run: RunStatus | null, complete: boole
  * only `next` edges, which makes that exact for it. Control edges stay unmarked until branch,
  * switch and scope nodes record the arm they chose.
  */
-function tookNext(edge: DrawnEdge, byNode: Map<string, NodeRun[]>): boolean {
+function tookNext(
+  edge: DrawnEdge,
+  byNode: Map<string, NodeRun[]>,
+  records: Map<string, NodeRun>,
+): boolean {
   if (edge.kind !== "next") {
     return false;
   }
 
-  const reached = new Set(
-    (byNode.get(edge.to) ?? [])
-      .filter((execution) => execution.status !== "skipped")
-      .map((execution) => scopeKey(execution.key.scope)),
-  );
+  return (
+    byNode.get(edge.from)?.some((source) => {
+      if (source.status !== "succeeded") {
+        return false;
+      }
 
-  return (byNode.get(edge.from) ?? []).some(
-    (execution) => execution.status === "succeeded" && reached.has(scopeKey(execution.key.scope)),
+      const target = records.get(executionKeyString({ ...source.key, nodeId: edge.to }));
+
+      return target !== undefined && target.status !== "skipped";
+    }) ?? false
   );
 }
 
 // Control edges name the arm they enter; a body entry reads as plain sequence.
 function armEdges(node: GraphNode): DrawnEdge[] {
-  return controlArms(node).map((arm) => ({
-    from: node.id,
-    to: arm.target,
-    kind: arm.edgeKind,
-    label: arm.edgeLabel,
-  }));
+  const from = node.id;
+
+  return controlArms(node).map(([label, to]) => {
+    if (node.kind === "parallel" || node.kind === "switch") {
+      return { from, to, kind: "case", label };
+    }
+
+    if (label === "body") {
+      return { from, to, kind: "next", label: null };
+    }
+
+    const kind =
+      label === "yes" || label === "no" || label === "each" || label === "cleanup"
+        ? label
+        : "rescue";
+
+    return { from, to, kind, label: kind };
+  });
 }
 
-/** Pass `run: null` to draw the definition alone. Executions keep the snapshot's order. */
-export function graphModel(
-  graph: GraphView,
-  run: {
-    status: RunStatus;
-    nodeRuns: NodeRun[];
-    coverage: ExecutionCoverage[];
-    selectedExecutions?: NodeRun[];
-  } | null,
-): GraphModel {
-  const records = new Map(
-    (run?.nodeRuns ?? []).map((execution) => [executionKeyString(execution.key), execution]),
-  );
+export type GraphDefinition = GraphModel & {
+  byId: Map<string, GraphNodeModel>;
+  /** An undefined owner means the map runs at the root. */
+  mapOwners: Set<GraphNode["id"] | undefined>;
+};
 
-  for (const execution of run?.selectedExecutions ?? []) {
-    records.set(executionKeyString(execution.key), execution);
-  }
-
-  const byNode = new Map<string, NodeRun[]>();
-
-  for (const execution of records.values()) {
-    byNode.set(execution.key.nodeId, [...(byNode.get(execution.key.nodeId) ?? []), execution]);
-  }
-
-  const leaves = new Set<string>(graph.nodes.map((node) => node.id));
+// Labels, edges and enclosing maps are fixed for the lifetime of a revision.
+export function graphDefinition(graph: GraphView): GraphDefinition {
+  const outgoing = new Map(graph.nodes.map((node) => [node.id, armEdges(node)]));
 
   for (const edge of graph.edges) {
-    leaves.delete(edge.from);
+    outgoing.get(edge.from)?.push({ ...edge, label: null });
   }
 
   const definitions = new Map(graph.nodes.map((node) => [node.id, node]));
 
-  const nodes = graph.nodes.map((node): GraphNodeModel => {
-    const executions = byNode.get(node.id) ?? [];
+  const byId = new Map<string, GraphNodeModel>();
+  const mapOwners = new Set<GraphNode["id"] | undefined>();
+
+  for (const node of graph.nodes) {
     const maps: GraphNode["id"][] = [];
     let parent = node.scope === null ? undefined : definitions.get(node.scope);
 
@@ -193,46 +185,88 @@ export function graphModel(
       parent = parent.scope === null ? undefined : definitions.get(parent.scope);
     }
 
-    const complete =
-      run?.coverage.some(
-        (page) =>
-          page.complete &&
-          page.scope.length === maps.length &&
-          page.scope.every((part, index) => part.nodeId === maps[index]),
-      ) ?? false;
+    if (node.kind === "map") {
+      mapOwners.add(maps.at(-1));
+    }
 
-    return {
+    byId.set(node.id, {
       id: node.id,
       node,
       maps,
       role:
-        node.kind === "join" && node.scope === null && leaves.has(node.id)
+        node.kind === "join" && node.scope === null && outgoing.get(node.id)?.length === 0
           ? "end"
           : ROLE[node.kind],
       title: node.label ?? node.kind,
       detail: kindDetail(node),
-      executions,
-      state: nodeState(executions, run?.status ?? null, complete),
-    };
-  });
-
-  const known = new Set<string>(graph.nodes.map((node) => node.id));
-
-  const drawn = graph.nodes.flatMap((node) => [
-    ...armEdges(node),
-    ...graph.edges
-      .filter((edge) => edge.from === node.id)
-      .map((edge) => ({ ...edge, label: null })),
-  ]);
+      state: { kind: "definition" },
+      executions: [],
+    });
+  }
 
   return {
-    historyIncomplete: run?.coverage.some((page) => !page.complete) ?? false,
+    byId,
+    mapOwners,
+    nodes: [...byId.values()],
+    historyIncomplete: false,
+    orphans: [],
+    edges: Array.from(outgoing.values())
+      .flat()
+      .map((edge) => ({
+        ...edge,
+        id: `${edge.from}->${edge.to}:${edge.kind === "case" ? `case:${edge.label}` : edge.kind}`,
+        taken: false,
+      })),
+  };
+}
+
+/** Executions keep the snapshot's order. A selected execution can fill a gap in a bounded page. */
+export function graphForRun(
+  definition: GraphDefinition,
+  run: {
+    status: RunStatus;
+    nodeRuns: NodeRun[];
+    coverage: ExecutionCoverage[];
+    selectedExecutions?: NodeRun[];
+  },
+): GraphModel {
+  const records = new Map(
+    run.nodeRuns.map((execution) => [executionKeyString(execution.key), execution]),
+  );
+
+  for (const execution of run.selectedExecutions ?? []) {
+    records.set(executionKeyString(execution.key), execution);
+  }
+
+  const byNode = new Map<string, NodeRun[]>();
+
+  for (const execution of records.values()) {
+    const runs = byNode.get(execution.key.nodeId) ?? [];
+    runs.push(execution);
+    byNode.set(execution.key.nodeId, runs);
+  }
+
+  const nodes = definition.nodes.map((node) => {
+    const executions = byNode.get(node.id) ?? node.executions;
+
+    const complete = run.coverage.some(
+      (page) =>
+        page.complete &&
+        page.scope.length === node.maps.length &&
+        page.scope.every((part, index) => part.nodeId === node.maps[index]),
+    );
+
+    return { ...node, executions, state: nodeState(executions, run.status, complete) };
+  });
+
+  return {
+    historyIncomplete: run.coverage.some((page) => !page.complete),
     nodes,
-    edges: drawn.map((edge) => ({
-      ...edge,
-      id: `${edge.from}->${edge.to}:${edge.kind === "case" ? `case:${edge.label}` : edge.kind}`,
-      taken: tookNext(edge, byNode),
-    })),
-    orphans: [...records.values()].filter((execution) => !known.has(execution.key.nodeId)),
+    edges: definition.edges.map((edge) =>
+      tookNext(edge, byNode, records) ? { ...edge, taken: true } : edge,
+    ),
+    orphans: [...records.values()].filter(
+      (execution) => !definition.byId.has(execution.key.nodeId),
+    ),
   };
 }

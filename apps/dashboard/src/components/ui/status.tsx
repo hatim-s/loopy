@@ -10,36 +10,21 @@ const STROKE = {
   strokeLinejoin: "round",
 } as const;
 
-function Ring() {
-  return <circle cx="6" cy="6" r="5.1" fill="none" stroke="currentColor" strokeWidth="1.3" />;
+function ring(mark?: ReactNode) {
+  return (
+    <>
+      <circle cx="6" cy="6" r="5.1" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      {mark}
+    </>
+  );
 }
 
 const GLYPHS = {
-  succeeded: (
-    <>
-      <Ring />
-      <path d="M3.7 6.2 5.3 7.7 8.4 4.5" {...STROKE} />
-    </>
-  ),
-  failed: (
-    <>
-      <Ring />
-      <path d="M4.3 4.3 7.7 7.7M7.7 4.3 4.3 7.7" {...STROKE} />
-    </>
-  ),
-  running: (
-    <>
-      <Ring />
-      <circle cx="6" cy="6" r="2.7" fill="currentColor" />
-    </>
-  ),
-  ring: <Ring />,
-  cancelled: (
-    <>
-      <Ring />
-      <path d="M3.8 6h4.4" {...STROKE} />
-    </>
-  ),
+  succeeded: ring(<path d="M3.7 6.2 5.3 7.7 8.4 4.5" {...STROKE} />),
+  failed: ring(<path d="M4.3 4.3 7.7 7.7M7.7 4.3 4.3 7.7" {...STROKE} />),
+  running: ring(<circle cx="6" cy="6" r="2.7" fill="currentColor" />),
+  ring: ring(),
+  cancelled: ring(<path d="M3.8 6h4.4" {...STROKE} />),
   hourglass: (
     <path
       d="M3 1.2h6M3 10.8h6M3.8 1.2c0 2.9 4.4 2.6 4.4 4.8S3.8 7.9 3.8 10.8M8.2 1.2c0 2.9-4.4 2.6-4.4 4.8s4.4 1.9 4.4 4.8"
@@ -53,18 +38,8 @@ const GLYPHS = {
       <path d="M10 1.8v2.6H7.4" {...STROKE} />
     </>
   ),
-  paused: (
-    <>
-      <Ring />
-      <path d="M4.8 4v4M7.2 4v4" {...STROKE} />
-    </>
-  ),
-  active: (
-    <>
-      <Ring />
-      <circle cx="6" cy="6" r="2.2" fill="currentColor" />
-    </>
-  ),
+  paused: ring(<path d="M4.8 4v4M7.2 4v4" {...STROKE} />),
+  active: ring(<circle cx="6" cy="6" r="2.2" fill="currentColor" />),
 } satisfies Record<Glyph, ReactNode>;
 
 export function StatusGlyph({ status, size = 12 }: { status: Status; size?: number }) {

@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { qualityTestRoot } from "../../runtime/_tests_/fixtures/quality-test-root";
 import { parseCliHelp } from "../../runtime/src/local/typegen/parse-help";
 import { renderCommandSource } from "../../runtime/src/local/typegen/render";
-import { compileOrThrow } from "./fixtures/compile";
+import { compileOrThrow, project } from "./fixtures/compile";
 
 const help = `Run Codex non-interactively
 
@@ -18,17 +17,15 @@ Options:
 `;
 
 test("a generated wrapper compiles into a saved graph's command node", async () => {
-  const directory = qualityTestRoot("generated");
-
-  await writeFile(
-    join(directory, "codex.ts"),
-    renderCommandSource("codexExec", parseCliHelp("codex", ["exec"], help).descriptor),
-  );
-  await writeFile(
-    join(directory, "entry.ts"),
+  const { root, file } = await project(
     'import {loopy} from "@hatimcodes/loopy"; import {codexExec} from "./codex.ts"; export default loopy("generated", {input:{}, run:()=>codexExec({args:["hi"], flags:{json:true}})});',
   );
-  const result = await compileOrThrow(join(directory, "entry.ts"));
+
+  await writeFile(
+    join(root, "codex.ts"),
+    renderCommandSource("codexExec", parseCliHelp("codex", ["exec"], help).descriptor),
+  );
+  const result = await compileOrThrow(file);
 
   expect(result.graph.nodes[0]).toMatchObject({
     kind: "command",

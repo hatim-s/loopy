@@ -1,7 +1,6 @@
-import { Result, Schema } from "effect";
 import type { FieldType, OutSchema, RecordSpec } from "./graph/values";
-import { type Json, jsonTextSchema, MAX_OUTPUT_BYTES, utf8ByteLength } from "./json";
-import { isBoolean, isNumber, isRecord, isString } from "./validation";
+import { type Json, MAX_OUTPUT_BYTES, utf8ByteLength } from "./json";
+import { decodeJsonText, isBoolean, isNumber, isRecord, isString } from "./validation";
 
 export function fieldKey(field: string): string {
   return field.endsWith("?") ? field.slice(0, -1) : field;
@@ -18,12 +17,21 @@ export function recordFields(spec: RecordSpec): RecordField[] {
 }
 
 export function recordField(spec: RecordSpec, key: string): FieldType | undefined {
-  return recordFields(spec).find((field) => field.key === key)?.kind;
+  const optional = `${key}?`;
+
+  if (!key.endsWith("?") && Object.hasOwn(spec, key)) {
+    // Both spellings can occur in a stored schema. Keep its declaration order.
+    return Object.hasOwn(spec, optional)
+      ? recordFields(spec).find((field) => field.key === key)?.kind
+      : spec[key];
+  }
+
+  return Object.hasOwn(spec, optional) ? spec[optional] : undefined;
 }
 
 const isFiniteNumber = (value: Json) => isNumber(value) && Number.isFinite(value);
 
-function isFieldValue(kind: FieldType, value: Json | undefined): boolean {
+export function isFieldValue(kind: FieldType, value: Json | undefined): boolean {
   switch (kind) {
     case "string":
       return isString(value);
@@ -44,7 +52,7 @@ function isFieldValue(kind: FieldType, value: Json | undefined): boolean {
   }
 }
 
-export function matchesRecordSpec(value: Json, spec: RecordSpec): boolean {
+function matchesRecordSpec(value: Json, spec: RecordSpec): boolean {
   return (
     isRecord(value) &&
     recordFields(spec).every(({ key, optional, kind }) => {
@@ -94,8 +102,6 @@ export function outSchemaMessage(subject: string, issue: OutSchemaIssue): string
   return `${subject} ${OUT_SCHEMA_MESSAGES[issue]}`;
 }
 
-const decodeFieldJson = Schema.decodeUnknownResult(jsonTextSchema);
-
 type FieldText = { ok: true; value: Json } | { ok: false; reason: "json" | "kind" };
 
 /** Turns one CLI argument or form control into a field value. Callers word the failure. */
@@ -112,15 +118,15 @@ export function parseFieldText(kind: FieldType, text: string): FieldText {
         ? { ok: true, value: text === "true" }
         : { ok: false, reason: "kind" };
     default: {
-      const decoded = decodeFieldJson(text);
+      let value: Json;
 
-      if (Result.isFailure(decoded)) {
+      try {
+        value = decodeJsonText(text);
+      } catch {
         return { ok: false, reason: "json" };
       }
 
-      return isFieldValue(kind, decoded.success)
-        ? { ok: true, value: decoded.success }
-        : { ok: false, reason: "kind" };
+      return isFieldValue(kind, value) ? { ok: true, value } : { ok: false, reason: "kind" };
     }
   }
 }

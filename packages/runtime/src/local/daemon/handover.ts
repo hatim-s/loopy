@@ -3,7 +3,7 @@ import { routes, routeUrl } from "@loopy/contract";
 import { errnoCode, errorMessage, isRecord } from "@loopy/core";
 import { Effect } from "effect";
 import { probePidLock } from "../../os";
-import { readDaemonFile } from "./file";
+import { type DaemonFile, readDaemonFile } from "./file";
 import { DaemonControlError } from "./install-files";
 import { daemonLogPath } from "./log";
 
@@ -22,9 +22,7 @@ const DEFAULT_START_MS = 15_000;
 /** How long a daemon that no longer answers may take to withdraw its discovery. */
 const WITHDRAW_GRACE_MS = 5_000;
 
-type DaemonRecord = NonNullable<ReturnType<typeof readDaemonFile>>;
-
-const discovered = (home: string) =>
+export const discoverDaemon = (home: string) =>
   Effect.try({
     try: () => readDaemonFile(home),
     catch: (cause) =>
@@ -64,71 +62,77 @@ const poll = <A, E>(timeoutMs: number, done: Effect.Effect<A | undefined, E>) =>
 // can be reused while a replacement holds the lock but has not written its marker yet. Only the
 // daemon that published the record knows its token, so its answer is required before a signal.
 // Only the PID is read, so a daemon from another Loopy version still proves its identity.
-const answersAsDaemon = (record: DaemonRecord) =>
-  Effect.tryPromise(async () => {
-    const response = await fetch(`http://127.0.0.1:${record.port}${routeUrl(routes.daemon, {})}`, {
-      headers: { Authorization: `Bearer ${record.token}` },
-      signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS),
-    });
+const answersAsDaemon = (record: DaemonFile) =>
+  Effect.promise(async (signal) => {
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${record.port}${routeUrl(routes.daemon, {})}`,
+        {
+          headers: { Authorization: `Bearer ${record.token}` },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(IDENTITY_TIMEOUT_MS)]),
+        },
+      );
 
-    const body: unknown = response.ok ? await response.json() : null;
+      const body: unknown = response.ok ? await response.json() : null;
 
-    return isRecord(body) && body.pid === record.pid;
-  }).pipe(Effect.orElseSucceed(() => false));
+      return isRecord(body) && body.pid === record.pid;
+    } catch {
+      // A closed listener or malformed reply cannot establish ownership.
+      return false;
+    }
+  });
 
 /**
  * True once the record is withdrawn or replaced. A daemon told to stop drops its connections a few
  * milliseconds before it withdraws discovery, and a service manager returns within that gap.
  */
-const withdrawn = (home: string, record: DaemonRecord, waitMs: number) =>
+const withdrawn = (home: string, record: DaemonFile, waitMs: number) =>
   poll(
     Math.min(WITHDRAW_GRACE_MS, waitMs),
-    Effect.map(discovered(home), (current) =>
+    Effect.map(discoverDaemon(home), (current) =>
       current?.token === record.token ? undefined : (true as const),
     ),
   ).pipe(Effect.map((result) => result ?? false));
 
-/**
- * Waits until no stopping daemon holds this home: the lock is free, or a daemon other than the
- * stopped ones has published discovery. A holder without discovery is still draining, or is between
- * removing its lock marker and releasing the OS lock, so it is waited for too.
- */
-export const awaitRelease = (
+/** Wait for a new owner (true) or a free home lock (false). */
+export const awaitRelease = Effect.fnUntraced(function* (
   home: string,
-  { retry, stopped, waitMs = DAEMON_STOP_WAIT_MS }: StopOptions & { stopped: readonly number[] },
-) =>
-  Effect.gen(function* () {
-    let holder: number | undefined;
+  {
+    retry,
+    stopped = [],
+    waitMs = DAEMON_STOP_WAIT_MS,
+  }: StopOptions & { stopped?: readonly number[] },
+) {
+  let holder: number | undefined;
 
-    const released = yield* poll(
-      waitMs,
-      Effect.gen(function* () {
-        const lock = yield* lockState(home);
-
-        if (lock.kind === "free") {
-          return true;
-        }
-
-        holder = lock.kind === "held" ? lock.pid : undefined;
-        const record = yield* discovered(home);
-
-        return record !== undefined && !stopped.includes(record.pid) ? true : undefined;
-      }),
-    );
-
-    if (released === undefined) {
-      const pid = holder ?? stopped[0];
-
-      return yield* Effect.fail(
-        new DaemonControlError({
-          message:
-            pid === undefined
-              ? `A daemon is still starting or stopping for this home after ${waitMs} ms. Check loopy daemon status, then rerun ${retry}.`
-              : `The daemon (PID ${pid}) is still stopping after ${waitMs} ms. An older Loopy version waits for every running step. Wait for it, or kill PID ${pid} and accept that its running steps will be marked uncertain, then rerun ${retry}.`,
-        }),
-      );
+  const check = Effect.flatMap(lockState(home), (lock) => {
+    if (lock.kind === "free") {
+      return Effect.succeed(false);
     }
+
+    holder = lock.kind === "held" ? lock.pid : undefined;
+
+    // A holder without discovery may still be starting or draining.
+    return Effect.map(discoverDaemon(home), (record) =>
+      record && !stopped.includes(record.pid) ? true : undefined,
+    );
   });
+
+  const released = yield* poll(waitMs, check);
+
+  if (released !== undefined) {
+    return released;
+  }
+
+  const pid = stopped.length ? (holder ?? stopped[0]) : undefined;
+
+  return yield* new DaemonControlError({
+    message:
+      pid === undefined
+        ? `A daemon is still starting or stopping for this home after ${waitMs} ms. Check loopy daemon status, then rerun ${retry}.`
+        : `The daemon (PID ${pid}) is still stopping after ${waitMs} ms. An older Loopy version waits for every running step. Wait for it, or kill PID ${pid} and accept that its running steps will be marked uncertain, then rerun ${retry}.`,
+  });
+});
 
 type StopOptions = {
   /** The command to name in errors, such as loopy daemon restart. */
@@ -146,7 +150,7 @@ export const stopDiscoveredDaemon = (
   { retry, waitMs = DAEMON_STOP_WAIT_MS }: StopOptions,
 ) =>
   Effect.gen(function* () {
-    const running = yield* discovered(home);
+    const running = yield* discoverDaemon(home);
 
     if (running === undefined) {
       return undefined;
@@ -158,11 +162,9 @@ export const stopDiscoveredDaemon = (
         return undefined;
       }
 
-      return yield* Effect.fail(
-        new DaemonControlError({
-          message: `Discovery names PID ${running.pid}, but no daemon answered for this home on port ${running.port}, so Loopy will not signal that process. Wait for a starting daemon to publish, or stop the old one, then rerun ${retry}.`,
-        }),
-      );
+      return yield* new DaemonControlError({
+        message: `Discovery names PID ${running.pid}, but no daemon answered for this home on port ${running.port}, so Loopy will not signal that process. Wait for a starting daemon to publish, or stop the old one, then rerun ${retry}.`,
+      });
     }
 
     yield* Effect.try({
@@ -188,53 +190,18 @@ export const stopDiscoveredDaemon = (
     return running.pid;
   });
 
-/**
- * Waits out a daemon that holds the home lock without discovery, such as one still starting.
- * Returns the record it publishes, or undefined once the lock is free.
- */
-export const awaitPublishedOrFree = (
-  home: string,
-  { retry, waitMs = DAEMON_STOP_WAIT_MS }: StopOptions,
-) =>
-  Effect.gen(function* () {
-    const found = yield* poll(
-      waitMs,
-      Effect.gen(function* () {
-        const record = yield* discovered(home);
-
-        if (record !== undefined) {
-          return { kind: "published" as const, record };
-        }
-
-        return (yield* lockState(home)).kind === "free" ? { kind: "free" as const } : undefined;
-      }),
-    );
-
-    if (found === undefined) {
-      return yield* Effect.fail(
-        new DaemonControlError({
-          message: `A daemon is still starting or stopping for this home after ${waitMs} ms. Check loopy daemon status, then rerun ${retry}.`,
-        }),
-      );
-    }
-
-    return found.kind === "published" ? found.record : undefined;
-  });
-
 /** Waits for a service's daemon to publish discovery, so the caller reports a daemon that answers. */
 export const awaitDiscoveredDaemon = (
   home: string,
   { startMs = DEFAULT_START_MS }: { startMs?: number } = {},
 ) =>
   Effect.gen(function* () {
-    const record = yield* poll(startMs, discovered(home));
+    const record = yield* poll(startMs, discoverDaemon(home));
 
     if (record === undefined) {
-      return yield* Effect.fail(
-        new DaemonControlError({
-          message: `The service started, but no daemon published discovery within ${startMs} ms. Check ${daemonLogPath(home)} and the service manager, then retry.`,
-        }),
-      );
+      return yield* new DaemonControlError({
+        message: `The service started, but no daemon published discovery within ${startMs} ms. Check ${daemonLogPath(home)} and the service manager, then retry.`,
+      });
     }
 
     return record;

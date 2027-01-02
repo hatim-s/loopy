@@ -1,33 +1,34 @@
 import {
+  type DashboardReader,
   decodeRunCursor,
   emptyRunCounts,
   type OverviewQuery,
   type OverviewView,
   overviewBucketCount,
   type PendingHook,
+  type RecentRun,
   type RunDefinitionCount,
   type RunPageQuery,
   type RunPreview,
   type StatusCounts,
 } from "@loopy/contract";
-import { MAX_PREVIEW_BYTES, type RunRecord, waitRecordSchema } from "@loopy/core";
+import { hookRecordSchema, type RunRecord } from "@loopy/core";
 import { Schema } from "effect";
 import type { SqlContext } from "../context";
 import type { SqlValue } from "../driver";
 import { storedDecoder } from "../row-codec";
-import { type RunRow, rowToRun } from "../rows";
+import {
+  decodeRunOutput,
+  type PreviewRunRow,
+  previewRun,
+  type RunRow,
+  runPreviewColumns,
+} from "../rows";
+import { PENDING_WAITS } from "../waits";
 
 type RunFilter = Pick<RunPageQuery, "slug" | "workspace" | "status" | "from" | "to">;
 
-/**
- * Selects `column` from the first pending wait of run `r`, binding the current time once. It
- * mirrors core's isPendingWait, so a run lists as waiting exactly when a signal would be accepted.
- */
-const pendingHook = (column: string) => `SELECT ${column} FROM waits w
-  JOIN node_runs n ON n.run_id=w.run_id AND n.execution_key=w.execution_key
-  WHERE w.run_id=r.id AND r.status NOT IN ('succeeded','failed','cancelled') AND n.status='waiting'
-  AND json_extract(w.record,'$.resolvedAt') IS NULL AND json_extract(w.record,'$.expiredAt') IS NULL
-  AND (json_extract(n.record,'$.wakeAt') IS NULL OR json_extract(n.record,'$.wakeAt')>?) LIMIT 1`;
+const pendingHook = (column: string) => `SELECT ${column} FROM ${PENDING_WAITS} LIMIT 1`;
 
 function runWhere(filter: RunFilter) {
   const clauses: string[] = [];
@@ -59,35 +60,8 @@ function runWhere(filter: RunFilter) {
   return { clauses, values };
 }
 
-export const RUN_PREVIEW_COLUMNS = `r.id,r.slug,r.revision,r.workspace,r.status,r.error,r.wake_at,r.created_at,r.updated_at,r.owner_token,r.owner_pid,r.owner_host,r.heartbeat_at,
- CASE WHEN length(CAST(r.input_json AS BLOB))>${MAX_PREVIEW_BYTES} THEN 'null' ELSE r.input_json END AS input_json,
- CASE WHEN length(CAST(r.output_json AS BLOB))>${MAX_PREVIEW_BYTES} THEN 'null' ELSE r.output_json END AS output_json,
- length(CAST(r.input_json AS BLOB)) AS input_bytes,length(CAST(r.output_json AS BLOB)) AS output_bytes`;
-
-export type PreviewRunRow = RunRow & { input_bytes: number; output_bytes: number | null };
-
-export function previewRun(row: PreviewRunRow): RunPreview {
-  const run: RunPreview = rowToRun(row);
-
-  const truncatedFields: NonNullable<RunPreview["truncatedFields"]> = {};
-
-  if (row.input_bytes > MAX_PREVIEW_BYTES) {
-    truncatedFields.input = row.input_bytes;
-  }
-
-  if (row.output_bytes !== null && row.output_bytes > MAX_PREVIEW_BYTES) {
-    truncatedFields.output = row.output_bytes;
-  }
-
-  if (Object.keys(truncatedFields).length > 0) {
-    run.truncatedFields = truncatedFields;
-  }
-
-  return run;
-}
-
 const decodePendingHook = storedDecoder(
-  Schema.Struct({ ...waitRecordSchema.fields, expiresAt: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ ...hookRecordSchema.fields, expiresAt: Schema.NullOr(Schema.String) }),
   "waits",
 );
 
@@ -101,7 +75,67 @@ export function readRunReference(ctx: SqlContext, id: string) {
   );
 }
 
-export function queryRuns(ctx: SqlContext, query: RunPageQuery): RunPreview[] {
+export function readRunOutput(ctx: SqlContext, id: string) {
+  const row = ctx.db
+    .query<Pick<RunRow, "id" | "status" | "output_json">, [string]>(
+      "SELECT id,status,output_json FROM runs WHERE id=?",
+    )
+    .get(id);
+
+  if (!row) {
+    return undefined;
+  }
+
+  return row.status === "succeeded" ? { output: decodeRunOutput(row) } : {};
+}
+
+export function readDefinitionRuns(
+  ctx: SqlContext,
+  ...[workspace, definitions, limit, payload]: Parameters<
+    Required<DashboardReader>["definitionRuns"]
+  >
+) {
+  const runs = new Map<string, { counts: StatusCounts; latest: RunPreview[] }>(
+    definitions.map(({ slug }) => [slug, { counts: emptyRunCounts(), latest: [] }]),
+  );
+
+  const catalog = JSON.stringify(
+    Object.fromEntries(definitions.map(({ slug, scope }) => [slug, scope === "global"])),
+  );
+
+  const counts = ctx.db
+    .query<Omit<RunDefinitionCount, "workspace">, [string, string]>(
+      `SELECT r.slug,r.status,count(*) AS count FROM json_each(?) d CROSS JOIN runs r
+       WHERE r.slug=d.key AND (d.value OR r.workspace=?) GROUP BY r.slug,r.status`,
+    )
+    .all(catalog, workspace);
+
+  for (const row of counts) {
+    const definition = runs.get(row.slug);
+
+    if (definition) {
+      definition.counts[row.status] = row.count;
+    }
+  }
+
+  // Drive one indexed top-N lookup per slug from the catalog, then fetch only those run rows.
+  const rows = ctx.db
+    .query<PreviewRunRow, [string, string, number]>(
+      `SELECT ${runPreviewColumns(payload, ctx.db)} FROM json_each(?) d CROSS JOIN runs r
+       WHERE r.id IN (SELECT id FROM runs WHERE slug=d.key AND (d.value OR workspace=?)
+         ORDER BY created_at DESC,id DESC LIMIT ?)
+       ORDER BY d.key,r.created_at DESC,r.id DESC`,
+    )
+    .all(catalog, workspace, limit);
+
+  for (const row of rows) {
+    runs.get(row.slug)?.latest.push(previewRun(row));
+  }
+
+  return runs;
+}
+
+function selectRuns<Row>(ctx: SqlContext, query: RunPageQuery, columns: string) {
   const { clauses, values } = runWhere(query);
 
   if (query.before !== undefined) {
@@ -116,11 +150,20 @@ export function queryRuns(ctx: SqlContext, query: RunPageQuery): RunPreview[] {
   }
 
   return ctx.db
-    .query<PreviewRunRow, SqlValue[]>(
-      `SELECT ${RUN_PREVIEW_COLUMNS} FROM runs r ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY r.created_at DESC,r.id DESC LIMIT ?`,
+    .query<Row, SqlValue[]>(
+      `SELECT ${columns} FROM runs r ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY r.created_at DESC,r.id DESC LIMIT ?`,
     )
-    .all(...values, query.limit)
-    .map(previewRun);
+    .all(...values, query.limit);
+}
+
+export function recentRuns(ctx: SqlContext, query: RunPageQuery) {
+  return selectRuns<RecentRun>(ctx, query, "id,slug,workspace,status,updated_at AS updatedAt");
+}
+
+export function queryRuns(ctx: SqlContext, query: RunPageQuery): RunPreview[] {
+  return selectRuns<PreviewRunRow>(ctx, query, runPreviewColumns(query.payload, ctx.db)).map(
+    previewRun,
+  );
 }
 
 export function readRunCountsByDefinition(ctx: SqlContext) {
@@ -140,17 +183,15 @@ export function readPendingHooks(ctx: SqlContext, ids: string[], now: string) {
 
   // One array binding keeps a full run page below SQLite's variable limit.
   const rows = ctx.db
-    .query<{ id: string; record: string | null }, SqlValue[]>(
+    .query<{ id: string; record: string }, [string, string]>(
       `SELECT r.id,(${pendingHook(
-        "json_set(w.record,'$.expiresAt',json_extract(n.record,'$.wakeAt'))",
-      )}) AS record FROM runs r WHERE r.id IN (SELECT value FROM json_each(?))`,
+        "json_set(json_remove(w.record,'$.executionKey','$.schema'),'$.expiresAt',json_extract(n.record,'$.wakeAt'))",
+      )}) AS record FROM runs r WHERE r.id IN (SELECT value FROM json_each(?)) AND record IS NOT NULL`,
     )
     .all(now, JSON.stringify(ids));
 
   for (const row of rows) {
-    if (row.record !== null) {
-      hooks.set(row.id, decodePendingHook(row.record));
-    }
+    hooks.set(row.id, decodePendingHook(row.record));
   }
 
   return hooks;

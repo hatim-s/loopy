@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
+import { decodeBoundary, nodeIdSchema, PAGE_LIMIT } from "@loopy/contract";
+import type { StoreEffect } from "@loopy/core";
 import { daemonServiceFile, Registry, readDaemonFile } from "@loopy/runtime/local";
 import { Effect, Schema } from "effect";
 import { fixture } from "../../compiler/_tests_/fixtures/project";
@@ -48,7 +49,12 @@ test("save and graph end with a notice when one step hides several actions, and 
   );
   writeFileSync(
     f.file,
-    `import { code, loopy } from "@hatimcodes/loopy"; export default loopy("bundled", { input: {}, run: () => code("publish", { in: {}, out: { kind: "value", type: "json" }, module: "./publish.ts" }) });`,
+    `import { code, loopy } from "@hatimcodes/loopy"; export default loopy("bundled", {
+  input: { "label?": "string" },
+  mode: "full",
+  schedule: { cron: "0 3 * * *", tz: "UTC" },
+  run: () => code("publish", { in: {}, out: { kind: "value", type: "json" }, module: "./publish.ts" }),
+});`,
   );
 
   const notice =
@@ -59,9 +65,14 @@ test("save and graph end with a notice when one step hides several actions, and 
     cli(f, "graph", f.file, "--format", "text"),
   ]);
 
-  expect(saved.code).toBe(0);
-  expect(object(saved.stdout).name).toBe("bundled");
-  expect(saved.stderr).toMatch(/^Saved bundled /);
+  expect(saved.code, saved.stderr).toBe(0);
+  expect(object(saved.stdout).nodes).toContainEqual(
+    expect.objectContaining({ kind: "code", module: { name: "publish.ts" } }),
+  );
+  expect(saved.stdout).not.toContain(f.cwd);
+  expect(saved.stderr).toContain("Run it with: loopy run bundled --wait");
+  expect(saved.stderr).toContain('uses mode "full"');
+  expect(saved.stderr).toContain("loopy schedule bundled");
   expect(saved.stderr.endsWith(`\n${notice}`)).toBe(true);
   expect(printed).toMatchObject({ code: 0, stderr: notice });
   expect(printed.stdout).not.toContain("hides");
@@ -101,16 +112,31 @@ export default loopy("arms", {
 
 test("HTTP commands queue schema-validated graph runs and pin the saved revision", async () => {
   const f = await graphFixture();
-  expect((await cli(f, "save", f.file)).code).toBe(0);
+  const saved = object((await cli(f, "save", f.file, "--summary")).stdout);
+  expect(saved).toEqual({
+    slug: "compiled",
+    revision: (await registryEntry(f.home, "compiled")).revision,
+  });
+  expect(JSON.parse((await cli(f, "list", "--summary")).stdout)).toEqual([
+    { slug: saved.slug, workspace: f.cwd, scope: "global", description: null },
+  ]);
   expect((await cli(f, "run", "compiled", "--count", "bad")).code).toBe(1);
   expect(JSON.parse((await cli(f, "runs")).stdout)).toEqual([]);
   const queued = await cli(f, "run", "compiled", "--count", "2");
   expect(queued).toMatchObject({ code: 0, stderr: "" });
   const run = object(queued.stdout);
   expect(run).toMatchObject({ status: "queued", input: { count: 2 } });
-  expect(await runGraph(f.home, String(run.id))).toMatchObject({
-    revision: (await registryEntry(f.home, "compiled")).revision,
-  });
+  expect(await runGraph(f.home, String(run.id))).toMatchObject({ revision: saved.revision });
+  const recent = await cli(f, "runs", "--summary", "--limit", "1");
+  expect(JSON.parse(recent.stdout)).toEqual([
+    {
+      id: run.id,
+      slug: saved.slug,
+      status: run.status,
+      updatedAt: run.updatedAt,
+      workspace: f.cwd,
+    },
+  ]);
   expect(object((await cli(f, "inspect", String(run.id))).stdout).run).toMatchObject({
     id: run.id,
   });
@@ -184,9 +210,9 @@ test("compiler diagnostics include locations and do not create registry entries"
   const result = await cli(f, "save", f.file);
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("[synchronous_run]");
-  expect(await Effect.runPromise(Effect.flatMap(Registry.make(f.home), (r) => r.list()))).toEqual(
-    [],
-  );
+  expect(
+    await Effect.runPromise(Effect.flatMap(Registry.make(f.home), (r) => r.listSummaries())),
+  ).toEqual([]);
 });
 
 test("graph reports a missing file path instead of looking up a saved name", async () => {
@@ -370,101 +396,62 @@ test("HTTP cancel leaves an active owner to stop the run and inspect diagnoses a
   expect(missing.stderr).toContain("No run 'missing-run'");
 });
 
-test("HTTP logs drains every page for normal output and terminal follow", async () => {
+async function loggedRun() {
   const f = await graphFixture();
-  await Effect.runPromise(
-    f.store.createRun({ ...newRun(), id: "logged", slug: "compiled", workspace: f.cwd }),
-  );
-  await Effect.runPromise(f.store.claim("logged", "log-owner"));
+  const runId = "logged";
+  const token = "log-owner";
+  const run = { ...newRun(), id: runId, slug: "compiled", workspace: f.cwd };
+  const at = run.createdAt;
+  const executionKey = { runId, nodeId: decodeBoundary(nodeIdSchema)("0:log"), scope: [] };
+  await Effect.runPromise(f.store.createRun(run));
+  await Effect.runPromise(f.store.claim(runId, token));
 
-  for (const index of [...Array(250).keys()]) {
-    await Effect.runPromise(
-      f.store.apply({
-        runId: "logged",
-        token: "log-owner",
-        effects: [
-          {
-            kind: "write_log",
-            executionKey: {
-              runId: "logged",
-              nodeId: decodeBoundary(nodeIdSchema)("0:log"),
-              scope: [],
-            },
-            attempt: 1,
-            log: { message: `line ${index}`, data: null },
-            at: new Date().toISOString(),
-          },
-        ],
-      }),
-    );
-  }
-
-  await Effect.runPromise(
-    f.store.apply({
-      runId: "logged",
-      token: "log-owner",
-      effects: [
-        {
-          kind: "finish_run",
-          outcome: { status: "succeeded", output: null },
-          at: new Date().toISOString(),
-        },
-      ],
+  return {
+    ...f,
+    runId,
+    write: (...effects: StoreEffect[]) =>
+      Effect.runPromise(f.store.apply({ runId, token, effects })),
+    log: (message: string): StoreEffect => ({
+      kind: "write_log",
+      executionKey,
+      attempt: 1,
+      log: { message, data: null },
+      at,
     }),
-  );
-  await Effect.runPromise(f.store.release("logged", "log-owner"));
-  const result = await cli(f, "logs", "logged", "--follow");
-  expect(result).toMatchObject({ code: 0, stderr: "" });
+    finish: {
+      kind: "finish_run",
+      outcome: { status: "succeeded", output: null },
+      at,
+    } satisfies StoreEffect,
+  };
+}
 
-  const followed = result.stdout
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-
-  expect(followed[0]).toMatchObject({ message: "line 0" });
-  expect(followed.at(-1)).toMatchObject({ message: "line 249" });
-  expect(followed.map((line) => line.seq)).toEqual(
-    [...Array(250).keys()].map((index) => index + 1),
+test("piped logs and terminal follow drain every page as ordered NDJSON", async () => {
+  const f = await loggedRun();
+  const lines = [...Array(PAGE_LIMIT + 1).keys()].map((index) => `line ${index}`);
+  await f.write(...lines.map(f.log), f.finish);
+  const followed = await cli(f, "logs", f.runId, "--follow");
+  expect(followed).toMatchObject({ code: 0, stderr: "" });
+  const records = followed.stdout.trim().split("\n").map(object);
+  expect(records.map((line) => line.message)).toEqual(lines);
+  expect(records.map((line) => line.seq)).toEqual(
+    [...Array(lines.length).keys()].map((i) => i + 1),
   );
-  const normal = await cli(f, "logs", "logged");
-  expect(normal).toMatchObject({ code: 0, stderr: "" });
-  expect([...normal.stdout.matchAll(/"seq":\s*(\d+)/g)].map((match) => Number(match[1]))).toEqual(
-    followed.map((line) => line.seq),
-  );
+  expect(await cli(f, "logs", f.runId)).toEqual(followed);
+  const resumed = await cli(f, "logs", f.runId, "--after", String(PAGE_LIMIT - 1), "--tail", "3");
+  expect(resumed.stdout.trim().split("\n").map(object)).toEqual(records.slice(-2));
 });
 
 test("logs --follow streams logs written while the run is live and stops when it finishes", async () => {
-  const f = await graphFixture();
-  const at = () => new Date().toISOString();
-  await Effect.runPromise(
-    f.store.createRun({ ...newRun(), id: "live", slug: "compiled", workspace: f.cwd }),
-  );
-  await Effect.runPromise(f.store.claim("live", "live-owner"));
+  const f = await loggedRun();
+  await f.write(f.log("older"), f.log("before"));
+  const child = spawnCli(f, ["logs", f.runId, "--tail", "1", "--follow"], "ignore");
 
-  const log = (message: string) => ({
-    kind: "write_log" as const,
-    executionKey: {
-      runId: "live",
-      nodeId: decodeBoundary(nodeIdSchema)("0:log"),
-      scope: [],
-    },
-    attempt: 1,
-    log: { message, data: null },
-    at: at(),
+  onCleanup(async () => {
+    child.kill();
+    await child.exited;
   });
 
-  const write = (message: string) =>
-    Effect.runPromise(
-      f.store.apply({
-        runId: "live",
-        token: "live-owner",
-        effects: [log(message)],
-      }),
-    );
-
-  await write("before");
-  const child = spawnCli(f, ["logs", "live", "--follow"], "ignore");
-  onCleanup(() => child.kill());
   const reader = child.stdout.getReader();
   const decoder = new TextDecoder();
   let stdout = "";
@@ -482,19 +469,10 @@ test("logs --follow streams logs written while the run is live and stops when it
   }
 
   await bounded(readThrough("before"), "historical CLI log", 5000);
-  await write("during");
+  await f.write(f.log("during"));
   await bounded(readThrough("during"), "live CLI log before completion", 5000);
-  expect((await Effect.runPromise(f.store.getRun("live")))?.status).toBe("running");
-  await Effect.runPromise(
-    f.store.apply({
-      runId: "live",
-      token: "live-owner",
-      effects: [
-        { kind: "finish_run", outcome: { status: "succeeded", output: null }, at: at() },
-        log("final transaction"),
-      ],
-    }),
-  );
+  expect((await Effect.runPromise(f.store.getRun(f.runId)))?.status).toBe("running");
+  await f.write(f.finish, f.log("final transaction"));
 
   for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
     stdout += decoder.decode(chunk.value, { stream: true });

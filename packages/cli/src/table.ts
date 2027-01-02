@@ -1,7 +1,7 @@
 import type { Command } from "./command";
-import { cancel } from "./commands/cancel";
 import { catalogMigrate, catalogRollback } from "./commands/catalog";
 import { completion, makeCompleteCommand } from "./commands/completion";
+import { cancel, resume, stop } from "./commands/control";
 import {
   daemonInstall,
   daemonRestart,
@@ -15,7 +15,6 @@ import { hook } from "./commands/hook";
 import { inspect } from "./commands/inspect";
 import { list } from "./commands/list";
 import { logs } from "./commands/logs";
-import { resume } from "./commands/resume";
 import { run } from "./commands/run";
 import { runs } from "./commands/runs";
 import { save } from "./commands/save";
@@ -28,7 +27,6 @@ import {
   secretSet,
   secretStatus,
 } from "./commands/secret";
-import { stop } from "./commands/stop";
 import { types } from "./commands/types";
 import { ui } from "./commands/ui";
 

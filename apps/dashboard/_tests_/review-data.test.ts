@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
 import { executionKeyString, type ScheduleView } from "@loopy/contract";
 import { QueryClient } from "@tanstack/react-query";
 import { Effect } from "effect";
+import { serveHttp } from "../../../packages/runtime/_tests_/fixtures/http-server";
 import { onCleanup, runScoped } from "../../../packages/runtime/_tests_/fixtures/test-scope";
-import { startServer } from "../../../packages/runtime/src/local/server/start-server";
 import { localHttpBackend } from "../src/backend/local-http";
-import { graphModel } from "../src/lib/graph";
+import { graphDefinition, graphForRun } from "../src/lib/graph";
 import { keys } from "../src/lib/keys";
 import { toggleSchedule } from "../src/lib/mutations";
 import { loopiesQuery } from "../src/lib/queries";
+import { pageExecution } from "../src/lib/run-focus";
 import { runMarks } from "../src/lib/run-marks";
 import { applyScheduleView, removeScheduleView } from "../src/lib/stream/schedules";
 import { reviewDataFixture } from "./review-data-fixture";
@@ -17,62 +17,10 @@ import { reviewDataFixture } from "./review-data-fixture";
 async function fixture() {
   const f = await runScoped(reviewDataFixture());
 
-  const token = "isolated-review-test";
+  const { origin, token } = serveHttp({ service: f.service, store: f.store, cwd: f.workspaceA });
 
-  const server = startServer({
-    service: f.service,
-    store: f.store,
-    cwd: f.workspaceA,
-    token,
-    port: 0,
-    assets: join(f.root, "assets"),
-    daemon: {
-      pid: process.pid,
-      version: "0.0.0-test",
-      startedAt: new Date().toISOString(),
-      concurrency: 1,
-    },
-  });
-
-  onCleanup(() => server.stop());
-
-  return {
-    ...f,
-    baseUrl: new URL(server.url).origin,
-    backend: localHttpBackend({ baseUrl: new URL(server.url).origin, token }),
-  };
+  return { ...f, backend: localHttpBackend({ baseUrl: origin, token }) };
 }
-
-test("schedule cache mutations keep default A and project B independent for the same slug", async () => {
-  const { backend, service, workspaceA, workspaceB } = await fixture();
-  const body = { cron: "@daily", tz: "UTC", input: { items: ["item"] }, enabled: true };
-  const a = await Effect.runPromise(service.putSchedule("review-data", body, workspaceA));
-  const inB = { params: { slug: "review-data" }, query: { workspace: workspaceB } };
-  const b = await backend.call("putSchedule", { ...inB, body: { ...body, cron: "@hourly" } });
-
-  const client = new QueryClient();
-  onCleanup(() => client.clear());
-  client.setQueryData(keys.schedules(workspaceA), [a]);
-  client.setQueryData(keys.schedules(workspaceB), [b]);
-  applyScheduleView(
-    client,
-    await backend.call("putSchedule", { ...inB, body: { cron: "@weekly", input: body.input } }),
-  );
-
-  const disabled = await toggleSchedule(
-    client,
-    { slug: "review-data", workspace: workspaceB, enabled: false },
-    () => backend.call("setScheduleEnabled", { ...inB, body: { enabled: false } }),
-  );
-
-  applyScheduleView(client, disabled);
-  expect(client.getQueryData<ScheduleView[]>(keys.schedules(workspaceB))).toEqual([disabled]);
-
-  await backend.call("deleteSchedule", inB);
-  removeScheduleView(client, { slug: "review-data", workspace: workspaceB });
-  expect(client.getQueryData<ScheduleView[]>(keys.schedules(workspaceB))).toEqual([]);
-  expect(client.getQueryData<ScheduleView[]>(keys.schedules(workspaceA))).toEqual([a]);
-});
 
 test("201 root and 51 item executions remain unknown outside bounded pages and reconcile on selection", async () => {
   const { backend, runId, itemScope, records } = await fixture();
@@ -101,7 +49,8 @@ test("201 root and 51 item executions remain unknown outside bounded pages and r
     { scope: itemScope, complete: false },
   ];
 
-  const model = graphModel(graph, { status: snapshot.run.status, nodeRuns, coverage });
+  const definition = graphDefinition(graph);
+  const model = graphForRun(definition, { status: snapshot.run.status, nodeRuns, coverage });
 
   const marks = runMarks({
     model,
@@ -123,21 +72,34 @@ test("201 root and 51 item executions remain unknown outside bounded pages and r
       note: "not loaded",
     });
 
-    const detail = await backend.call("execution", {
+    const page = record.key.scope.length
+      ? itemPage
+      : {
+          items: snapshot.nodeRuns,
+          next: snapshot.nodeRunsNext,
+          truncatedOutputs: snapshot.truncatedOutputs,
+        };
+
+    expect(pageExecution(page, record.key.nodeId)).toBeUndefined();
+
+    const detail = await backend.call("executions", {
       params: { id: runId },
-      query: { key: executionKeyString(record.key) },
+      query: { scope: JSON.stringify(record.key.scope), nodeId: record.key.nodeId, limit: 1 },
     });
 
-    const selected = graphModel(graph, {
+    expect(pageExecution(detail, record.key.nodeId)?.execution).toEqual(record);
+    expect(pageExecution(detail, "not-present")).toBeNull();
+
+    const selected = graphForRun(definition, {
       status: snapshot.run.status,
       nodeRuns,
       coverage,
-      selectedExecutions: [detail.node],
+      selectedExecutions: detail.items,
     });
 
     const selectedNode = selected.nodes.find((node) => node.id === record.key.nodeId);
     expect(selectedNode?.state).toMatchObject({ kind: "ran", status: "succeeded" });
-    expect(selectedNode?.executions).toEqual([detail.node]);
+    expect(selectedNode?.executions).toEqual([record]);
     expect(selected.nodes.flatMap((node) => node.executions)).toHaveLength(251);
     expect(
       runMarks({
@@ -161,7 +123,7 @@ test("201 root and 51 item executions remain unknown outside bounded pages and r
   expect(nextItemPage.items).toHaveLength(1);
   expect(nextItemPage.next).toBeNull();
 
-  const finalPageOnly = graphModel(graph, {
+  const finalPageOnly = graphForRun(definition, {
     status: snapshot.run.status,
     nodeRuns: nextItemPage.items,
     coverage: [{ scope: itemScope, complete: false }],
@@ -250,11 +212,13 @@ test("schedule edits in project B invalidate the overview and B's loopies but ke
   );
 
   applyScheduleView(client, toggled);
+  expect(client.getQueryData<ScheduleView[]>(keys.schedules(workspaceB))).toEqual([toggled]);
   expectBInvalidated();
 
   client.setQueryData(keys.scheduleOverview, await backend.call("scheduleOverview", {}));
   await backend.call("deleteSchedule", inB);
   removeScheduleView(client, { slug: b.slug, workspace: workspaceB });
+  expect(client.getQueryData<ScheduleView[]>(keys.schedules(workspaceB))).toEqual([]);
   expectBInvalidated();
 
   const definitions = await client.fetchQuery(loopiesQuery(backend, workspaceB));

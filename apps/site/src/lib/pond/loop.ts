@@ -128,14 +128,12 @@ export function trace(r: number, cx: number, cy: number, upright: boolean): Loop
     heading[i] = Math.atan2(dy, dx);
   }
 
-  const bend = new Float64Array(size);
-
   for (let i = 0; i < size; i += 1) {
     const turn = around(heading, i + 6) - around(heading, i - 6);
-    bend[i] = Math.atan2(Math.sin(turn), Math.cos(turn)) / 12;
+    loop.bend[i] = Math.atan2(Math.sin(turn), Math.cos(turn)) / 12;
   }
 
-  loop.bend = eased(bend, 12);
+  loop.bend = eased(loop.bend, 12);
 
   return loop;
 }

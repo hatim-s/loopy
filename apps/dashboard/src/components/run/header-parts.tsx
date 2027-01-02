@@ -1,10 +1,4 @@
-import {
-  canCancelRun,
-  canPauseRun,
-  canResumeRun,
-  type RunSnapshotView,
-  type RunView,
-} from "@loopy/contract";
+import { canCancelRun, canPauseRun, canResumeRun, type RunView } from "@loopy/contract";
 import { useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { bytes, elapsed } from "../../lib/format";
@@ -18,13 +12,7 @@ import { JsonBlock } from "../json-preview";
 import { RespondRow } from "../respond";
 import { Load } from "../ui/load";
 
-type ControlAction = "pause" | "resume" | "cancel";
-
-const CONTROL_ROUTE = {
-  pause: "pauseRun",
-  resume: "resumeRun",
-  cancel: "cancelRun",
-} as const;
+type RunAction = "pauseRun" | "resumeRun" | "cancelRun" | "startRun";
 
 // Cancelling is final, so the first click only arms the button, like removing a schedule.
 function CancelButton(props: {
@@ -56,34 +44,28 @@ function CancelButton(props: {
   );
 }
 
-export function RunActions({ snapshot }: { snapshot: RunSnapshotView }) {
-  const { run } = snapshot;
+export function RunActions({ run }: { run: RunView }) {
   const navigate = useNavigate();
 
-  const control = useRunMutation((backend, action: ControlAction) =>
-    backend.call(CONTROL_ROUTE[action], { params: { id: run.id } }),
+  const {
+    mutate,
+    variables,
+    isPending: busy,
+    error,
+  } = useRunMutation((backend, action: RunAction) =>
+    action === "startRun"
+      ? backend.call(action, {
+          params: { slug: run.slug },
+          body: { input: run.input, workspace: run.workspace },
+        })
+      : backend.call(action, { params: { id: run.id } }),
   );
 
-  const again = useRunMutation((backend) =>
-    backend.call("startRun", {
-      params: { slug: run.slug },
-      body: { input: run.input, workspace: run.workspace },
-    }),
-  );
-
-  const busy = control.isPending || again.isPending;
-  const pending = control.isPending ? control.variables : again.isPending ? "again" : null;
-  const error = control.error ?? again.error;
+  const pending = busy ? variables : null;
   const truncated = run.truncatedFields?.input !== undefined;
 
-  const runControl = (action: ControlAction) => {
-    again.reset();
-    control.mutate(action);
-  };
-
   const startAgain = () => {
-    control.reset();
-    again.mutate(undefined, {
+    mutate("startRun", {
       onSuccess: (next) => {
         void navigate({ to: "/runs/$runId", params: { runId: next.id } });
       },
@@ -97,17 +79,17 @@ export function RunActions({ snapshot }: { snapshot: RunSnapshotView }) {
           <Button
             disabled={busy}
             title="Pause after admitted work finishes"
-            onClick={() => runControl("pause")}
+            onClick={() => mutate("pauseRun")}
           >
-            {pending === "pause" ? "Requesting pause" : "Pause run"}
+            {pending === "pauseRun" ? "Requesting pause" : "Pause run"}
           </Button>
         )}
         {canCancelRun(run) && (
           <CancelButton
-            pending={pending === "cancel"}
+            pending={pending === "cancelRun"}
             disabled={busy}
             title="Stop running steps, run finally cleanup, then end the run. It cannot be resumed afterwards."
-            onConfirm={() => runControl("cancel")}
+            onConfirm={() => mutate("cancelRun")}
           />
         )}
         {canResumeRun(run) && (
@@ -118,9 +100,9 @@ export function RunActions({ snapshot }: { snapshot: RunSnapshotView }) {
                 ? "Recover the run from its stale owner and queue it"
                 : "Continue this run"
             }
-            onClick={() => runControl("resume")}
+            onClick={() => mutate("resumeRun")}
           >
-            {pending === "resume" ? "Resuming" : "Resume"}
+            {pending === "resumeRun" ? "Resuming" : "Resume"}
           </Button>
         )}
         <Button
@@ -132,7 +114,7 @@ export function RunActions({ snapshot }: { snapshot: RunSnapshotView }) {
           }
           onClick={startAgain}
         >
-          {pending === "again" ? "Starting" : "Run again"}
+          {pending === "startRun" ? "Starting" : "Run again"}
         </Button>
       </div>
       {error && <ErrorBanner error={error} />}
@@ -163,7 +145,7 @@ export function Waiting({ run, now }: { run: WaitingRun; now: number }) {
 /** Input and output. Previews come with the run; the full payload loads when opened. */
 export function RunPayload({ run }: { run: RunView }) {
   const [open, setOpen] = useState(false);
-  const payload = useRunPayload(open ? run.id : null);
+  const payload = useRunPayload(open ? run : null);
   const id = useId();
   const truncated = run.truncatedFields;
 

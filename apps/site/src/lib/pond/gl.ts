@@ -1,11 +1,6 @@
 import { sheet } from "./swim";
 
-export type Program = {
-  made: WebGLProgram;
-  at: (name: string) => WebGLUniformLocation | null;
-};
-
-export function program(gl: WebGL2RenderingContext, vertex: string, pixels: string): Program {
+export function program(gl: WebGL2RenderingContext, vertex: string, pixels: string) {
   const made = gl.createProgram();
 
   const stages = [
@@ -28,6 +23,7 @@ export function program(gl: WebGL2RenderingContext, vertex: string, pixels: stri
     }
 
     gl.attachShader(made, shader);
+    gl.deleteShader(shader);
   }
 
   gl.bindAttribLocation(made, 0, "corner");
@@ -38,17 +34,9 @@ export function program(gl: WebGL2RenderingContext, vertex: string, pixels: stri
     throw new Error(`Pond shaders did not link: ${gl.getProgramInfoLog(made)}`);
   }
 
-  const found = new Map<string, WebGLUniformLocation | null>();
+  const at = (name: string) => gl.getUniformLocation(made, name);
 
-  const at = (name: string) => {
-    if (!found.has(name)) {
-      found.set(name, gl.getUniformLocation(made, name));
-    }
-
-    return found.get(name) ?? null;
-  };
-
-  return { made, at };
+  return { made, at, size: at("size"), veil: at("veil") };
 }
 
 // Smaller copies of each picture are made up front, so thin fin lines hold steady when the

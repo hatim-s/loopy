@@ -10,7 +10,7 @@ import { absentPath, filesystem, removeScratch } from "./sandbox/io";
 import { linuxSandbox } from "./sandbox/linux";
 import { resolveProgram, validateEnv, within } from "./sandbox/paths";
 import { sandboxTool } from "./sandbox/tool";
-import { workspaceRefusal } from "./sandbox/workspace";
+import { refusalForPath } from "./sandbox/workspace";
 import type { CaptureOutput, Launch } from "./spawn";
 import { aborted, rejected, spawnCaptured } from "./spawn";
 
@@ -27,7 +27,7 @@ type SandboxPaths = { program: string; workspace: string; cwd: string };
 
 // Runs inside the sandbox. Credentials arrive through stdin, never launcher argv.
 const PRIVATE_ENV_LAUNCHER = `
-const config = JSON.parse(await Bun.stdin.text());
+const config = await Bun.stdin.json();
 const child = Bun.spawn([config.program, ...config.args], {
   env: { ...process.env, ...config.env },
   stdin: config.stdin === undefined ? "ignore" : new Blob([config.stdin]),
@@ -113,7 +113,7 @@ export function prepareLaunch(command: ResolvedCommand, options: LocalExecutionO
     // The service refuses these at admission. This guards runs admitted before that check.
     const refusal = yield* Effect.try({
       try: () =>
-        workspaceRefusal(workspace, { mode: options.mode, loopyHome: options.protectedHome }),
+        refusalForPath(workspace, { mode: options.mode, loopyHome: options.protectedHome }),
       catch: rejected,
     });
 
@@ -121,12 +121,17 @@ export function prepareLaunch(command: ResolvedCommand, options: LocalExecutionO
       return yield* Effect.fail(rejected(new Error(refusal)));
     }
 
-    const cwd = yield* filesystem(() => realpath(resolve(workspace, command.cwd ?? "."))).pipe(
-      Effect.catchIf(
-        (error) => absentPath(error) || errnoCode(error.cause) === "ELOOP",
-        (error) => Effect.fail(rejected(error.cause)),
-      ),
-    );
+    const target = resolve(workspace, command.cwd ?? ".");
+
+    const cwd =
+      target === workspace
+        ? workspace
+        : yield* filesystem(() => realpath(target)).pipe(
+            Effect.catchIf(
+              (error) => absentPath(error) || errnoCode(error.cause) === "ELOOP",
+              (error) => Effect.fail(rejected(error.cause)),
+            ),
+          );
 
     if (options.mode === "sandbox" && !within(workspace, cwd)) {
       return yield* Effect.fail(

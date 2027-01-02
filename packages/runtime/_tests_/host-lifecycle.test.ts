@@ -1,25 +1,43 @@
 import { expect, test } from "bun:test";
-import { type Executor, LeaseReleaseFailed, OwnershipError, StorageError } from "@loopy/core";
-import { code, loopy, parallel } from "@loopy/sdk";
+import {
+  type Executor,
+  LeaseReleaseFailed,
+  LeaseReleaseUnknown,
+  OwnershipError,
+  StorageError,
+} from "@loopy/core";
+import { loopy, parallel } from "@loopy/sdk";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { FakeExecutor, newRun } from "../../core/_tests_/fixtures/run";
 import { ActivationWorkCleanupFailed, activate, DriverCleanupFailed } from "../src/host";
 import { withBundles } from "./fixtures/compiled";
+import { policySuccess, policyWork, whenNode } from "./fixtures/host-policy";
+import { runWithClock } from "./fixtures/service-runtime";
 import { LostLeaseStore, MemorySqlStore, StalledReleaseStore } from "./fixtures/stores";
 
 function graph(wide = false) {
-  const work = () =>
-    code("work", { in: {}, out: { kind: "value", type: "number" }, module: "./work.ts" });
+  return withBundles(
+    loopy("test", {
+      input: {},
+      run: () => (wide ? parallel({ first: policyWork, second: policyWork }) : policyWork()),
+    }),
+  );
+}
 
-  const graph = loopy("test", {
-    input: {},
-    run: () => (wide ? parallel({ first: work, second: work }) : work()),
-  });
+function failureOf<T extends Error>(
+  exit: Exit.Exit<unknown, unknown>,
+  type: abstract new (...args: never[]) => T,
+) {
+  if (Exit.isFailure(exit)) {
+    for (const reason of exit.cause.reasons) {
+      if (Cause.isFailReason(reason) && reason.error instanceof type) {
+        return reason.error;
+      }
+    }
+  }
 
-  withBundles(graph);
-
-  return graph;
+  throw new Error(`Expected ${type.name} in exit.`);
 }
 
 const unavailable = (operation: string) =>
@@ -58,43 +76,26 @@ for (const primary of ["read", "graph", "interrupt"] as const) {
 
         const task = activate({ store, executor, graph: graph(), runId: "run" });
 
-        const exit =
-          primary === "interrupt"
-            ? yield* Effect.gen(function* () {
-                const fiber = yield* Effect.forkChild(task);
-                yield* Deferred.await(started);
-                yield* Fiber.interrupt(fiber);
+        const fiber = yield* Effect.forkChild(task);
 
-                return yield* Fiber.await(fiber);
-              })
-            : yield* Effect.exit(task);
+        if (primary === "interrupt") {
+          yield* Deferred.await(started);
+          yield* Fiber.interrupt(fiber);
+        }
 
-        expect(Exit.isFailure(exit)).toBe(true);
+        const error = failureOf(yield* Fiber.await(fiber), LeaseReleaseFailed);
 
-        if (Exit.isFailure(exit)) {
-          const error = exit.cause.reasons
-            .filter(Cause.isFailReason)
-            .map((reason) => reason.error)
-            .find((error) => error instanceof LeaseReleaseFailed);
+        if (primary === "graph") {
+          expect(Exit.isSuccess(error.primary) && error.primary.value).toEqual({
+            status: "failed",
+            error: "Invalid protocol",
+          });
+        } else {
+          expect(Exit.isFailure(error.primary)).toBe(true);
+        }
 
-          expect(error).toBeInstanceOf(LeaseReleaseFailed);
-
-          if (!(error instanceof LeaseReleaseFailed)) {
-            throw new Error("Missing release error");
-          }
-
-          if (primary === "graph") {
-            expect(Exit.isSuccess(error.primary) && error.primary.value).toEqual({
-              status: "failed",
-              error: "Invalid protocol",
-            });
-          } else {
-            expect(Exit.isFailure(error.primary)).toBe(true);
-          }
-
-          if (primary === "interrupt" && Exit.isFailure(error.primary)) {
-            expect(Cause.hasInterrupts(error.primary.cause)).toBe(true);
-          }
+        if (primary === "interrupt" && Exit.isFailure(error.primary)) {
+          expect(Cause.hasInterrupts(error.primary.cause)).toBe(true);
         }
       }),
     );
@@ -102,7 +103,7 @@ for (const primary of ["read", "graph", "interrupt"] as const) {
 }
 
 test("ownership loss interrupts and joins work before fenced release", async () => {
-  await Effect.runPromise(
+  await runWithClock(
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const events: string[] = [];
@@ -137,17 +138,11 @@ test("ownership loss interrupts and joins work before fenced release", async () 
 
       yield* Deferred.await(started);
       yield* TestClock.adjust(250);
-      const exit = yield* Fiber.await(fiber);
-      expect(
-        Exit.isFailure(exit) &&
-          exit.cause.reasons.some(
-            (reason) => Cause.isFailReason(reason) && reason.error instanceof OwnershipError,
-          ),
-      ).toBe(true);
+      expect(failureOf(yield* Fiber.await(fiber), OwnershipError).runId).toBe("run");
       expect(events).toEqual(["stopped", "release"]);
       expect((yield* store.getRun("run"))?.owner).toBeUndefined();
       expect((yield* store.getNodeRuns("run"))[0]).toMatchObject({ status: "running", attempt: 1 });
-    }).pipe(Effect.provide(TestClock.layer())),
+    }),
   );
 });
 
@@ -155,28 +150,11 @@ test("consuming first completion never interrupts its sibling", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       const gate = yield* Deferred.make<void>();
-      const waiting = yield* Deferred.make<void>();
       let executions = 0;
       let stopped = false;
 
-      class RecordingStore extends MemorySqlStore {
-        override apply(batch: Parameters<MemorySqlStore["apply"]>[0]) {
-          return super
-            .apply(batch)
-            .pipe(
-              Effect.tap(() =>
-                batch.effects.some(
-                  (effect) =>
-                    effect.kind === "write_node_run" && effect.nodeRun.status === "succeeded",
-                )
-                  ? Deferred.succeed(waiting, undefined)
-                  : Effect.void,
-              ),
-            );
-        }
-      }
-
-      const store = new RecordingStore();
+      const store = new MemorySqlStore();
+      const waiting = whenNode(store, "succeeded");
       yield* store.createRun(newRun());
 
       const executor: Executor = {
@@ -186,9 +164,9 @@ test("consuming first completion never interrupts its sibling", async () => {
             executions++;
 
             return executions === 1
-              ? Effect.succeed({ kind: "succeeded" as const, output: 42, logs: [] })
+              ? Effect.succeed(policySuccess)
               : Deferred.await(gate).pipe(
-                  Effect.as({ kind: "succeeded" as const, output: 42, logs: [] }),
+                  Effect.as(policySuccess),
                   Effect.ensuring(
                     Effect.sync(() => {
                       stopped = true;
@@ -202,7 +180,7 @@ test("consuming first completion never interrupts its sibling", async () => {
         activate({ store, executor, graph: graph(true), runId: "run" }),
       );
 
-      yield* Deferred.await(waiting);
+      yield* waiting;
       expect(stopped).toBe(false);
       yield* Deferred.succeed(gate, undefined);
       expect(yield* Fiber.join(fiber)).toMatchObject({ status: "succeeded" });
@@ -232,14 +210,14 @@ test("apply failure never dispatches uncommitted work and releases the lease", a
 });
 
 test("a stalled release reports unknown completion and retains the graph exit", async () => {
-  await Effect.runPromise(
+  await runWithClock(
     Effect.gen(function* () {
       const releasing = yield* Deferred.make<void>();
 
       const store = new StalledReleaseStore(releasing);
       yield* store.createRun(newRun());
       const executor = new FakeExecutor();
-      executor.result = { kind: "succeeded", output: 42, logs: [] };
+      executor.result = policySuccess;
 
       const fiber = yield* Effect.forkChild(
         activate({ store, executor, graph: graph(), runId: "run" }),
@@ -247,15 +225,13 @@ test("a stalled release reports unknown completion and retains the graph exit", 
 
       yield* Deferred.await(releasing);
       yield* TestClock.adjust(5000);
-      const exit = yield* Fiber.await(fiber);
-      expect(
-        Exit.isFailure(exit) &&
-          exit.cause.reasons.some(
-            (reason) => Cause.isFailReason(reason) && reason.error._tag === "LeaseReleaseUnknown",
-          ),
-      ).toBe(true);
+      const unknown = failureOf(yield* Fiber.await(fiber), LeaseReleaseUnknown);
+      expect(Exit.isSuccess(unknown.primary) && unknown.primary.value).toEqual({
+        status: "succeeded",
+        output: 42,
+      });
       expect((yield* store.getRun("run"))?.status).toBe("succeeded");
-    }).pipe(Effect.provide(TestClock.layer())),
+    }),
   );
 });
 
@@ -285,7 +261,7 @@ test("interruption while awaiting a started receipt never business-cancels the r
 
 for (const primary of ["ownership", "root"] as const) {
   test(`${primary} interruption retains an executor cleanup defect after the inbox consumer stops`, async () => {
-    await Effect.runPromise(
+    await runWithClock(
       Effect.gen(function* () {
         const entered = yield* Deferred.make<void>();
         const defect = new Error("executor cleanup defect");
@@ -315,45 +291,19 @@ for (const primary of ["ownership", "root"] as const) {
           yield* Fiber.interrupt(fiber);
         }
 
-        const exit = yield* Fiber.await(fiber);
-        expect(Exit.isFailure(exit)).toBe(true);
-
-        if (Exit.isFailure(exit)) {
-          const driver = exit.cause.reasons
-            .filter(Cause.isFailReason)
-            .map((reason) => reason.error)
-            .find((error) => error instanceof DriverCleanupFailed);
-
-          expect(driver).toBeInstanceOf(DriverCleanupFailed);
-
-          if (!(driver instanceof DriverCleanupFailed) || !Exit.isFailure(driver.driver)) {
-            throw new Error("Missing driver cleanup");
-          }
-
-          const work = driver.driver.cause.reasons
-            .filter(Cause.isFailReason)
-            .map((reason) => reason.error)
-            .find((error) => error instanceof ActivationWorkCleanupFailed);
-
-          expect(work).toBeInstanceOf(ActivationWorkCleanupFailed);
-
-          if (!(work instanceof ActivationWorkCleanupFailed)) {
-            throw new Error("Missing attempt cleanup");
-          }
-
-          expect(
-            work.attempts.some(
-              (attempt) =>
-                Exit.isFailure(attempt) &&
-                attempt.cause.reasons.some(
-                  (reason) => Cause.isDieReason(reason) && reason.defect === defect,
-                ),
-            ),
-          ).toBe(true);
-        }
-
+        const driver = failureOf(yield* Fiber.await(fiber), DriverCleanupFailed);
+        const work = failureOf(driver.driver, ActivationWorkCleanupFailed);
+        expect(
+          work.attempts.some(
+            (attempt) =>
+              Exit.isFailure(attempt) &&
+              attempt.cause.reasons.some(
+                (reason) => Cause.isDieReason(reason) && reason.defect === defect,
+              ),
+          ),
+        ).toBe(true);
         expect((yield* store.getRun("run"))?.owner).toBeUndefined();
-      }).pipe(Effect.provide(TestClock.layer())),
+      }),
     );
   });
 }

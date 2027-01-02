@@ -76,7 +76,9 @@ function ScheduleCell({ loopy }: { loopy: LoopyView }) {
   return <CronReading cron={loopy.schedule.cron} tz={loopy.schedule.tz} />;
 }
 
-function LoopyRows({ rows, now }: { rows: LoopyView[]; now: number }) {
+function LoopyRows({ rows }: { rows: LoopyView[] }) {
+  const now = useClock();
+
   return (
     <div className="table-scroll">
       <table className="data">
@@ -155,7 +157,6 @@ function LoopiesPage() {
   const { q = "", show = "all", sort = "attention", desc = false } = Route.useSearch();
   const navigate = Route.useNavigate();
   const loopies = useLoopyRows();
-  const now = useClock();
 
   return (
     <div className="content">
@@ -209,7 +210,7 @@ function LoopiesPage() {
                 ) : table.rows.length === 0 ? (
                   <Note>No loopy matches these filters.</Note>
                 ) : (
-                  <LoopyRows rows={table.rows} now={now} />
+                  <LoopyRows rows={table.rows} />
                 )}
                 <div className="table-foot">
                   Success and run counts cover every retained run.

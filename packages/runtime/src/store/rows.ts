@@ -1,6 +1,8 @@
+import type { RunPageQuery, RunPreview } from "@loopy/contract";
 import {
   jsonSchema,
   logRecordSchema,
+  MAX_PREVIEW_BYTES,
   nodeRunSchema,
   type RunRecord,
   runtimeEventSchema,
@@ -8,6 +10,7 @@ import {
   waitRecordSchema,
 } from "@loopy/core";
 import { Schema } from "effect";
+import type { SqlDriver } from "./driver";
 import { StoredDataError } from "./operation";
 import { storedDecoder, storedValueDecoder } from "./row-codec";
 
@@ -28,6 +31,78 @@ export type RunRow = {
   owner_host: string | null;
   heartbeat_at: string | null;
 };
+
+export type RunPreviewSizes = { input_bytes: number | null; output_bytes: number | null };
+
+export function annotateRun(run: RunRecord, row: RunPreviewSizes): RunPreview {
+  if (row.input_bytes === null && row.output_bytes === null) {
+    return run;
+  }
+
+  const truncatedFields: NonNullable<RunPreview["truncatedFields"]> = {};
+
+  if (row.input_bytes !== null) {
+    truncatedFields.input = row.input_bytes;
+  }
+
+  if (row.output_bytes !== null) {
+    truncatedFields.output = row.output_bytes;
+  }
+
+  return { ...run, truncatedFields };
+}
+
+type Payload = RunPageQuery["payload"] | "returning";
+
+function previewColumn(field: "input" | "output", payload: Payload, db?: SqlDriver) {
+  const column = `${payload === "returning" ? "" : "r."}${field}_json`;
+
+  const size = db?.supportsOctetLength
+    ? `octet_length(${column})`
+    : `length(CAST(${column} AS BLOB))`;
+
+  if (payload === "omit" || (field === "input" && payload === "omit-input")) {
+    return `CASE WHEN ${column} IS NOT NULL THEN 'null' END AS ${field}_json, ${size} AS ${field}_bytes`;
+  }
+
+  const large = `${size}>${MAX_PREVIEW_BYTES}`;
+
+  // SQLite accepts a NUL suffix and overflowing numbers. Fall back to the decoder
+  // before committing an event if the stored text is not finite JSON.
+  const truncate =
+    payload === "returning"
+      ? `${large} AND json_valid(${column})
+    AND json(${column})=${column}
+    AND NOT EXISTS(SELECT 1 FROM json_tree(runs.${column}) WHERE typeof(atom)='real'
+      AND (atom > ${Number.MAX_VALUE} OR atom < -${Number.MAX_VALUE}))`
+      : large;
+
+  return `CASE WHEN ${truncate} THEN 'null' ELSE ${column} END AS ${field}_json,
+    CASE WHEN ${large} THEN ${size} END AS ${field}_bytes`;
+}
+
+const RUN_FIELDS =
+  "id,slug,revision,workspace,status,error,wake_at,created_at,updated_at,owner_token,owner_pid,owner_host,heartbeat_at";
+
+const SELECT_FIELDS = RUN_FIELDS.split(",")
+  .map((field) => `r.${field}`)
+  .join(",");
+
+export function runPreviewColumns(payload?: Payload, db?: SqlDriver) {
+  const fields = payload === "returning" ? RUN_FIELDS : SELECT_FIELDS;
+
+  return `${fields},${previewColumn("input", payload, db)},${previewColumn("output", payload, db)}`;
+}
+
+export type PreviewRunRow = RunRow & RunPreviewSizes;
+
+export function previewRun(row: PreviewRunRow): RunPreview {
+  // A fallback to the full decoder can leave a byte count on an unabridged field.
+  return annotateRun(rowToRun(row), {
+    input_bytes: row.input_json === "null" ? row.input_bytes : null,
+    output_bytes: row.output_json === "null" ? row.output_bytes : null,
+  });
+}
 
 export type ScheduleRow = {
   version: number;
@@ -60,17 +135,18 @@ export const decodeNodeRun = storedDecoder(nodeRunSchema, "node_runs/node_attemp
 
 export const decodeWait = storedDecoder(waitRecordSchema, "waits");
 
+export function decodeRunOutput(row: Pick<RunRow, "id" | "output_json">) {
+  if (row.output_json === null) {
+    throw new StoredDataError(`Run '${row.id}' succeeded without output. Restore valid storage.`);
+  }
+
+  return decodeJson(row.output_json);
+}
+
 function outcome(row: RunRow) {
   switch (row.status) {
-    case "succeeded": {
-      if (row.output_json === null) {
-        throw new StoredDataError(
-          `Run '${row.id}' succeeded without output. Restore valid storage.`,
-        );
-      }
-
-      return { status: row.status, output: decodeJson(row.output_json) };
-    }
+    case "succeeded":
+      return { status: row.status, output: decodeRunOutput(row) };
 
     case "failed": {
       if (row.error === null) {
@@ -113,7 +189,7 @@ export function rowToRun(row: RunRow): RunRecord {
   return run;
 }
 
-export function rowToSchedule(row: ScheduleRow): Schedule {
+export function rowToSchedule(row: Omit<ScheduleRow, "definition_source">): Schedule {
   const schedule: Schedule = {
     version: row.version,
     workspace: row.workspace,

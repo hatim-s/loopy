@@ -1,12 +1,6 @@
 import { recordField } from "../record-spec";
 import type { Graph } from ".";
-import {
-  binding,
-  type Context as GraphContext,
-  isBodyTail,
-  scopeReaches,
-  targets,
-} from "./context";
+import { binding, bodyTail, type Context as GraphContext, targets } from "./context";
 import { declaredOutput, type Node } from "./nodes";
 import { operandType } from "./predicate";
 import { isRef, projectValue } from "./ref";
@@ -23,7 +17,10 @@ import {
   type Value,
 } from "./values";
 
+type TypeIndex = { bindings: Map<string, Node>; armTails: Map<NodeId, NodeId> };
+
 type Context = GraphContext & {
+  armTails?: Map<NodeId, NodeId>;
   refTypes: Map<string, GraphType | null>;
   resolving: Set<string>;
 };
@@ -56,15 +53,9 @@ function bodyResultType(
   entry: NodeId,
   path: string[],
 ): GraphType | null {
-  const result = context.graph.nodes.find(
-    (child) =>
-      child.scope === owner.id &&
-      (child.kind === "join" || child.kind === "fail") &&
-      isBodyTail(context, child) &&
-      scopeReaches(context, entry, child.id),
-  );
+  const ref = context.armTails?.get(entry) ?? bodyTail(context, owner.id, entry);
 
-  return resolveRefType(context, { ref: result?.id ?? entry, path });
+  return resolveRefType(context, { ref, path });
 }
 
 function literalPathType(context: Context, value: Value, path: string[]): GraphType | null {
@@ -216,16 +207,27 @@ function declaredRefType(context: Context, ref: RefLookup): GraphType | null {
   return node === undefined ? null : nodeType(context, node, ref.path);
 }
 
-export function graphTypeResolver(
-  graph: Pick<Graph, "input" | "nodes" | "edges">,
+export function typeContext<G extends GraphContext["graph"]>(
+  graph: G,
   nodes = new Map(graph.nodes.map((node) => [node.id, node])),
+  known?: TypeIndex,
 ) {
-  const context: Context = {
+  const context = {
+    ...known,
     graph,
     nodes,
-    refTypes: new Map(),
-    resolving: new Set(),
+    refTypes: new Map<string, GraphType | null>(),
+    resolving: new Set<string>(),
+    resolveType: (ref: RefLookup): GraphType | null => resolveRefType(context, ref),
   };
 
-  return (ref: RefLookup) => resolveRefType(context, ref);
+  return context;
+}
+
+export function graphTypeResolver(
+  graph: Pick<Graph, "input" | "nodes" | "edges">,
+  nodes?: Map<NodeId, Node>,
+  known?: TypeIndex,
+) {
+  return typeContext(graph, nodes, known).resolveType;
 }

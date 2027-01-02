@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { Effect } from "effect";
-import { LocalExecutor } from "../src/executor";
 import { receiptPath } from "../src/executor/receipts";
 import { fixture } from "./fixtures/executor";
 
@@ -17,13 +16,7 @@ for (const action of [() => readdir(${JSON.stringify(f.home)}), () => readFile(p
 process.stdout.write(JSON.stringify(results)+"\\n");`,
     );
 
-    const executor = new LocalExecutor({
-      home: f.home,
-      workspace: f.workspace,
-      mode,
-      secrets: [],
-      bundlePath: () => f.bundle,
-    });
+    const executor = f.executorFor({ mode });
 
     const result = await Effect.runPromise(
       executor.execute(f.key, 1, f.spec, new AbortController().signal),

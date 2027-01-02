@@ -11,9 +11,9 @@ import {
   type ExecutionKey,
   type ExecutionResult,
   ExecutorError,
-  errnoCode,
   executionKeyString,
   positiveInt,
+  sameExecution,
 } from "@loopy/core";
 import { Effect, Schema } from "effect";
 import { processAlive, publishExclusive, readRegularFile, writeFileAtomically } from "../os";
@@ -47,35 +47,16 @@ type FinishedLocalReceipt = Extract<LocalReceipt, { kind: "finished" }>;
 // A worker that dies before publishing leaves no file event, so liveness is rechecked on a timer.
 const LIVENESS_CHECK_MS = 1000;
 
-const sync = <A>(body: () => A) =>
-  Effect.try({ try: body, catch: (cause) => new ExecutorError({ operation: "receipt", cause }) });
+const receiptError = (cause: unknown) => new ExecutorError({ operation: "receipt", cause });
 
-const rejected = (message: string) =>
-  Effect.fail(new ExecutorError({ operation: "receipt", cause: new Error(message) }));
+const sync = <A>(body: () => A) => Effect.try({ try: body, catch: receiptError });
+
+const rejected = (message: string) => Effect.fail(receiptError(new Error(message)));
 
 // Run ids may contain dots, which must not form "." or ".." path segments.
 const runSegment = (runId: string) => encodeURIComponent(runId).replaceAll(".", "%2E");
 
-// Recheck the path on each access. Existing directories are the usual case and
-// need only lstat, even when several attempts share one run directory.
-function ensureDirectory(path: string) {
-  const existing = lstatSync(path, { throwIfNoEntry: false });
-
-  if (existing === undefined) {
-    try {
-      mkdirSync(path, { mode: 0o700 });
-    } catch (error) {
-      if (errnoCode(error) !== "EEXIST") {
-        throw error;
-      }
-    }
-  }
-
-  if (!(existing ?? lstatSync(path)).isDirectory()) {
-    throw new Error("Receipt directories must be real directories inside the daemon home.");
-  }
-}
-
+// Recheck the path on each access. Existing directories are the usual case and need only lstat.
 export const receiptPath = (home: string, key: ExecutionKey, attempt: number) =>
   sync(() => {
     mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -87,7 +68,17 @@ export const receiptPath = (home: string, key: ExecutionKey, attempt: number) =>
       encodeURIComponent(executionKeyString(key)),
     ]) {
       directory = join(directory, segment);
-      ensureDirectory(directory);
+      let entry = lstatSync(directory, { throwIfNoEntry: false });
+
+      if (!entry) {
+        // Another attempt of this run can create the same directory first.
+        mkdirSync(directory, { recursive: true, mode: 0o700 });
+        entry = lstatSync(directory);
+      }
+
+      if (!entry.isDirectory()) {
+        throw new Error("Receipt directories must be real directories inside the daemon home.");
+      }
     }
 
     return join(directory, `${attempt}.json`);
@@ -105,9 +96,7 @@ function receiptChange(directory: string) {
     }
 
     watcher.on("change", () => settle(Effect.void));
-    watcher.on("error", (cause) =>
-      settle(Effect.fail(new ExecutorError({ operation: "receipt", cause }))),
-    );
+    watcher.on("error", (cause) => settle(Effect.fail(receiptError(cause))));
 
     return Effect.sync(() => {
       watcher.close();
@@ -147,7 +136,7 @@ export class FilesystemReceipts {
     const receipt = yield* sync(() => decodeReceipt(bytes.toString("utf8")));
 
     if (
-      executionKeyString(receipt.executionKey) !== executionKeyString(identity.executionKey) ||
+      !sameExecution(receipt.executionKey, identity.executionKey) ||
       receipt.attempt !== identity.attempt
     ) {
       return yield* rejected("Receipt identity does not match this execution attempt.");

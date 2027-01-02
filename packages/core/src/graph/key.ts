@@ -10,25 +10,24 @@ export const executionKeySchema = struct({
 
 export type ExecutionKey = Schema.Schema.Type<typeof executionKeySchema>;
 
-// A reference names the node with a RefId. It addresses the same tuple as a NodeId.
-export type ExecutionAddress = Pick<ExecutionKey, "runId" | "scope"> & { nodeId: string };
-
-export function executionKeyString(key: ExecutionAddress): string {
+export function executionKeyString(key: ExecutionKey): string {
   // Quoting keeps ids unambiguous so stores and wire consumers share one execution identity.
-  return [
-    JSON.stringify(key.runId),
-    JSON.stringify(key.nodeId),
-    ...key.scope.map(({ nodeId, index }) => JSON.stringify([nodeId, index])),
-  ].join("/");
+  let id = `${JSON.stringify(key.runId)}/${JSON.stringify(key.nodeId)}`;
+
+  for (const { nodeId, index } of key.scope) {
+    id += `/${JSON.stringify([nodeId, index])}`;
+  }
+
+  return id;
 }
 
-export function scopeHasPrefix(scope: ExecutionKey["scope"], prefix: ExecutionKey["scope"]) {
+function scopeHasPrefix(scope: ExecutionKey["scope"], prefix: ExecutionKey["scope"]) {
   return prefix.every(
     (part, depth) => scope[depth]?.nodeId === part.nodeId && scope[depth]?.index === part.index,
   );
 }
 
-export function sameExecution(left: ExecutionKey, right: ExecutionAddress) {
+export function sameExecution(left: ExecutionKey, right: ExecutionKey) {
   return (
     left.runId === right.runId &&
     left.nodeId === right.nodeId &&

@@ -1,58 +1,47 @@
 import { expect, test } from "bun:test";
 import type { Executor } from "@loopy/core";
-import { loopy, parallel, sh, wait } from "@loopy/sdk";
-import { Deferred, Effect, Fiber } from "effect";
+import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { newRun } from "../../core/_tests_/fixtures/run";
 import { activate } from "../src/host";
-import { RetryGateStore } from "./fixtures/host-policy";
+import { policyGraph, whenNode } from "./fixtures/host-policy";
+import { runWithClock } from "./fixtures/service-runtime";
+import { MemorySqlStore } from "./fixtures/stores";
 
 test("admission commits work first and reloads a signal before reducing denial", async () => {
-  await Effect.runPromise(
+  await runWithClock(
     Effect.gen(function* () {
       const now = Date.parse(newRun().createdAt);
       yield* TestClock.setTime(now);
-      const denied = yield* Deferred.make<void>();
+      const store = new MemorySqlStore();
+      const denied = whenNode(store, "rate_limited");
 
-      const store = new RetryGateStore(denied);
-
-      const graph = loopy("admission-race", {
-        input: {},
-        run: () =>
-          parallel({
-            work: () => sh(["true"], { rateLimit: { key: "shared", limit: 1, window: "1m" } }),
-            approval: () => wait("approve", { payload: { kind: "value", type: "boolean" } }),
-          }),
-      });
+      const graph = policyGraph("rate-limit");
 
       yield* store.createRun(newRun());
       yield* store.acquireRateLimit("shared", 1, 60_000, newRun().createdAt);
       const acquire = store.acquireRateLimit.bind(store);
-      let signalled = false;
-      store.acquireRateLimit = (...args) =>
-        Effect.gen(function* () {
-          if (!signalled) {
-            signalled = true;
-            const hook = (yield* store.getWaits("run"))[0];
-            expect(yield* store.getNodeRuns("run")).toEqual(
-              expect.arrayContaining([expect.objectContaining({ status: "running", attempt: 1 })]),
-            );
+      store.acquireRateLimit = Effect.fnUntraced(function* (...args: Parameters<typeof acquire>) {
+        store.acquireRateLimit = acquire;
+        const hook = (yield* store.getWaits("run"))[0];
+        expect(yield* store.getNodeRuns("run")).toEqual(
+          expect.arrayContaining([expect.objectContaining({ status: "running", attempt: 1 })]),
+        );
 
-            if (!hook) {
-              throw new Error("Admission preceded wait commit.");
-            }
+        if (!hook) {
+          throw new Error("Admission preceded wait commit.");
+        }
 
-            expect(
-              yield* store.resolveWait({
-                token: hook.token,
-                payload: true,
-                at: new Date(now).toISOString(),
-              }),
-            ).toMatchObject({ kind: "resolved" });
-          }
+        expect(
+          yield* store.resolveWait({
+            token: hook.token,
+            payload: true,
+            at: new Date(now).toISOString(),
+          }),
+        ).toMatchObject({ kind: "resolved" });
 
-          return yield* acquire(...args);
-        });
+        return yield* acquire(...args);
+      });
       const attempts: number[] = [];
 
       const executor: Executor = {
@@ -66,7 +55,7 @@ test("admission commits work first and reloads a signal before reducing denial",
       };
 
       const running = yield* Effect.forkChild(activate({ store, graph, executor, runId: "run" }));
-      yield* Deferred.await(denied);
+      yield* denied;
       expect(yield* store.getNodeRuns("run")).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ status: "succeeded", output: true }),
@@ -80,6 +69,6 @@ test("admission commits work first and reloads a signal before reducing denial",
         output: { approval: true },
       });
       expect(attempts).toEqual([1]);
-    }).pipe(Effect.provide(TestClock.layer())),
+    }),
   );
 });

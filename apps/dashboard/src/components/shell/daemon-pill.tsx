@@ -53,7 +53,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function DaemonFacts({ daemon, now }: { daemon: DaemonView; now: number }) {
+function DaemonFacts({ daemon }: { daemon: DaemonView }) {
+  const now = useClock();
+
   return (
     <>
       <section className="border-b border-line px-4 py-3">
@@ -96,7 +98,6 @@ export function DaemonPill() {
   const daemon = useDaemon();
   const connection = useConnectionState();
   const stream = STREAM[connection];
-  const now = useClock();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -179,7 +180,7 @@ export function DaemonPill() {
             />
             <h2>{offline ? "Daemon not reachable" : `Daemon ${stream.word.toLowerCase()}`}</h2>
           </header>
-          {daemon.state === "ready" && <DaemonFacts daemon={daemon.data} now={now} />}
+          {daemon.state === "ready" && <DaemonFacts daemon={daemon.data} />}
           {daemon.state === "loading" && (
             <p className="px-4 py-3 text-xs text-muted">Asking the daemon.</p>
           )}

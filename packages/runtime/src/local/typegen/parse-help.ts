@@ -37,9 +37,8 @@ function hasMultipleUsageForms(lines: string[], prefix: string): boolean {
 }
 
 function operandLayout(
-  lines: string[],
+  usage: string | undefined,
 ): Pick<CommandDescriptor, "positionalSeparator" | "revisionPaths"> {
-  const usage = usageLines(lines).find((line) => line.trim());
   const separator = usage && /\[--\]\s+<(?:pathspec|path|file)>/i.exec(usage);
 
   if (!usage || !separator) {
@@ -69,10 +68,12 @@ export function parseCliHelp(binary: string, path: readonly string[], help: stri
     throw new Error("CLI help output is empty.");
   }
 
-  const positionals = parsePositionals(lines);
+  const command = [basename(binary), ...path];
+  const usage = usageLines(lines);
+  const positionals = parsePositionals(lines, usage);
   const flags = parseFlags(lines, warnings);
 
-  if (hasMultipleUsageForms(lines, [basename(binary), ...path].join(" "))) {
+  if (hasMultipleUsageForms(lines, command.join(" "))) {
     warnings.push(
       "Multiple Usage forms found; verify positional arguments for the selected subcommand",
     );
@@ -87,8 +88,8 @@ export function parseCliHelp(binary: string, path: readonly string[], help: stri
   }
 
   const descriptor: CommandDescriptor = {
-    key: [basename(binary), ...path].join("."),
-    ...operandLayout(lines),
+    key: command.join("."),
+    ...operandLayout(usage.find((line) => line.trim())),
     program: binary,
     path,
     positionals,

@@ -2,8 +2,7 @@
 import { errorMessage } from "@loopy/core";
 import { Cause, Effect, Exit } from "effect";
 import { resolveContext } from "./context";
-import { loopyVersion } from "./entry";
-import { cliIO } from "./errors";
+import { cliVersion } from "./daemon-version";
 import { printLine, report } from "./output";
 import { parseCommandLine } from "./parse";
 import { COMMANDS } from "./table";
@@ -14,7 +13,7 @@ export const main = (args = process.argv.slice(2)) =>
     const parsed = yield* parseCommandLine(COMMANDS, args);
 
     if (parsed.kind === "version") {
-      printLine(yield* cliIO(loopyVersion));
+      printLine(yield* cliVersion);
 
       return;
     }

@@ -1,5 +1,5 @@
 import type { Prepare } from "../../descriptor";
-import { builtin, PATHS } from "../builtin";
+import { builtin, PATHS, SEPARATED_PATHS } from "../builtin";
 import { parseGrep, parseGrepCount, parseUniqCount } from "../parse/text";
 
 const GREP_FLAGS = {
@@ -31,11 +31,15 @@ const grepInput: Prepare = (input) => {
   return paths > 1 ? { ...input, flags: { ...input.flags, H: true } } : input;
 };
 
-const UNIQ_FLAGS = {
-  count: { cli: "-c", kind: "boolean" },
-  repeated: { cli: "-d", kind: "boolean" },
-  unique: { cli: "-u", kind: "boolean" },
-  ignoreCase: { cli: "-i", kind: "boolean" },
+const UNIQ = {
+  program: "uniq",
+  flags: {
+    count: { cli: "-c", kind: "boolean" },
+    repeated: { cli: "-d", kind: "boolean" },
+    unique: { cli: "-u", kind: "boolean" },
+    ignoreCase: { cli: "-i", kind: "boolean" },
+  },
+  positionals: PATHS,
 } as const;
 
 export const filter = {
@@ -46,8 +50,7 @@ export const filter = {
       exclude: ["c", "l", "L", "o", "q", "H", "h", "A", "B", "C"],
       program: "grep",
       flags: GREP_FLAGS,
-      positionals: PATHS,
-      positionalSeparator: true,
+      ...SEPARATED_PATHS,
     },
     {
       parse: parseGrep,
@@ -127,17 +130,11 @@ export const filter = {
     },
     positionals: PATHS,
   }),
-  uniq: builtin({
-    program: "uniq",
-    flags: UNIQ_FLAGS,
-    positionals: PATHS,
-  }),
+  uniq: builtin(UNIQ),
   uniqCount: builtin(
     {
       preset: { flags: { count: true } },
-      program: "uniq",
-      flags: UNIQ_FLAGS,
-      positionals: PATHS,
+      ...UNIQ,
     },
     { parse: parseUniqCount, out: { kind: "value", type: "json[]" } },
   ),

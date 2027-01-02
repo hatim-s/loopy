@@ -1,18 +1,21 @@
 import type { CommandSpec } from "./executor";
 import { COMMAND_PLATFORMS, type CommandFlag, type CommandFlagSpec } from "./graph";
-import type { Json } from "./json";
 import { isRecord, isString } from "./validation";
 
 /** Graph construction defers checks of reference values until execution resolves them. */
 type Deferred<V> = (value: V) => boolean;
 
+type Rendering<V> = {
+  style: CommandFlagSpec["style"];
+  deferred: Deferred<V>;
+  checkSupport: boolean;
+};
+
 // BOUNDARY: Flag values come from author modules at build time and from resolved references at execution.
 function flagTokens<V>(
   flag: CommandFlag,
   value: V,
-  style: CommandFlagSpec["style"],
-  deferred: Deferred<V>,
-  checkSupport: boolean,
+  { style, deferred, checkSupport }: Rendering<V>,
 ): string[] {
   if (value === undefined || (value === false && flag.kind === "boolean") || deferred(value)) {
     return [];
@@ -82,56 +85,35 @@ function namedPairs<V>(flag: CommandFlag, value: V, deferred: Deferred<V>): stri
   return tokens;
 }
 
-function repeatedTokens<V>(
-  flag: CommandFlag,
-  value: V,
-  style: CommandFlagSpec["style"],
-  deferred: Deferred<V>,
-  checkSupport: boolean,
-): string[] {
+function renderFlag<V>(flag: CommandFlag, value: V, options: Rendering<V>): string[] {
+  if (options.deferred(value)) {
+    return [];
+  }
+
+  if (flag.pairs) {
+    return namedPairs(flag, value, options.deferred);
+  }
+
+  if (!flag.repeatable) {
+    const tokens = flagTokens(flag, value, options);
+
+    return flag.prefix && tokens.length ? [...flag.prefix, ...tokens] : tokens;
+  }
+
   if (!Array.isArray(value)) {
     throw new Error(`Flag '${flag.cli}' is repeatable. Supply an array of values.`);
   }
 
   const items: readonly V[] = value;
 
-  if (flag.terminator) {
-    if (!items.length) {
-      throw new Error(`Flag '${flag.cli}' requires arguments. Supply a nonempty array of strings.`);
-    }
-
-    const tokens = items.flatMap((item) =>
-      flagTokens({ ...flag, style: "positional" }, item, style, deferred, checkSupport),
-    );
-
-    return [flag.cli, ...tokens, flag.terminator];
+  if (flag.terminator && !items.length) {
+    throw new Error(`Flag '${flag.cli}' requires arguments. Supply a nonempty array of strings.`);
   }
 
-  return items.flatMap((item) => flagTokens(flag, item, style, deferred, checkSupport));
-}
+  const itemFlag: CommandFlag = flag.terminator ? { ...flag, style: "positional" } : flag;
+  const tokens = items.flatMap((item) => flagTokens(itemFlag, item, options));
 
-function renderFlag<V>(
-  flag: CommandFlag,
-  value: V | undefined,
-  style: CommandFlagSpec["style"],
-  deferred: Deferred<V>,
-  checkSupport: boolean,
-): string[] {
-  if (value === undefined || deferred(value)) {
-    return [];
-  }
-
-  if (flag.pairs) {
-    return namedPairs(flag, value, deferred);
-  }
-
-  if (flag.repeatable) {
-    return repeatedTokens(flag, value, style, deferred, checkSupport);
-  }
-
-  const tokens = flagTokens(flag, value, style, deferred, checkSupport);
-
-  return tokens.length ? [...(flag.prefix ?? []), ...tokens] : [];
+  return flag.terminator ? [flag.cli, ...tokens, flag.terminator] : tokens;
 }
 
 function renderFlags<V>(
@@ -152,15 +134,25 @@ function renderFlags<V>(
 
   const before: string[] = [];
   const after: string[] = [];
-  const flags = Object.entries(allowed).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0));
+  const options = { style: spec?.style ?? "space", deferred, checkSupport };
+  const selected: [CommandFlag, V][] = [];
 
-  for (const [name, flag] of flags) {
-    const target =
-      (flag.position ?? (spec?.flagsAfterPositionals ? "after" : "before")) === "after"
-        ? after
-        : before;
+  // A stable sort preserves declaration order for flags with equal priority.
+  for (const name of Object.keys(allowed)) {
+    const value = values[name];
+    const flag = allowed[name];
 
-    target.push(...renderFlag(flag, values[name], spec?.style ?? "space", deferred, checkSupport));
+    if (value !== undefined && flag) {
+      selected.push([flag, value]);
+    }
+  }
+
+  selected.sort(([a], [b]) => (a.order ?? 0) - (b.order ?? 0));
+
+  for (const [flag, value] of selected) {
+    const position = flag.position ?? (spec?.flagsAfterPositionals ? "after" : "before");
+    const target = position === "after" ? after : before;
+    target.push(...renderFlag(flag, value, options));
   }
 
   return { before, after };
@@ -178,29 +170,21 @@ export function checkCommandFlags<V>(
   renderFlags(spec, flags, deferred, false);
 }
 
-function renderCommandArgv(
-  spec: CommandFlagSpec | null,
-  operands: readonly string[],
-  flags: Readonly<Record<string, Json>>,
-): string[] {
-  const rendered = renderFlags(spec, flags, () => false);
-  const separator = spec?.positionalSeparator && operands.length ? ["--"] : [];
-
-  return [...(spec?.path ?? []), ...rendered.before, ...separator, ...operands, ...rendered.after];
-}
-
 export function renderCommand(spec: CommandSpec, platform: string): [string, ...string[]] {
   const [program, ...operands] = spec.argv;
-
   const host = COMMAND_PLATFORMS.find((candidate) => candidate === platform);
   const variant = host === undefined ? undefined : spec.variants[host];
-
-  if (variant === undefined) {
-    return [program, ...renderCommandArgv(spec.flagSpec, operands, spec.flags)];
-  }
+  const schema = variant?.flagSpec ?? spec.flagSpec;
+  const flags = variant ? { ...spec.flags, ...variant.preset } : spec.flags;
+  const { before, after } = renderFlags(schema, flags, () => false);
+  const separator = schema?.positionalSeparator && operands.length ? ["--"] : [];
 
   return [
-    variant.program,
-    ...renderCommandArgv(variant.flagSpec, operands, { ...spec.flags, ...variant.preset }),
+    variant?.program ?? program,
+    ...(schema?.path ?? []),
+    ...before,
+    ...separator,
+    ...operands,
+    ...after,
   ];
 }

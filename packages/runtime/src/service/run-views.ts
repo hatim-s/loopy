@@ -2,53 +2,53 @@ import {
   emptyRunCounts,
   encodeRunCursor,
   loopyView,
-  type RunDefinitionCount,
   type RunPageQuery,
+  type RunPreview,
   type RunView,
   type routes,
   runView,
-  type StatusCounts,
   serverEvent,
 } from "@loopy/contract";
-import type { RunRecord, RuntimeEvent } from "@loopy/core";
-import type { Schema } from "effect";
-import { Effect } from "effect";
-import { runNotFound, type ServiceContext } from "./context";
-
-function definitionCounts(rows: RunDefinitionCount[]) {
-  const projects = new Map<string, Map<string, StatusCounts>>();
-  const global = new Map<string, StatusCounts>();
-
-  for (const row of rows) {
-    const workspace = projects.get(row.workspace) ?? new Map<string, StatusCounts>();
-    projects.set(row.workspace, workspace);
-    const counts = workspace.get(row.slug) ?? emptyRunCounts();
-    counts[row.status] += row.count;
-    workspace.set(row.slug, counts);
-    const total = global.get(row.slug) ?? emptyRunCounts();
-    total[row.status] += row.count;
-    global.set(row.slug, total);
-  }
-
-  return { projects, global };
-}
+import type { EventsQuery } from "@loopy/contract/server";
+import { isTerminalRun, type RunRecord, type RuntimeEvent } from "@loopy/core";
+import { Effect, type Schema, Struct } from "effect";
+import { required, type ServiceContext } from "./context";
 
 export function makeRunViews(context: ServiceContext) {
   const view = Effect.fn("run-views.view")(function* (run: RunRecord) {
     return (yield* resolve([run]))(run);
   });
 
-  const resolve = Effect.fn("run-views.resolve")(function* (runs: RunRecord[]) {
+  const resolve = Effect.fn("run-views.resolve")(function* (
+    runs: RunRecord[],
+    payload?: RunPageQuery["payload"],
+  ) {
     const now = yield* context.now;
-    const ids = runs.map((run) => run.id);
-    const hooks = yield* context.store.pendingHooks(ids, now);
+    const ids = runs.flatMap((run) => (isTerminalRun(run.status) ? [] : [run.id]));
+    const hooks = ids.length ? yield* context.store.pendingHooks(ids, now) : undefined;
 
     return (run: RunRecord): RunView =>
       runView({
         run,
-        hook: hooks.get(run.id),
+        payload,
+        hook: hooks?.get(run.id),
         ownerStale: context.store.ownerStale(run, now),
       });
+  });
+
+  const recentRuns = Effect.fn("run-views.recentRuns")(function* (
+    query: Schema.Schema.Type<typeof routes.recentRuns.query>,
+  ) {
+    const { store } = context;
+    const page = { ...query, now: yield* context.now };
+
+    if (store.recentRuns) {
+      return yield* store.recentRuns(page);
+    }
+
+    const runs = yield* store.queryRuns({ ...page, payload: "omit" });
+
+    return runs.map((run) => Struct.pick(run, ["id", "slug", "workspace", "status", "updatedAt"]));
   });
 
   const listRuns = Effect.fn("run-views.listRuns")(function* (
@@ -63,7 +63,7 @@ export function makeRunViews(context: ServiceContext) {
 
     const runs = rows.slice(0, query.limit);
     const last = runs.at(-1);
-    const resolved = yield* resolve(runs);
+    const resolved = yield* resolve(runs, query.payload);
 
     return {
       runs: runs.map(resolved),
@@ -71,72 +71,75 @@ export function makeRunViews(context: ServiceContext) {
     };
   });
 
-  const listLoopies = Effect.fn("run-views.listLoopies")(function* (callerWorkspace: string) {
+  const listLoopies = Effect.fn("run-views.listLoopies")(function* (
+    callerWorkspace: string,
+    payload?: "omit",
+  ) {
     const workspace = yield* context.canonicalWorkspace(callerWorkspace);
     const registry = yield* context.registry();
 
-    const [definitions, schedules, rows] = yield* Effect.all([
-      registry.listSummaries(),
-      context.store.listSchedules(),
-      context.store.runCountsByDefinition(),
-    ]);
+    const definitions = yield* registry.listSummaries();
 
-    const counts = definitionCounts(rows);
-
-    const workspaceSchedules = new Map(
-      schedules
-        .filter((schedule) => schedule.workspace === workspace)
-        .map((schedule) => [schedule.slug, schedule]),
-    );
-
-    return yield* Effect.forEach(definitions, (saved) =>
-      Effect.gen(function* () {
-        const filter: Pick<RunPageQuery, "slug" | "workspace"> = { slug: saved.slug };
-        const global = saved.scope === "global";
-
-        if (!global) {
-          filter.workspace = workspace;
-        }
-
-        const recent = yield* context.store.queryRuns({
-          ...filter,
-          limit: 10,
-          now: yield* context.now,
-        });
-
-        const resolved = yield* resolve(recent);
-        const selectedCounts = global ? counts.global : counts.projects.get(workspace);
-
-        return loopyView({ ...saved, workspace }, workspaceSchedules.get(saved.slug) ?? null, {
-          counts: selectedCounts?.get(saved.slug) ?? emptyRunCounts(),
-          latest: recent.map(resolved),
-        });
-      }),
-    );
-  });
-
-  const runSnapshot = Effect.fn("run-views.runSnapshot")(function* (id: string) {
-    const snapshot = yield* context.store.dashboardSnapshot(id);
-
-    if (!snapshot) {
-      return yield* runNotFound(id);
+    if (definitions.length === 0) {
+      return [];
     }
 
-    return { ...snapshot, run: yield* view(snapshot.run) };
+    const [schedules, runs] = yield* Effect.all([
+      context.store.scheduleSummaries?.(workspace) ?? context.scheduleViews(workspace),
+      context.definitionRuns(workspace, definitions, 10, payload),
+    ]);
+
+    const resolveRun = yield* resolve(
+      [...runs.values()].flatMap((row) => row.latest),
+      payload,
+    );
+
+    const workspaceSchedules = new Map(schedules.map((schedule) => [schedule.slug, schedule]));
+
+    return definitions.map((saved) => {
+      const savedRuns = runs.get(saved.slug);
+
+      return loopyView({ ...saved, workspace }, workspaceSchedules.get(saved.slug) ?? null, {
+        counts: savedRuns?.counts ?? emptyRunCounts(),
+        latest: savedRuns?.latest.map(resolveRun) ?? [],
+      });
+    });
   });
 
-  const events = Effect.fn("run-views.events")(function* (transaction: RuntimeEvent[]) {
+  const snapshot = Effect.fn("run-views.snapshot")(function* <S extends { run: RunPreview }, E>(
+    id: string,
+    read: Effect.Effect<S | undefined, E>,
+    payload?: RunPageQuery["payload"],
+  ) {
+    const { run, ...rest } = yield* required(read, id);
+
+    return { ...rest, run: (yield* resolve([run], payload))(run) };
+  });
+
+  const events = Effect.fn("run-views.events")(function* (
+    transaction: RuntimeEvent[],
+    watch?: EventsQuery["watch"],
+  ) {
     const runs = transaction.flatMap((event) => (event.entity === "run" ? [event.record] : []));
-    const view = yield* resolve(runs);
+    const view = yield* resolve(runs, watch === "status" || watch === "logs" ? "omit" : undefined);
 
-    return transaction.map((event) => serverEvent(event, view));
+    return transaction.map((event) => serverEvent(event, view, watch === "dashboard"));
   });
 
-  const cursor = Effect.fn("run-views.cursor")(function* () {
-    return yield* context.store.eventCursor();
-  });
-
-  return { view, resolve, listRuns, listLoopies, runSnapshot, events, cursor };
+  return {
+    view,
+    resolve,
+    queries: {
+      recentRuns,
+      listRuns,
+      listLoopies,
+      runSnapshot: (id: string) => snapshot(id, context.store.dashboardSnapshot(id)),
+      runSummary: (id: string, payload?: RunPageQuery["payload"]) =>
+        snapshot(id, context.runSummary(id, payload), payload),
+      events,
+      cursor: () => context.store.eventCursor(),
+    },
+  };
 }
 
 export type RunViews = ReturnType<typeof makeRunViews>;

@@ -1,29 +1,24 @@
-import {
-  COMMAND_PLATFORMS,
-  type CommandFlagSpec,
-  type CommandVariants,
-  checkCommandFlags,
-} from "@loopy/core";
+import { type CommandFlagSpec, type CommandVariants, checkCommandFlags } from "@loopy/core";
 import {
   type CommandDeclaration,
   type CommandDefinition,
   type CommandOperands,
   type PositionalDefinition,
   type Prepare,
-  parsedFlags,
-  platformVariant,
+  parsedPreset,
+  platformVariants,
 } from "../descriptor";
 import { type AuthorValue, RefValue } from "./ref";
 
 export type CommandArguments = CommandOperands<string | RefValue, AuthorValue>;
 
-type Mode = { kind: "raw" } | { kind: "parsed"; prepare?: Prepare };
+type Parsed = { prepare?: Prepare } | null;
 
-type RenderedCommand = {
-  program: string;
-  operands: (string | RefValue)[];
+export type RenderedCommand = {
+  key: string;
+  argv: readonly (string | RefValue)[];
   flags: Readonly<Record<string, AuthorValue>>;
-  flagSpec: CommandFlagSpec;
+  flagSpec: CommandFlagSpec | null;
   variants: CommandVariants;
   okExitCodes: readonly number[];
 };
@@ -58,14 +53,15 @@ function checkArity(
   }
 }
 
-function operands(descriptor: CommandDefinition, input: CommandArguments) {
+function argv(descriptor: CommandDefinition, input: CommandArguments) {
   const args = input.args ?? [];
 
   if (!descriptor.revisionPaths) {
-    return [...args];
+    return [descriptor.program, ...args];
   }
 
   return [
+    descriptor.program,
     ...args,
     ...(input.revisions ?? []),
     ...(input.paths?.length ? ["--", ...input.paths] : []),
@@ -79,55 +75,48 @@ function variants(
   descriptor: CommandDeclaration,
   input: CommandArguments,
   flags: Readonly<Record<string, AuthorValue>>,
-  mode: Mode,
-): RenderedCommand["variants"] {
-  return Object.fromEntries(
-    COMMAND_PLATFORMS.flatMap((platform) => {
-      if (descriptor.variants?.[platform] === undefined) {
-        return [];
-      }
+  parsed: Parsed,
+): CommandVariants {
+  const result: CommandVariants = {};
 
-      const definition = platformVariant(descriptor, platform);
-      const spec = flagSpec(definition);
-      const preset = mode.kind === "parsed" ? { ...definition.preset?.flags } : {};
+  for (const definition of platformVariants(descriptor)) {
+    const spec = flagSpec(definition);
+    const preset = parsed ? { ...parsedPreset(definition, input) } : {};
+    checkCommandFlags(spec, { ...flags, ...preset }, deferred);
+    result[definition.platform] = { program: definition.program, flagSpec: spec, preset };
+  }
 
-      if (mode.kind === "parsed") {
-        parsedFlags(definition, input);
-      }
-
-      checkCommandFlags(spec, { ...flags, ...preset }, deferred);
-
-      return [[platform, { program: definition.program, flagSpec: spec, preset }]];
-    }),
-  );
+  return result;
 }
 
 export function commandArgv(
   key: string,
   descriptor: CommandDeclaration,
   input: CommandArguments,
-  mode: Mode,
+  parsed: Parsed,
 ): RenderedCommand {
-  const flags = mode.kind === "parsed" ? parsedFlags(descriptor, input) : (input.flags ?? {});
-  const unprepared = { ...input, flags };
-  const prepared = mode.kind === "parsed" && mode.prepare ? mode.prepare(unprepared) : unprepared;
+  const unprepared = {
+    ...input,
+    flags: parsed ? { ...input.flags, ...parsedPreset(descriptor, input) } : input.flags,
+  };
+
+  const prepared = parsed?.prepare ? parsed.prepare(unprepared) : unprepared;
+  const flags = prepared.flags ?? {};
   const spec = flagSpec(descriptor);
 
   checkArity(
-    mode.kind === "parsed"
-      ? (descriptor.parsedPositionals ?? descriptor.positionals)
-      : descriptor.positionals,
+    parsed ? (descriptor.parsedPositionals ?? descriptor.positionals) : descriptor.positionals,
     prepared.args ?? [],
     key,
   );
-  checkCommandFlags(spec, prepared.flags ?? {}, deferred);
+  checkCommandFlags(spec, flags, deferred);
 
   return {
-    program: descriptor.program,
-    operands: operands(descriptor, prepared),
-    flags: prepared.flags ?? {},
+    key,
+    argv: argv(descriptor, prepared),
+    flags,
     flagSpec: spec,
-    variants: variants(descriptor, input, prepared.flags ?? {}, mode),
+    variants: variants(descriptor, input, flags, parsed),
     okExitCodes: descriptor.okExitCodes ?? [0],
   };
 }

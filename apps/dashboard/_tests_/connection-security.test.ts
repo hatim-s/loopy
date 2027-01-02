@@ -1,17 +1,16 @@
 import { expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { makeLocalService } from "@loopy/runtime/local";
-import { openRunStore } from "@loopy/runtime/store";
 import { serveHttp } from "../../../packages/runtime/_tests_/fixtures/http-server";
 import { qualityTestRoot } from "../../../packages/runtime/_tests_/fixtures/quality-test-root";
-import { runScoped } from "../../../packages/runtime/_tests_/fixtures/test-scope";
+import { fixtureStore } from "../../../packages/runtime/_tests_/fixtures/service-runtime";
 import { localHttpBackend } from "../src/backend/local-http";
 import { checkAccess } from "../src/session/access";
 
 async function launch() {
   const root = qualityTestRoot("connection");
   const home = join(root, "home");
-  const store = await runScoped(openRunStore(home));
+  const store = await fixtureStore(home);
   const service = makeLocalService({ store, home });
   const { origin, token } = serveHttp({ service, store, cwd: root, concurrency: 1 });
 
@@ -20,53 +19,31 @@ async function launch() {
 
 test("remote adapter sends no credentials and maps server auth and missing-run errors", async () => {
   const f = await launch();
-  const fetchRequest = globalThis.fetch;
-  const calls: RequestInit[] = [];
-
-  const observed = spyOn(globalThis, "fetch").mockImplementation(
-    Object.assign(
-      (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-        if (init) {
-          calls.push(init);
-        }
-
-        return fetchRequest(input, init);
-      },
-      { preconnect: fetchRequest.preconnect },
-    ),
-  );
+  const observed = spyOn(globalThis, "fetch");
+  const backend = localHttpBackend(f);
 
   try {
-    const backend = localHttpBackend({ baseUrl: f.baseUrl, token: f.token });
     expect(await backend.call("cursor", {}, AbortSignal.timeout(1000))).toMatchObject({
       cursor: 0,
       epoch: expect.any(String),
     });
-    expect(calls[0]).toMatchObject({
+    expect(observed.mock.calls[0]?.[1]).toMatchObject({
       credentials: "omit",
       redirect: "error",
       referrerPolicy: "no-referrer",
     });
-    await expect(
-      localHttpBackend({ baseUrl: f.baseUrl, token: null }).call(
-        "cursor",
-        {},
-        AbortSignal.timeout(1000),
-      ),
-    ).rejects.toMatchObject({ code: "unauthorized" });
-    await expect(
-      localHttpBackend({ baseUrl: f.baseUrl, token: "wrong" }).call(
-        "cursor",
-        {},
-        AbortSignal.timeout(1000),
-      ),
-    ).rejects.toMatchObject({ code: "unauthorized" });
+
+    for (const token of [null, "wrong"]) {
+      await expect(
+        localHttpBackend({ ...f, token }).call("cursor", {}, AbortSignal.timeout(1000)),
+      ).rejects.toMatchObject({ code: "unauthorized" });
+    }
   } finally {
     observed.mockRestore();
   }
 
   await expect(
-    localHttpBackend({ baseUrl: f.baseUrl, token: f.token }).call("cancelRun", {
+    backend.call("cancelRun", {
       params: { id: "missing" },
     }),
   ).rejects.toMatchObject({ code: "not_found" });

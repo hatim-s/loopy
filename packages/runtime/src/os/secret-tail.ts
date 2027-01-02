@@ -32,7 +32,14 @@ function literalTail(value: string) {
   let position = 0;
 
   return (text: string) => {
-    for (let i = 0; i < text.length; i++) {
+    // Only a proper prefix can be unfinished. A longer chunk replaces any previous match.
+    const start = Math.max(0, text.length - value.length + 1);
+
+    if (start > 0) {
+      matched = 0;
+    }
+
+    for (let i = start; i < text.length; i++) {
       matched = extend(matched, text.charAt(i));
 
       if (matched === value.length) {
@@ -111,11 +118,31 @@ export function secretTail(secret: Unit[]) {
     return literalTail(secret.map((unit) => unit.char).join(""));
   }
 
+  // Backslashes may repeat at any escape depth. All other input is bounded by the encoded
+  // units. A control escape can take five characters (u0000), a code point at most two.
+  const tailLimit = secret.reduce(
+    (size, unit) => size + (unit.kind === "control" ? unit.escape.length : 2),
+    0,
+  );
+
   let threads: Thread[] = [];
   let position = 0;
 
   return (text: string): number => {
-    for (const char of text) {
+    let start = text.length;
+
+    for (let left = tailLimit; start > 0 && left >= 0; start -= 1) {
+      if (text[start - 1] !== "\\") {
+        left -= 1;
+      }
+    }
+
+    if (start > 0) {
+      threads = [];
+      position += start;
+    }
+
+    for (const char of text.slice(start)) {
       const opened = advance(secret, { index: 0, phase: START, start: position }, char);
       position += char.length;
 
@@ -142,6 +169,7 @@ export function secretTail(secret: Unit[]) {
       }
     }
 
-    return Math.min(position, ...threads.map((thread) => thread.start));
+    // Advancing existing matches before opening new ones keeps the earliest match first.
+    return threads[0]?.start ?? position;
   };
 }

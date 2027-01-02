@@ -21,13 +21,13 @@ export { withBundleSandbox } from "./sandbox/bundle";
 
 export { ProcessFilesystemError, ScratchCleanupError } from "./sandbox/io";
 
-export { workspaceRefusal } from "./sandbox/workspace";
+export { checkedWorkspace } from "./sandbox/workspace";
 
 export { privateDirectoryExists, restrictPrivateFile } from "./secret-file";
 
 export { type SecretKeyring } from "./secret-keyring";
 
-export { redactValue, secretRedactor } from "./secret-redactor";
+export { type Redact, secretRedactor } from "./secret-redactor";
 
 export { SECRETS_LOCK_FILE, SecretStore } from "./secrets";
 

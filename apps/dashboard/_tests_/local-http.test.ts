@@ -1,23 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import type { RunView } from "@loopy/contract";
-import { Effect } from "effect";
-import { BackendError } from "../src/backend/backend";
-import { runRequest } from "../src/backend/http-wire";
+import { BackendError, type EventSubscription } from "../src/backend/backend";
 import { localHttpBackend } from "../src/backend/local-http";
+import { run as queued } from "./stream-fixtures";
 
-const run: RunView = {
-  id: "run/1",
-  slug: "triage",
-  revision: "a".repeat(64),
-  workspace: "/work",
-  input: null,
-  createdAt: "2026-10-17T10:00:00.000Z",
-  updatedAt: "2026-10-17T10:00:00.000Z",
-  owner: null,
-  ownerStale: false,
-  waitingOn: null,
-  status: "queued",
-};
+const run = { ...queued, id: "run/1" };
 
 type Seen = { method: string; path: string; authorization: string | null; body: string };
 
@@ -49,6 +35,10 @@ function last(): Seen | undefined {
   return seen.at(-1);
 }
 
+function subscription(signal = new AbortController().signal): EventSubscription {
+  return { after: 10, epoch: "e1", signal, onState: () => undefined, onBatch: () => undefined };
+}
+
 test("each call uses the method and path from the route table, with the token", async () => {
   reply = () => Response.json(run);
 
@@ -71,11 +61,11 @@ test("each call uses the method and path from the route table, with the token", 
   // A slug alone can name another project's loopy, so both calls carry the view's workspace.
   await backend.call("startRun", {
     params: { slug: "triage" },
-    body: { input: { name: "Hatim" }, workspace: "/work/a" },
+    body: { input: { name: "Casey" }, workspace: "/work/a" },
   });
   expect(last()?.path).toBe("/api/loopies/triage/runs");
   expect(JSON.parse(last()?.body ?? "")).toEqual({
-    input: { name: "Hatim" },
+    input: { name: "Casey" },
     workspace: "/work/a",
   });
 
@@ -103,44 +93,21 @@ test("a response that fails the route schema is rejected", async () => {
   await expect(failure).rejects.toMatchObject({ code: "malformed_response" });
 });
 
-test("an error body becomes a BackendError with the server's code and message", async () => {
-  reply = () =>
-    Response.json(
-      { error: { code: "not_claimable", message: "Run is finished." } },
-      { status: 409 },
-    );
-
-  await expect(backend.call("resumeRun", { params: { id: "run/1" } })).rejects.toEqual(
-    new BackendError("not_claimable", "Run is finished."),
-  );
-});
-
 test.each([
   [401, "unauthorized"],
   [403, "forbidden"],
+  [409, "not_claimable"],
   [500, "internal"],
-] as const)("GET %i preserves the contract error %s", async (status, code) => {
+] as const)("HTTP %i preserves the contract error %s", async (status, code) => {
   reply = () => Response.json({ error: { code, message: "Server guidance." } }, { status });
-  const failure = backend.call("loopies", {});
+
+  const failure =
+    status === 409
+      ? backend.call("resumeRun", { params: { id: run.id } })
+      : backend.call("loopies", {});
 
   await expect(failure).rejects.toBeInstanceOf(BackendError);
   await expect(failure).rejects.toMatchObject({ code, message: "Server guidance." });
-});
-
-test("the event stream ends with reset when the server no longer holds the cursor", async () => {
-  reply = () =>
-    Response.json({ error: { code: "stale_cursor", message: "Refetch." } }, { status: 410 });
-
-  const end = await backend.events({
-    after: 5,
-    epoch: "e1",
-    signal: new AbortController().signal,
-    onBatch: () => undefined,
-    onState: () => undefined,
-  });
-
-  expect(end).toBe("reset");
-  expect(last()?.path).toBe("/api/events?after=5&epoch=e1");
 });
 
 test("frames split across chunks arrive as batches and a reconnect resumes after the last one", async () => {
@@ -182,44 +149,36 @@ test("frames split across chunks arrive as batches and a reconnect resumes after
 
   const batches: number[][] = [];
 
-  const end = await backend.events({
-    after: 10,
-    epoch: "e1",
-    signal: new AbortController().signal,
+  const reconnect = localHttpBackend({
+    baseUrl: server.url.origin,
+    token: "secret",
+    pause: async () => {},
+  });
+
+  const end = await reconnect.events({
+    ...subscription(),
     onBatch: (batch) => batches.push(batch.map((item) => item.sequence)),
-    onState: () => undefined,
   });
 
   expect(batches).toEqual([[11], [12]]);
   expect(end).toBe("reset");
-  expect(last()?.path).toBe("/api/events?after=12&epoch=e1");
+  expect(last()?.path).toBe("/api/events?after=12&epoch=e1&watch=dashboard");
 });
 
 test("a malformed 410 is rejected instead of triggering reset", async () => {
   reply = () => Response.json({ error: "broken" }, { status: 410 });
-  await expect(
-    backend.events({
-      after: 0,
-      epoch: "e1",
-      signal: new AbortController().signal,
-      onState: () => undefined,
-      onBatch: () => undefined,
-    }),
-  ).rejects.toMatchObject({ code: "malformed_response" });
+  await expect(backend.events(subscription())).rejects.toMatchObject({
+    code: "malformed_response",
+  });
 });
 
 test("a valid non-cursor 410 preserves its error code", async () => {
   reply = () =>
     Response.json({ error: { code: "not_found", message: "Missing." } }, { status: 410 });
-  await expect(
-    backend.events({
-      after: 0,
-      epoch: "e1",
-      signal: new AbortController().signal,
-      onState: () => undefined,
-      onBatch: () => undefined,
-    }),
-  ).rejects.toMatchObject({ code: "not_found", message: "Missing." });
+  await expect(backend.events(subscription())).rejects.toMatchObject({
+    code: "not_found",
+    message: "Missing.",
+  });
 });
 
 test("a malformed frame cancels the open response stream", async () => {
@@ -235,15 +194,9 @@ test("a malformed frame cancels the open response stream", async () => {
         },
       }),
     );
-  await expect(
-    backend.events({
-      after: 0,
-      epoch: "e1",
-      signal: new AbortController().signal,
-      onState: () => undefined,
-      onBatch: () => undefined,
-    }),
-  ).rejects.toMatchObject({ code: "malformed_response" });
+  await expect(backend.events(subscription())).rejects.toMatchObject({
+    code: "malformed_response",
+  });
   await cancelled.promise;
 });
 
@@ -280,10 +233,7 @@ test("byte-at-a-time CRLF frames deliver a batch", async () => {
   const controller = new AbortController();
   const batches: number[][] = [];
   await backend.events({
-    after: 10,
-    epoch: "e1",
-    signal: controller.signal,
-    onState: () => undefined,
+    ...subscription(controller.signal),
     onBatch: (batch) => {
       batches.push(batch.map((item) => item.sequence));
       controller.abort();
@@ -315,13 +265,7 @@ test("three empty EOFs back off for 500, 1000, then 2000 ms", async () => {
     },
   });
 
-  await backoff.events({
-    after: 0,
-    epoch: "e1",
-    signal: controller.signal,
-    onState: () => undefined,
-    onBatch: () => undefined,
-  });
+  await backoff.events(subscription(controller.signal));
   expect(delays).toEqual([500, 1000, 2000]);
   expect(attempts).toBe(3);
 });
@@ -330,23 +274,28 @@ test("snapshot HTTP requests stop when their signal is aborted", async () => {
   const cancelled = Promise.withResolvers<void>();
   const body = Promise.withResolvers<void>();
 
+  // Wait for the HTTP server to pull, not the stream constructor's eager prefill.
   reply = () =>
     new Response(
-      new ReadableStream<Uint8Array>({
-        pull() {
-          body.resolve();
+      new ReadableStream<Uint8Array>(
+        {
+          pull() {
+            body.resolve();
+          },
+          cancel() {
+            cancelled.resolve();
+          },
         },
-        cancel() {
-          cancelled.resolve();
-        },
-      }),
+        { highWaterMark: 0 },
+      ),
     );
 
   const controller = new AbortController();
   const requested = backend.call("run", { params: { id: run.id } }, controller.signal);
   await body.promise;
-  controller.abort();
-  await expect(requested).rejects.toMatchObject({ name: "AbortError" });
+  const reason = new Error("fixture abort reason");
+  controller.abort(reason);
+  await expect(requested).rejects.toBe(reason);
   await cancelled.promise;
 });
 
@@ -364,15 +313,4 @@ test("session cursor uses its route schema and waiting booleans survive URL enco
   await expect(backend.call("cursor", {}, AbortSignal.timeout(1000))).rejects.toMatchObject({
     code: "malformed_response",
   });
-});
-
-test("the Promise bridge preserves the caller's abort reason even when an operation fails", async () => {
-  const controller = new AbortController();
-  const reason = new Error("fixture abort reason");
-
-  const operation = Effect.sync(() => controller.abort(reason)).pipe(
-    Effect.andThen(Effect.fail(new BackendError("unreachable"))),
-  );
-
-  await expect(runRequest(operation, controller.signal)).rejects.toBe(reason);
 });

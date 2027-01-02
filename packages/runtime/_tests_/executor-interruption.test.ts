@@ -3,8 +3,6 @@ import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ExecutionCancelled, type ExecutionSpec } from "@loopy/core";
 import { Cause, Effect, Fiber, Schema } from "effect";
-import { ExecutionWorker } from "../src/executor/execution";
-import { FilesystemReceipts } from "../src/executor/receipts";
 import { commandSpec, fixture } from "./fixtures/executor";
 import { heldStep, markedProcesses, waitForMarkedExit } from "./fixtures/held-step";
 import { onCleanup } from "./fixtures/test-scope";
@@ -23,7 +21,7 @@ function interruptSpec(kind: "command" | "code" | "parser", code: ExecutionSpec)
     kind === "command" ? [process.execPath, "-e", activeProgram] : ["/bin/echo", "fixture"],
   );
 
-  if (kind === "parser" && spec.kind === "command") {
+  if (kind === "parser") {
     spec.parse = { bundleHash: "a".repeat(64), timeoutMs: 300_000 };
   }
 
@@ -38,6 +36,18 @@ async function waitForAuthor(workspace: string) {
   );
 }
 
+function expectAborted(reasons: Cause.Cause<unknown>["reasons"]) {
+  expect(reasons).toContainEqual(
+    expect.objectContaining({
+      _tag: "Fail",
+      error: expect.objectContaining({
+        _tag: "ExecutorError",
+        cause: expect.objectContaining({ _tag: "CommandExecutionError", reason: "aborted" }),
+      }),
+    }),
+  );
+}
+
 for (const kind of ["command", "code", "parser"] as const) {
   test(`${kind} abort retains the typed failure and leaves its receipt started`, async () => {
     const f = await fixture();
@@ -45,15 +55,7 @@ for (const kind of ["command", "code", "parser"] as const) {
 
     const spec = interruptSpec(kind, f.spec);
 
-    const receipts = new FilesystemReceipts(f.home);
-
-    const executor = new ExecutionWorker({
-      home: f.home,
-      workspace: f.workspace,
-      mode: "sandbox",
-      env: {},
-      bundles: { ["a".repeat(64)]: f.bundle },
-    });
+    const executor = f.worker();
 
     const controller = new AbortController();
 
@@ -65,24 +67,16 @@ for (const kind of ["command", "code", "parser"] as const) {
       const author = await waitForAuthor(f.workspace);
       controller.abort();
       const exit = await running;
-      expect(exit).toMatchObject({ _tag: "Failure" });
 
       if (exit._tag !== "Failure") {
         throw new Error("Expected infrastructure failure.");
       }
 
-      expect(exit.cause.reasons).toContainEqual(
-        expect.objectContaining({
-          _tag: "Fail",
-          error: expect.objectContaining({
-            _tag: "ExecutorError",
-            cause: expect.objectContaining({ _tag: "CommandExecutionError", reason: "aborted" }),
-          }),
-        }),
-      );
-      expect(
-        await Effect.runPromise(receipts.read({ executionKey: f.key, attempt: 1 })),
-      ).toMatchObject({ kind: "started", pid: process.pid });
+      expectAborted(exit.cause.reasons);
+      expect(await Effect.runPromise(f.receipts.read(f.identity))).toMatchObject({
+        kind: "started",
+        pid: process.pid,
+      });
       expect(() => process.kill(author.pid, 0)).toThrow();
       expect(await readFile(join(f.workspace, "runs"), "utf8")).toBe("x");
     } finally {
@@ -91,39 +85,48 @@ for (const kind of ["command", "code", "parser"] as const) {
     }
   });
 
-  test(`${kind} fiber interruption joins the worker and preserves a started receipt until reconciliation`, async () => {
-    const f = await fixture();
-    await writeFile(f.bundle, activeProgram);
+  for (const stop of ["fiber interruption", "worker signal"] as const) {
+    test(`${kind} stops after ${stop} and later calls cannot replay its effect`, async () => {
+      const f = await fixture();
+      await writeFile(f.bundle, activeProgram);
+      const spec = interruptSpec(kind, f.spec);
 
-    const spec = interruptSpec(kind, f.spec);
+      const running = Effect.runFork(
+        f.executor.execute(f.key, 1, spec, new AbortController().signal),
+      );
 
-    const receipts = new FilesystemReceipts(f.home);
+      onCleanup(() => Effect.runPromise(Fiber.interrupt(running)));
 
-    const running = Effect.runFork(
-      f.executor.execute(f.key, 1, spec, new AbortController().signal),
-    );
-
-    try {
       const author = await waitForAuthor(f.workspace);
-      const claimed = await Effect.runPromise(receipts.read({ executionKey: f.key, attempt: 1 }));
+      const claimed = await Effect.runPromise(f.receipts.read(f.identity));
 
       if (claimed?.kind !== "started") {
         throw new Error("Expected an active worker claim.");
       }
 
-      await Effect.runPromise(Fiber.interrupt(running));
-      const exit = await Effect.runPromise(Fiber.await(running));
+      if (stop === "fiber interruption") {
+        await Effect.runPromise(Fiber.interrupt(running));
+        const exit = await Effect.runPromise(Fiber.await(running));
 
-      if (exit._tag !== "Failure") {
-        throw new Error("Expected interrupted execution.");
+        if (exit._tag !== "Failure") {
+          throw new Error("Expected interrupted execution.");
+        }
+
+        expect(Cause.hasInterrupts(exit.cause)).toBe(true);
+        expect(() => process.kill(claimed.pid, 0)).toThrow();
+        expect(await Effect.runPromise(f.receipts.read(f.identity))).toEqual(claimed);
+      } else {
+        process.kill(claimed.pid, kind === "parser" ? "SIGINT" : "SIGTERM");
+        expect(await Effect.runPromise(Fiber.await(running))).toMatchObject({
+          _tag: "Failure",
+          cause: {
+            reasons: [{ _tag: "Fail", error: { _tag: "ExecutorError", operation: "execute" } }],
+          },
+        });
+        await waitForExit(claimed.pid);
       }
 
-      expect(Cause.hasInterrupts(exit.cause)).toBe(true);
-      expect(() => process.kill(claimed.pid, 0)).toThrow();
       expect(() => process.kill(author.pid, 0)).toThrow();
-      expect(
-        await Effect.runPromise(receipts.read({ executionKey: f.key, attempt: 1 })),
-      ).toMatchObject({ kind: "started", pid: claimed.pid });
       expect(await Effect.runPromise(f.executor.lookup(f.key, 1))).toMatchObject({
         kind: "finished",
         result: { kind: "failed", error: { code: "uncertain" } },
@@ -132,55 +135,8 @@ for (const kind of ["command", "code", "parser"] as const) {
         await Effect.runPromise(f.executor.execute(f.key, 1, spec, new AbortController().signal)),
       ).toMatchObject({ kind: "failed", error: { code: "uncertain" } });
       expect(await readFile(join(f.workspace, "runs"), "utf8")).toBe("x");
-    } finally {
-      await Effect.runPromise(Fiber.interrupt(running));
-    }
-  });
-
-  test(`a signalled ${kind} worker stops its author, and the caller seals the attempt as uncertain without replay`, async () => {
-    const f = await fixture();
-    await writeFile(f.bundle, activeProgram);
-
-    const spec = interruptSpec(kind, f.spec);
-
-    const receipts = new FilesystemReceipts(f.home);
-
-    const controller = new AbortController();
-
-    const running = Effect.runPromise(
-      Effect.exit(f.executor.execute(f.key, 1, spec, controller.signal)),
-    );
-
-    onCleanup(async () => {
-      controller.abort();
-      await running;
     });
-    const author = await waitForAuthor(f.workspace);
-    const claimed = await Effect.runPromise(receipts.read({ executionKey: f.key, attempt: 1 }));
-
-    if (claimed?.kind !== "started") {
-      throw new Error("Expected an active worker claim.");
-    }
-
-    process.kill(claimed.pid, kind === "parser" ? "SIGINT" : "SIGTERM");
-    const exit = await running;
-    expect(exit).toMatchObject({
-      _tag: "Failure",
-      cause: {
-        reasons: [{ _tag: "Fail", error: { _tag: "ExecutorError", operation: "execute" } }],
-      },
-    });
-    await waitForExit(claimed.pid);
-    expect(() => process.kill(author.pid, 0)).toThrow();
-    expect(await Effect.runPromise(f.executor.lookup(f.key, 1))).toMatchObject({
-      kind: "finished",
-      result: { kind: "failed", error: { code: "uncertain" } },
-    });
-    expect(
-      await Effect.runPromise(f.executor.execute(f.key, 1, spec, new AbortController().signal)),
-    ).toMatchObject({ kind: "failed", error: { code: "uncertain" } });
-    expect(await readFile(join(f.workspace, "runs"), "utf8")).toBe("x");
-  });
+  }
 }
 
 test("an already durable completion wins over an aborted caller", async () => {
@@ -208,15 +164,7 @@ test("aborted command with failed cleanup preserves both causes and never finish
     'const fs = require("node:fs"); const locked = process.env.TMPDIR + "/locked"; fs.mkdirSync(locked); fs.writeFileSync(locked + "/file", "fixture"); fs.chmodSync(locked, 0); await Bun.write("scratch", process.env.TMPDIR); await Bun.write("ready.json", JSON.stringify({pid: process.pid})); await Bun.write("ready", "ready"); setInterval(() => {}, 1000);',
   ]);
 
-  const receipts = new FilesystemReceipts(f.home);
-
-  const executor = new ExecutionWorker({
-    home: f.home,
-    workspace: f.workspace,
-    mode: "sandbox",
-    env: {},
-    bundles: { ["a".repeat(64)]: f.bundle },
-  });
+  const executor = f.worker();
 
   const controller = new AbortController();
 
@@ -238,15 +186,7 @@ test("aborted command with failed cleanup preserves both causes and never finish
       throw new Error("Expected interrupted process and failed cleanup.");
     }
 
-    expect(exit.cause.reasons).toContainEqual(
-      expect.objectContaining({
-        _tag: "Fail",
-        error: expect.objectContaining({
-          _tag: "ExecutorError",
-          cause: expect.objectContaining({ _tag: "CommandExecutionError", reason: "aborted" }),
-        }),
-      }),
-    );
+    expectAborted(exit.cause.reasons);
     expect(exit.cause.reasons).toContainEqual(
       expect.objectContaining({
         _tag: "Fail",
@@ -259,9 +199,7 @@ test("aborted command with failed cleanup preserves both causes and never finish
         }),
       }),
     );
-    expect(
-      await Effect.runPromise(receipts.read({ executionKey: f.key, attempt: 1 })),
-    ).toMatchObject({ kind: "started" });
+    expect(await Effect.runPromise(f.receipts.read(f.identity))).toMatchObject({ kind: "started" });
     expect(() => process.kill(author.pid, 0)).toThrow();
   } finally {
     controller.abort();

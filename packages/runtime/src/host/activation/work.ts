@@ -1,77 +1,82 @@
-import { ExecutionCancelled, ExecutorError, type PublishAttemptLogs } from "@loopy/core";
-import type { EngineEvent } from "@loopy/core/engine";
-import { Cause, Clock, Data, Deferred, Effect, Exit, Queue } from "effect";
-import { clockIso } from "../helpers";
-import { subscribeStore } from "../subscription";
 import {
-  admitDispatch,
-  completionEvent,
-  type Dispatch,
-  type HostWork,
-  sampleEvent,
-  workId,
-} from "../turn";
+  durationMs,
+  ExecutionCancelled,
+  ExecutorError,
+  type PublishAttemptLogs,
+  type RateLimit,
+} from "@loopy/core";
+import type { EngineEvent } from "@loopy/core/engine";
+import { Cause, Clock, Data, Deferred, Effect, Exit, Option, Queue } from "effect";
+import { clockIso } from "../helpers";
+import { subscribeWake } from "../subscription";
+import { completionEvent, type Dispatch, type HostWork, sampleEvent, workId } from "../turn";
 import type { ActivationOptions } from ".";
 
 type WorkOptions = ActivationOptions & { token: string };
 
-function dispatchResult(options: WorkOptions, work: Dispatch, cancel: AbortSignal) {
-  return Effect.gen(function* () {
-    const receipt = yield* options.executor.lookup(work.executionKey, work.attempt);
+const dispatchResult = Effect.fnUntraced(function* (
+  options: WorkOptions,
+  work: Dispatch,
+  cancel: AbortSignal,
+  limit: RateLimit | undefined,
+) {
+  const { executionKey, attempt } = work;
+  const receipt = yield* options.executor.lookup(executionKey, attempt);
 
-    if (receipt.kind === "finished") {
-      return completionEvent(work, receipt.result, yield* clockIso);
-    }
+  if (receipt.kind === "finished") {
+    return completionEvent(work, receipt.result, yield* clockIso);
+  }
 
-    // A started attempt was admitted before. Execute waits for it instead of running it again.
-    // A cancelled attempt that never started needs no admission: the executor will not run it.
-    if (receipt.kind === "none" && !cancel.aborted) {
-      const denial = yield* admitDispatch({ ...options, dispatch: work, at: yield* clockIso });
+  // A started attempt already passed admission. Execute waits for it instead of running it again.
+  if (limit && receipt.kind === "none" && !cancel.aborted) {
+    const at = yield* clockIso;
 
-      if (denial) {
-        return denial;
-      }
-    }
-
-    const onLogs: PublishAttemptLogs = (index, logs) =>
-      Effect.gen(function* () {
-        yield* options.store.appendAttemptLogs({
-          executionKey: work.executionKey,
-          attempt: work.attempt,
-          token: options.token,
-          index,
-          logs,
-          at: yield* clockIso,
-        });
-      }).pipe(Effect.mapError((cause) => new ExecutorError({ operation: "execute", cause })));
-
-    const result = yield* Effect.scoped(
-      Effect.flatMap(Effect.abortSignal, (signal) =>
-        options.executor.execute(
-          work.executionKey,
-          work.attempt,
-          work.spec,
-          AbortSignal.any([signal, cancel]),
-          onLogs,
-        ),
-      ),
+    const acquired = yield* options.store.acquireRateLimit(
+      limit.key,
+      limit.limit,
+      durationMs(limit.window),
+      at,
     );
 
-    return completionEvent(work, result, yield* clockIso);
-  });
-}
+    if (!acquired.ok) {
+      return {
+        kind: "rate_limited",
+        executionKey,
+        attempt,
+        retryAt: acquired.retryAt,
+        at,
+      } satisfies EngineEvent;
+    }
+  }
 
-function retryWhenDue(at: string) {
-  return Effect.gen(function* () {
-    yield* Effect.sleep(Math.max(0, Date.parse(at) - (yield* Clock.currentTimeMillis)));
+  const onLogs: PublishAttemptLogs = (index, logs) =>
+    Effect.flatMap(clockIso, (at) =>
+      options.store.appendAttemptLogs({
+        executionKey,
+        attempt,
+        token: options.token,
+        index,
+        logs,
+        at,
+      }),
+    ).pipe(Effect.mapError((cause) => new ExecutorError({ operation: "execute", cause })));
 
-    return { kind: "retry_due", at: yield* clockIso } satisfies EngineEvent;
-  });
-}
+  const result = yield* Effect.scoped(
+    Effect.flatMap(Effect.abortSignal, (signal) =>
+      options.executor.execute(
+        executionKey,
+        attempt,
+        work.spec,
+        AbortSignal.any([signal, cancel]),
+        onLogs,
+      ),
+    ),
+  );
+
+  return completionEvent(work, result, yield* clockIso);
+});
 
 type WorkError = Effect.Error<ReturnType<typeof dispatchResult>>;
-
-type Started = Exclude<HostWork, { kind: "abort" }>;
 
 export class ActivationWorkCleanupFailed extends Data.TaggedError("ActivationWorkCleanupFailed")<{
   runId: string;
@@ -84,144 +89,136 @@ type Message =
   | { kind: "wake" };
 
 type Pending = {
-  kind: "work" | "timer";
+  cancel?: AbortController;
   exit?: Exit.Exit<EngineEvent, WorkError>;
 };
 
-export const makeActivationWork = (options: WorkOptions) =>
-  Effect.gen(function* () {
-    const inbox = yield* Queue.unbounded<Message>();
-    const pending = new Map<string, Pending>();
-    // One per started dispatch. Aborting it cancels that attempt and nothing else.
-    const cancels = new Map<string, AbortController>();
-    let wakeQueued = false;
+const retryDue = Effect.map(clockIso, (at): EngineEvent => ({ kind: "retry_due", at }));
 
-    // A wake sends the next turn through the store's pause and cancellation fence.
-    yield* subscribeStore(options.store, (events) => {
-      if (
-        !wakeQueued &&
-        events.some(
-          (event) =>
-            event.runId === options.runId &&
-            ((event.entity === "hook" && event.kind === "resolved") ||
-              (event.entity === "run" &&
-                (event.kind === "pause_requested" || event.kind === "cancel_requested"))),
-        )
-      ) {
-        wakeQueued = true;
-        Queue.offerUnsafe(inbox, { kind: "wake" });
+export const makeActivationWork = Effect.fnUntraced(function* (options: WorkOptions) {
+  const inbox = yield* Queue.unbounded<Message>();
+  const pending = new Map<string, Pending>();
+  const limits = new Map<string, RateLimit>();
+
+  for (const node of options.graph.nodes) {
+    if ((node.kind === "code" || node.kind === "command") && node.rateLimit) {
+      limits.set(node.id, node.rateLimit);
+    }
+  }
+
+  let wakeQueued = false;
+
+  function wake() {
+    if (!wakeQueued) {
+      wakeQueued = true;
+      Queue.offerUnsafe(inbox, { kind: "wake" });
+    }
+  }
+
+  yield* subscribeWake(options.store, options.runId, wake);
+
+  if (options.stopping !== undefined) {
+    yield* Deferred.await(options.stopping).pipe(
+      Effect.andThen(Effect.sync(wake)),
+      Effect.forkScoped,
+    );
+  }
+
+  // The reducer emits a rehydrated attempt's dispatch before its abort, so the abort finds it.
+  const dispatch = Effect.fnUntraced(function* (effects: readonly HostWork[], draining: boolean) {
+    for (const work of effects) {
+      const id = workId(work);
+
+      if (work.kind === "abort") {
+        pending.get(id)?.cancel?.abort(new ExecutionCancelled());
+        continue;
       }
-    });
 
-    // One wake when the host stops, so a run waiting only on a retry timer releases at once.
-    if (options.stopping !== undefined) {
-      yield* Deferred.await(options.stopping).pipe(
-        Effect.andThen(
+      if (draining || pending.has(id)) {
+        continue;
+      }
+
+      const task: Pending = {};
+      let effect: Effect.Effect<EngineEvent, WorkError>;
+
+      if (work.kind === "sample") {
+        effect = Effect.map(clockIso, (at) => sampleEvent(work, at));
+      } else {
+        task.cancel = new AbortController();
+        effect = dispatchResult(
+          options,
+          work,
+          task.cancel.signal,
+          limits.get(work.executionKey.nodeId),
+        );
+      }
+
+      pending.set(id, task);
+      yield* effect.pipe(
+        Effect.onExit((exit) =>
           Effect.sync(() => {
-            if (!wakeQueued) {
-              wakeQueued = true;
-              Queue.offerUnsafe(inbox, { kind: "wake" });
-            }
+            task.cancel = undefined;
+            task.exit = exit;
+            Queue.offerUnsafe(inbox, { kind: "completion", id, exit });
           }),
         ),
         Effect.forkScoped,
       );
     }
-
-    const start = (
-      id: string,
-      kind: Pending["kind"],
-      effect: Effect.Effect<EngineEvent, WorkError>,
-    ) =>
-      Effect.gen(function* () {
-        if (pending.has(id)) {
-          return;
-        }
-
-        const task: Pending = { kind };
-        pending.set(id, task);
-        yield* effect.pipe(
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
-              cancels.delete(id);
-              task.exit = exit;
-              Queue.offerUnsafe(inbox, { kind: "completion", id, exit });
-            }),
-          ),
-          Effect.forkScoped,
-        );
-      });
-
-    const perform = (id: string, work: Started) => {
-      if (work.kind === "sample") {
-        return Effect.map(clockIso, (at) => sampleEvent(work, at));
-      }
-
-      const cancel = new AbortController();
-      cancels.set(id, cancel);
-
-      return dispatchResult(options, work, cancel.signal);
-    };
-
-    // The reducer emits a rehydrated attempt's dispatch before its abort, so the abort finds it.
-    const dispatch = (effects: readonly HostWork[], deadline: string | null) =>
-      Effect.gen(function* () {
-        for (const work of effects) {
-          const id = workId(work);
-
-          if (work.kind === "abort") {
-            cancels.get(id)?.abort(new ExecutionCancelled());
-          } else if (!pending.has(id)) {
-            yield* start(id, "work", perform(id, work));
-          }
-        }
-
-        if (deadline !== null) {
-          yield* start(`retry/${deadline}`, "timer", retryWhenDue(deadline));
-        }
-      });
-
-    const next = (idle: boolean) =>
-      Effect.gen(function* () {
-        if (pending.size === 0 && !wakeQueued && !idle) {
-          return yield* Effect.die(new Error("Active run has no pending execution."));
-        }
-
-        const message = yield* Queue.take(inbox);
-
-        if (message.kind === "wake") {
-          wakeQueued = false;
-
-          return { kind: "retry_due", at: yield* clockIso } satisfies EngineEvent;
-        }
-
-        pending.delete(message.id);
-
-        return yield* message.exit;
-      });
-
-    const checkCleanup = (primary: Exit.Exit<unknown, unknown>) =>
-      Effect.suspend(() => {
-        const failures = [...pending.values()].flatMap(({ exit }) =>
-          exit !== undefined && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
-            ? [exit]
-            : [],
-        );
-
-        return failures.length === 0
-          ? Effect.void
-          : Effect.fail(
-              new ActivationWorkCleanupFailed({
-                runId: options.runId,
-                primary,
-                attempts: failures,
-              }),
-            );
-      });
-
-    const hasAdmittedWork = Effect.sync(() =>
-      [...pending.values()].some((task) => task.kind === "work"),
-    );
-
-    return { dispatch, next, checkCleanup, hasAdmittedWork };
   });
+
+  const next = Effect.fnUntraced(function* (cancelling: boolean, deadline: string | null) {
+    if (deadline !== null && Queue.sizeUnsafe(inbox) === 0) {
+      const delay = Date.parse(deadline) - (yield* Clock.currentTimeMillis);
+
+      // Peek so a timeout concurrent with a completion cannot consume and lose the message.
+      if (delay <= 0 || Option.isNone(yield* Queue.peek(inbox).pipe(Effect.timeoutOption(delay)))) {
+        return yield* retryDue;
+      }
+    }
+
+    if (pending.size === 0 && !wakeQueued && !cancelling) {
+      return yield* Effect.die(new Error("Active run has no pending execution."));
+    }
+
+    const message = yield* Queue.take(inbox);
+
+    if (message.kind === "wake") {
+      wakeQueued = false;
+
+      return yield* retryDue;
+    }
+
+    pending.delete(message.id);
+
+    return yield* message.exit;
+  });
+
+  const checkCleanup = (primary: Exit.Exit<unknown, unknown>) =>
+    Effect.suspend(() => {
+      const failures = [...pending.values()].flatMap(({ exit }) =>
+        exit !== undefined && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+          ? [exit]
+          : [],
+      );
+
+      return failures.length === 0
+        ? Effect.void
+        : Effect.fail(
+            new ActivationWorkCleanupFailed({
+              runId: options.runId,
+              primary,
+              attempts: failures,
+            }),
+          );
+    });
+
+  return {
+    dispatch,
+    next,
+    checkCleanup,
+    get hasAdmittedWork() {
+      return pending.size > 0;
+    },
+  };
+});

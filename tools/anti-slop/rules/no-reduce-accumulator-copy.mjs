@@ -1,3 +1,4 @@
+import { constDeclarator } from "../shared/scope.mjs";
 import {
   arrayMethodTarget,
   isKnownArrayExpression,
@@ -37,14 +38,8 @@ function referencesAccumulator(sourceCode, node, accumulator, visited = new Set)
   if (variable === accumulator)
     return true;
   visited.add(variable);
-  if (variable.references.some((reference) => reference.isWrite() && !reference.init))
-    return false;
-  for (const definition of variable.defs) {
-    if (definition.type === "Variable" && definition.node.type === "VariableDeclarator" && definition.node.id.type === "Identifier" && definition.node.init !== null && definition.node.parent.type === "VariableDeclaration" && definition.node.parent.kind === "const") {
-      return referencesAccumulator(sourceCode, definition.node.init, accumulator, visited);
-    }
-  }
-  return false;
+  const declarator = constDeclarator(variable);
+  return declarator?.id.type === "Identifier" && referencesAccumulator(sourceCode, declarator.init, accumulator, visited);
 }
 function isGlobalCopyOwner(sourceCode, node, name) {
   node = unwrapArrayExpression(node);

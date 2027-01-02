@@ -33,19 +33,14 @@ export async function save(f: ReturnType<typeof fixture>) {
   return saveBody(f, await builtBody(f.graph, { path: f.file, workspace: f.cwd }));
 }
 
-/** Saves a body through the local service and returns the registry entry it published. */
-export function saveBody(f: Project, body: PutLoopyBody) {
-  return Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const store = yield* openRunStore(f.home);
-        const service = makeLocalService({ store, home: f.home });
-        yield* service.putLoopy(body.graph.name, body);
-        const registry = yield* Registry.make(f.home);
-
-        return yield* registry.get(body.graph.name);
-      }),
+/** Saves a body through the same local service as the CLI. */
+export function saveBody({ home }: Project, body: PutLoopyBody) {
+  return openRunStore(home).pipe(
+    Effect.flatMap((store) =>
+      makeLocalService({ store, home }).saveRevision(body.graph.name, body),
     ),
+    Effect.scoped,
+    Effect.runPromise,
   );
 }
 
@@ -55,14 +50,15 @@ export async function runFixture(f: Project) {
     Effect.scoped(
       Effect.gen(function* () {
         const registry = yield* Registry.make(f.home);
-        const saved = (yield* registry.list())[0];
+        const [definition] = yield* registry.listSummaries();
+        const saved = definition && (yield* registry.get(definition.slug));
 
         if (!saved) {
           throw new Error("Save fixture before running it.");
         }
 
         const store = yield* openRunStore(f.home);
-        const service = makeLocalService({ store, home: f.home });
+        const service = makeLocalService({ store, home: f.home, registry });
         const run = yield* service.startRun(saved.slug, {}, f.cwd);
         yield* activate({
           store,

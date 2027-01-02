@@ -1,41 +1,51 @@
 import { basename } from "node:path";
 import { type SourceArtifact, sourceArtifactOrUnavailable } from "@loopy/contract";
 import type { Graph } from "@loopy/core";
-import { position } from "./diagnostic";
+import { positions } from "./diagnostic";
 import type { AuthorModule } from "./types";
+
+// A repeated subgraph can create many nodes from one call. Two calls can also share a label.
+function uniqueLabels<T extends { kind: string; label: string | null }>(items: T[]) {
+  const unique = new Map<string, T | null>();
+
+  for (const item of items) {
+    if (item.label !== null) {
+      const key = `${item.kind}:${item.label}`;
+      unique.set(key, unique.has(key) ? null : item);
+    }
+  }
+
+  return unique;
+}
+
+function locateCalls({ source, sourceCalls }: AuthorModule, index: number) {
+  const locate = positions(source);
+
+  return sourceCalls.map(({ kind, label, start, end }) => ({
+    kind,
+    label,
+    fileId: `file-${index}`,
+    startLine: locate(start).line,
+    endLine: locate(end - 1).line,
+  }));
+}
 
 export function captureSource(
   graph: Graph,
   revision: string,
   modules: AuthorModule[],
 ): SourceArtifact {
-  const calls = modules.flatMap((module, index) =>
-    module.sourceCalls.map((call) => ({ ...call, module, fileId: `file-${index}` })),
-  );
+  const calls = uniqueLabels(modules.flatMap(locateCalls));
+  const ranges = [];
 
-  const ranges = graph.nodes.flatMap((node) => {
-    const matches = calls.filter((call) => call.kind === node.kind && call.label === node.label);
+  for (const [key, node] of uniqueLabels(graph.nodes)) {
+    const call = calls.get(key);
 
-    const peers = graph.nodes.filter(
-      (peer) => peer.kind === node.kind && peer.label === node.label,
-    );
-
-    const match = matches[0];
-
-    // Repeated subgraphs and same-label calls cannot be attributed from labels alone.
-    if (matches.length !== 1 || peers.length !== 1 || !match) {
-      return [];
+    if (node && call) {
+      const { fileId, startLine, endLine } = call;
+      ranges.push({ nodeId: node.id, fileId, startLine, endLine });
     }
-
-    return [
-      {
-        nodeId: node.id,
-        fileId: match.fileId,
-        startLine: position(match.module.source, match.start).line,
-        endLine: position(match.module.source, match.end - 1).line,
-      },
-    ];
-  });
+  }
 
   return sourceArtifactOrUnavailable({
     version: 1,

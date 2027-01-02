@@ -2,6 +2,7 @@ import {
   type AttemptLog,
   type CommandSpec,
   DEFAULT_MAX_OUTPUT_BYTES,
+  type ExecutionError,
   type ExecutionKey,
   type ExecutionResult,
   type ExecutionSpec,
@@ -17,25 +18,20 @@ import {
   aborted,
   CommandExecutionError,
   executeLocalCommand,
+  type Redact,
   type ScratchCleanupError,
   spawnCaptured,
   withBundleSandbox,
 } from "../os";
+import { bundleLogs } from "./bundle-logs";
 import { commandLogs } from "./command-logs";
 import { type PreparedExecution, prepareExecution } from "./prepare";
-import { bundleLogs, bundleResult, commandResult, stoppedCode, stoppedResult } from "./protocol";
+import { bundleResult, commandResult } from "./protocol";
 import { CANCELLED_WHILE_RUNNING, FilesystemReceipts } from "./receipts";
-import type { ForwardLog, WorkerOptions } from "./worker-protocol";
+import { executionError, type ForwardLog, type WorkerOptions } from "./worker-protocol";
 
 const alreadyStarted = () =>
-  Effect.fail(
-    new ExecutorError({
-      operation: "execute",
-      cause: new Error("Execution already started. Reconcile its receipt."),
-    }),
-  );
-
-type Redact = PreparedExecution["redact"];
+  Effect.fail(executionError(new Error("Execution already started. Reconcile its receipt.")));
 
 /** Interrupts, defects and aborts stay failures. Any other outcome survives a failed cleanup. */
 function keepOutcome(error: ScratchCleanupError, redact: Redact, logs: AttemptLog[]) {
@@ -65,6 +61,24 @@ const isDurable = (cause: unknown): cause is CommandExecutionError =>
   cause instanceof CommandExecutionError &&
   cause.reason !== "unstarted" &&
   cause.reason !== "aborted";
+
+function captureResult(operation: ReturnType<typeof executeLocalCommand>, redact: Redact) {
+  const cleanup: AttemptLog[] = [];
+
+  return operation.pipe(
+    Effect.catchTag("ScratchCleanupError", (error) => keepOutcome(error, redact, cleanup)),
+    Effect.map((output) => ({ output, failure: undefined, cleanup })),
+    Effect.catchIf(isDurable, (cause) => {
+      const failure: ExecutionError = {
+        code: cause.reason === "output_limit" ? "output_limit" : "execution",
+        message: cause.message,
+      };
+
+      return Effect.succeed({ output: cause.output, failure, cleanup });
+    }),
+    Effect.mapError(executionError),
+  );
+}
 
 // The executing host picks the platform variant, so argv renders here and not in the engine.
 function renderedArgv(spec: CommandSpec) {
@@ -103,9 +117,7 @@ export class ExecutionWorker {
     const environment = yield* prepareExecution(this.options, spec);
 
     if (signal.aborted) {
-      return yield* Effect.fail(
-        new ExecutorError({ operation: "execute", cause: aborted(signal) }),
-      );
+      return yield* executionError(aborted(signal));
     }
 
     return yield* Effect.gen({ self: this }, function* () {
@@ -115,9 +127,9 @@ export class ExecutionWorker {
         return claim.receipt.kind === "finished" ? claim.receipt.result : yield* alreadyStarted();
       }
 
-      const buffer = new LogBuffer();
+      const logs = new LogBuffer();
 
-      const result = yield* this.perform(spec, signal, environment, forward, buffer).pipe(
+      const result = yield* this.perform(spec, signal, environment, logs, forward).pipe(
         // A supervisor can still own sibling attempts. Seal this claim only after the
         // cancelled author process and its cleanup have finished.
         Effect.catchIf(
@@ -127,7 +139,7 @@ export class ExecutionWorker {
               kind: "failed" as const,
               error: CANCELLED_WHILE_RUNNING,
               exitCode: null,
-              logs: buffer.records,
+              logs: logs.records,
             }),
         ),
       );
@@ -154,24 +166,20 @@ export class ExecutionWorker {
 
   private bundle = Effect.fn("ExecutionWorker.bundle")(function* (
     this: ExecutionWorker,
-    hash: string,
     input: Json,
     timeoutMs: number,
     signal: AbortSignal,
-    { env, redact, home, workspace, bundles }: PreparedExecution,
-    forward: ForwardLog | undefined,
+    { env, redact, home, workspace, bundle }: PreparedExecution,
     buffer: LogBuffer,
+    forward: ForwardLog | undefined,
   ) {
-    const bundle = bundles[hash];
-
     if (bundle === undefined) {
       return yield* Effect.die(new Error("Prepared bundle is missing."));
     }
 
-    const cleanupLogs: AttemptLog[] = [];
     const logs = bundleLogs(redact, forward, buffer);
 
-    const result = yield* withBundleSandbox(
+    const operation = withBundleSandbox(
       { bundle, workspace, network: this.options.mode === "full", home },
       ({ program, args }) =>
         spawnCaptured(
@@ -190,26 +198,13 @@ export class ExecutionWorker {
           },
           { timeoutMs, maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES, signal, onOutput: logs.capture },
         ),
-    ).pipe(
-      Effect.catchTag("ScratchCleanupError", (error) => keepOutcome(error, redact, cleanupLogs)),
-      Effect.map((raw) => bundleResult(raw, redact, undefined, logs)),
-      Effect.catchIf(isDurable, (cause) =>
-        Effect.succeed(
-          bundleResult(
-            cause.output,
-            redact,
-            {
-              code: stoppedCode(cause.reason),
-              message: cause.message,
-            },
-            logs,
-          ),
-        ),
-      ),
-      Effect.mapError((cause) => new ExecutorError({ operation: "execute", cause })),
     );
 
-    for (const log of cleanupLogs) {
+    const { output, failure, cleanup } = yield* captureResult(operation, redact);
+    const result = bundleResult(output, redact, failure, logs);
+
+    // Stdout is logged only at exit, so the receipt alone carries these after it.
+    for (const log of cleanup) {
       buffer.append(log);
     }
 
@@ -221,19 +216,11 @@ export class ExecutionWorker {
     spec: ExecutionSpec,
     signal: AbortSignal,
     environment: PreparedExecution,
-    forward: ForwardLog | undefined,
     buffer: LogBuffer,
+    forward: ForwardLog | undefined,
   ): Effect.fn.Return<ExecutionResult, ExecutorError> {
     if (spec.kind === "code") {
-      return yield* this.bundle(
-        spec.bundleHash,
-        spec.input,
-        spec.timeoutMs,
-        signal,
-        environment,
-        forward,
-        buffer,
-      );
+      return yield* this.bundle(spec.input, spec.timeoutMs, signal, environment, buffer, forward);
     }
 
     const { env, redact, home } = environment;
@@ -249,10 +236,9 @@ export class ExecutionWorker {
     }
 
     const [program, ...args] = rendered.argv;
-    const cleanupLogs: AttemptLog[] = [];
     const logs = commandLogs(redact, forward, buffer);
 
-    const step = yield* executeLocalCommand(
+    const operation = executeLocalCommand(
       {
         program,
         args,
@@ -270,36 +256,22 @@ export class ExecutionWorker {
         signal,
         onOutput: logs.capture,
       },
-    ).pipe(
-      Effect.catchTag("ScratchCleanupError", (error) => keepOutcome(error, redact, cleanupLogs)),
-      Effect.map((raw) => commandResult(spec, raw, redact, logs.finish(false))),
-      Effect.catchIf(isDurable, (cause) =>
-        Effect.succeed({
-          kind: "finished" as const,
-          result: stoppedResult(cause, redact, logs.finish(true)),
-        }),
-      ),
-      Effect.mapError((cause) => new ExecutorError({ operation: "execute", cause })),
     );
 
-    for (const log of cleanupLogs) {
+    const { output, failure, cleanup } = yield* captureResult(operation, redact);
+    const entries = logs.finish(failure !== undefined);
+
+    for (const log of cleanup) {
       if (buffer.append(log)) {
         forward?.(log);
       }
     }
 
-    if (step.kind === "finished") {
-      return step.result;
-    }
+    const step = commandResult(spec, output, redact, entries, failure);
 
-    return yield* this.bundle(
-      step.bundleHash,
-      step.result,
-      step.timeoutMs,
-      signal,
-      environment,
-      forward,
-      buffer,
-    );
+    // Parsers read the original streams inside the same sandbox. Their output is redacted later.
+    return step.kind === "parse"
+      ? yield* this.bundle(output, step.parser.timeoutMs, signal, environment, buffer, forward)
+      : step;
   });
 }

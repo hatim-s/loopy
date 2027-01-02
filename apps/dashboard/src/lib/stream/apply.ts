@@ -1,7 +1,5 @@
 import type { RunSnapshotView, ServerEvent } from "@loopy/contract";
-import type { Query, QueryClient } from "@tanstack/react-query";
-import type { Refresh } from "../keys";
-import { keys } from "../keys";
+import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
 import { forgetHistory, historyOf, remember, type StreamHistory } from "./history";
 import { applyHookToLists, applyRunEvent, refetchLists } from "./run-lists";
 import { applyScheduleEvent } from "./schedules";
@@ -12,45 +10,10 @@ const REFRESH_DELAY_MS = 250;
 type BatchChanges = {
   lists: Set<string>;
   loopies: boolean;
-  schedules: boolean;
+  schedules: Set<string>;
   scheduleOverview: boolean;
-  derived: Set<string>;
+  accepted: ServerEvent[];
 };
-
-function refreshes(refresh: Refresh | undefined, event: ServerEvent): boolean {
-  switch (refresh?.on) {
-    case undefined: {
-      return false;
-    }
-
-    case "feed": {
-      return true;
-    }
-
-    case "log": {
-      if (refresh.runId !== undefined && refresh.runId !== event.runId) {
-        return false;
-      }
-
-      return event.entity === "log"
-        ? refresh.executionKey === undefined ||
-            refresh.executionKey === event.record.position.executionKey
-        : refresh.status !== undefined && event.entity === "run" && event.kind !== "heartbeat";
-    }
-
-    case "run": {
-      return (
-        event.entity === "run" &&
-        event.kind !== "heartbeat" &&
-        (refresh.runId === null || refresh.runId === event.runId)
-      );
-    }
-
-    case "node": {
-      return event.entity === "node" && event.runId === refresh.runId;
-    }
-  }
-}
 
 function acceptEvent(history: StreamHistory, event: ServerEvent): boolean {
   const identity =
@@ -84,78 +47,82 @@ function applyEvent(client: QueryClient, changes: BatchChanges, event: ServerEve
     return;
   }
 
-  for (const query of client.getQueryCache().getAll()) {
-    if (refreshes(query.meta?.refresh, event)) {
-      changes.derived.add(query.queryHash);
-    }
-  }
+  changes.accepted.push(event);
 
   if (event.entity === "schedule") {
     changes.loopies = true;
     changes.scheduleOverview = true;
-    const applied = applyScheduleEvent(client, event);
-    changes.schedules ||= !applied;
 
-    return;
-  }
-
-  if (event.entity === "hook") {
+    if (!applyScheduleEvent(client, event)) {
+      changes.schedules.add(event.record.workspace);
+    }
+  } else if (event.entity === "hook") {
     applyHookToLists(client, event);
-  }
-
-  if (event.runId !== null) {
-    client.setQueryData<RunSnapshotView>(
-      keys.run(event.runId),
-      (current) => current && applyToSnapshot(current, event),
-    );
   }
 }
 
 type PendingRefresh = {
-  hashes: Set<string>;
-  trailing: WeakSet<Query>;
+  queries: Map<Query, number>;
+  trailing: WeakSet<Promise<unknown>>;
+  reading?: Query;
   timer?: ReturnType<typeof setTimeout>;
 };
 
 const pendingRefreshes = new WeakMap<QueryClient, PendingRefresh>();
 
-function refetchDerived(client: QueryClient, pending: PendingRefresh, query: Query): void {
-  const refetch = () => {
-    pending.trailing.delete(query);
+// A manual refresh may run while the stream is still collecting events for its next read.
+export function pendingEvents(client: QueryClient, queryKey: QueryKey): number {
+  const pending = pendingRefreshes.get(client);
+  const query = pending?.reading;
 
-    if (pendingRefreshes.get(client) === pending) {
-      void client.refetchQueries(
-        { type: "active", predicate: (candidate) => candidate === query },
-        { cancelRefetch: false },
-      );
-    }
-  };
-
-  // Let a slow fetch finish. Coalesce any events it may have missed into one trailing read.
-  const fetching = query.state.fetchStatus === "fetching" && query.promise;
-
-  if (!fetching) {
-    refetch();
-  } else if (!pending.trailing.has(query)) {
-    pending.trailing.add(query);
-    void fetching.then(refetch, refetch);
-  }
+  return pending && query?.queryKey === queryKey ? (pending.queries.get(query) ?? 0) : 0;
 }
 
-function refreshDerived(client: QueryClient, hashes: Set<string>): void {
-  if (hashes.size === 0) {
+function refetchDerived(pending: PendingRefresh, query: Query): void {
+  if (!query.state.isInvalidated || query.state.fetchStatus !== "idle" || !query.isActive()) {
     return;
   }
 
-  void client.invalidateQueries({
-    predicate: (query) => hashes.has(query.queryHash),
-    refetchType: "none",
-  });
-  const pending = pendingRefreshes.get(client) ?? { hashes: new Set(), trailing: new WeakSet() };
-  pendingRefreshes.set(client, pending);
+  // Query.fetch starts the reader synchronously and reports failures through the cache.
+  pending.reading = query;
+  void query.fetch().catch(() => undefined);
+  pending.reading = undefined;
+}
 
-  for (const hash of hashes) {
-    pending.hashes.add(hash);
+function refreshDerived(client: QueryClient, query: Query, count: number): void {
+  query.invalidate();
+  const fetching = query.promise;
+
+  if (!fetching && !query.isActive()) {
+    return;
+  }
+
+  const pending = pendingRefreshes.get(client) ?? {
+    queries: new Map<Query, number>(),
+    trailing: new WeakSet<Promise<unknown>>(),
+  };
+
+  pendingRefreshes.set(client, pending);
+  pending.queries.set(query, (pending.queries.get(query) ?? 0) + count);
+
+  // A read started before the event clears invalidation when it settles, even if the
+  // reader navigates away before the timer fires. Keep one follow-up per stale request.
+  if (fetching && !pending.trailing.has(fetching)) {
+    pending.trailing.add(fetching);
+
+    const settled = () => {
+      if (pendingRefreshes.get(client) !== pending) {
+        return;
+      }
+
+      query.invalidate();
+
+      if (!pending.queries.has(query)) {
+        refetchDerived(pending, query);
+      }
+    };
+
+    void fetching.then(settled, settled);
   }
 
   if (pending.timer !== undefined) {
@@ -165,25 +132,54 @@ function refreshDerived(client: QueryClient, hashes: Set<string>): void {
   pending.timer = setTimeout(() => {
     pending.timer = undefined;
 
-    for (const hash of pending.hashes) {
-      const query = client.getQueryCache().get(hash);
-
-      if (query?.isActive()) {
-        refetchDerived(client, pending, query);
-      }
+    for (const queued of pending.queries.keys()) {
+      refetchDerived(pending, queued);
     }
 
-    pending.hashes.clear();
+    pending.queries.clear();
   }, REFRESH_DELAY_MS);
+}
+
+// Publish each snapshot once per transaction. A fetch already in flight can still return
+// pre-transaction data, so let it settle and follow it with one fresh read.
+function applyToQuery(client: QueryClient, query: Query, changes: BatchChanges): boolean {
+  const key = query.queryKey;
+  const events = changes.accepted;
+
+  switch (key[0]) {
+    case "run": {
+      // A partial write would clear invalidation without recovering events missed before a reset.
+      const snapshot = !query.state.isInvalidated && client.getQueryData<RunSnapshotView>(key);
+      const next = snapshot && events.reduce(applyToSnapshot, snapshot);
+
+      if (next && next !== snapshot) {
+        client.setQueryData(key, next);
+      }
+
+      return (
+        (query.state.isInvalidated || query.state.fetchStatus === "fetching") &&
+        events.some((event) => event.runId === key[1] && event.entity !== "log")
+      );
+    }
+
+    case "loopies":
+      return changes.loopies;
+    case "schedule-overview":
+      return changes.scheduleOverview;
+    case "schedules":
+      return key[1] !== null && changes.schedules.has(key[1]);
+    default:
+      return query.meta?.refresh !== undefined && events.some(query.meta.refresh);
+  }
 }
 
 export function applyBatch(client: QueryClient, batch: ServerEvent[]): void {
   const changes: BatchChanges = {
     lists: new Set(),
     loopies: false,
-    schedules: false,
+    schedules: new Set(),
     scheduleOverview: false,
-    derived: new Set(),
+    accepted: [],
   };
 
   for (const event of batch) {
@@ -191,18 +187,11 @@ export function applyBatch(client: QueryClient, batch: ServerEvent[]): void {
   }
 
   refetchLists(client, changes.lists);
-  refreshDerived(client, changes.derived);
 
-  if (changes.loopies) {
-    void client.invalidateQueries({ queryKey: keys.loopies });
-  }
-
-  if (changes.scheduleOverview) {
-    void client.invalidateQueries({ queryKey: keys.scheduleOverview });
-  }
-
-  if (changes.schedules) {
-    void client.invalidateQueries({ queryKey: keys.scheduleLists });
+  for (const query of client.getQueryCache().getAll()) {
+    if (applyToQuery(client, query, changes)) {
+      refreshDerived(client, query, changes.accepted.length);
+    }
   }
 }
 

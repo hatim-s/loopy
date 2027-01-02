@@ -1,9 +1,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ExecutorError } from "@loopy/core";
 import { Effect } from "effect";
 import { publishExclusive } from "../os";
+import { executionError } from "./worker-protocol";
 
 // The installed CLI bundles this module into cli/src/index.js. The local API loads it in place.
 const sourceCheckout = import.meta.path.endsWith(".ts");
@@ -15,8 +15,6 @@ const worker = import.meta.path.endsWith("/index.js")
 export const LIVE_WORKER = fileURLToPath(
   new URL(sourceCheckout ? "./worker.ts" : worker, import.meta.url),
 );
-
-const failed = (cause: unknown) => new ExecutorError({ operation: "execute", cause });
 
 async function workerBytes() {
   if (!sourceCheckout) {
@@ -36,7 +34,7 @@ async function workerBytes() {
 /** Pin the worker for this daemon even if the package is upgraded while it runs. */
 export const snapshotWorker = (home: string) =>
   Effect.gen(function* () {
-    const source = yield* Effect.tryPromise({ try: workerBytes, catch: failed });
+    const source = yield* Effect.tryPromise({ try: workerBytes, catch: executionError });
     const hash = new Bun.CryptoHasher("sha256").update(source).digest("hex");
     const directory = join(home, "workers");
     const path = join(directory, `${hash}.js`);
@@ -47,7 +45,7 @@ export const snapshotWorker = (home: string) =>
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         publishExclusive(path, source, 0o600);
       },
-      catch: failed,
+      catch: executionError,
     });
 
     return path;

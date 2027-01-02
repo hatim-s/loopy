@@ -1,13 +1,10 @@
 import { Effect } from "effect";
-import { type ImportDeclarationSpecifier, type Node, parseSync, type Statement } from "oxc-parser";
+import { type ImportDeclarationSpecifier, parseSync, type Span, type Statement } from "oxc-parser";
 import { name } from "./ast";
-import { position } from "./diagnostic";
-import { type EffectKind, importOrigins, scanEffects, within } from "./effect-scan";
+import { effectScanner, inRanges, type ModuleEffect } from "./effect-scan";
 import { authorSource } from "./errors";
 import { modulePath } from "./module-imports";
 import { JS_TS_EXTENSION } from "./source-paths";
-
-export type ModuleEffect = { kind: EffectKind; file: string; line: number; loop: boolean };
 
 /** One name in a module. "*" asks for all of it and "" only for what runs as it loads. */
 type Target = { file: string; name: string; loop: boolean };
@@ -15,9 +12,9 @@ type Target = { file: string; name: string; loop: boolean };
 /** A top-level statement. One that declares no names runs whenever its module loads. */
 type Unit = { names: string[]; effects: ModuleEffect[]; uses: Target[] };
 
-type Inspected = { units: Unit[]; stars: string[] };
+export type Inspected = { units: Unit[]; named: Map<string, Unit[]>; stars: string[] };
 
-function declaredNames(statement: Statement): Pick<Node, "start" | "end">[] {
+function declaredNames(statement: Statement): Span[] {
   switch (statement.type) {
     case "FunctionDeclaration":
     case "ClassDeclaration":
@@ -44,19 +41,6 @@ const isType = (statement: Statement) =>
   (statement.type === "ImportDeclaration" && statement.importKind === "type") ||
   (statement.type === "ExportNamedDeclaration" && statement.exportKind === "type");
 
-/** The relative module a statement imports or re-exports from, when it holds code. */
-const followed = Effect.fn(function* (statement: Statement, file: string) {
-  const specifier = "source" in statement ? statement.source?.value : undefined;
-
-  if (!specifier?.startsWith(".")) {
-    return null;
-  }
-
-  const path = yield* modulePath(specifier, file);
-
-  return JS_TS_EXTENSION.test(path) ? path : null;
-});
-
 function importedName(item: ImportDeclarationSpecifier) {
   switch (item.type) {
     case "ImportSpecifier":
@@ -68,31 +52,41 @@ function importedName(item: ImportDeclarationSpecifier) {
   }
 }
 
+function indexDeclarations(units: Unit[]) {
+  const named = new Map<string, Unit[]>();
+
+  for (const unit of units) {
+    for (const name of unit.names) {
+      const group = named.get(name) ?? [];
+      group.push(unit);
+      named.set(name, group);
+    }
+  }
+
+  return named;
+}
+
 const inspect = Effect.fn(function* (file: string) {
   const source = yield* authorSource("read source", file, () => Bun.file(file).text());
   const { program } = parseSync(file, source, { sourceType: "module", preserveParens: false });
-  const bindings = importOrigins(program);
+  const scan = effectScanner(program, file, source);
   const imports = new Map<string, Pick<Target, "file" | "name">>();
   const units: Unit[] = [];
   const stars: string[] = [];
 
   const declare = (statement: Statement): Unit => {
-    const { effects, references } = scanEffects(program, statement, bindings);
+    const { effects, references } = scan(statement);
+    const declared = inRanges(statement, declaredNames(statement));
 
-    const names = declaredNames(statement).flatMap((span) =>
-      references.flatMap((reference) => (within(span, reference.start) ? [reference.name] : [])),
-    );
+    const names = references
+      .filter((reference) => declared(reference.start))
+      .map((reference) => reference.name);
 
     const uses = new Map(references.map((use) => [`${use.name}\0${use.loop}`, use]));
 
     return {
       names: statement.type === "ExportDefaultDeclaration" ? ["default", ...names] : names,
-      effects: effects.map(({ kind, start, loop }) => ({
-        kind,
-        file,
-        line: position(source, start).line,
-        loop,
-      })),
+      effects,
       uses: [...uses.values()].map((use) => ({
         ...(imports.get(use.name) ?? { file, name: use.name }),
         loop: use.loop,
@@ -101,7 +95,9 @@ const inspect = Effect.fn(function* (file: string) {
   };
 
   for (const statement of program.body.filter((value) => !isType(value))) {
-    const dependency = yield* followed(statement, file);
+    const specifier = "source" in statement ? statement.source?.value : undefined;
+    const path = specifier?.startsWith(".") ? yield* modulePath(specifier, file) : null;
+    const dependency = path && JS_TS_EXTENSION.test(path) ? path : null;
 
     if (statement.type === "ImportDeclaration" && dependency) {
       units.push({ names: [], effects: [], uses: [{ file: dependency, name: "", loop: false }] });
@@ -125,7 +121,7 @@ const inspect = Effect.fn(function* (file: string) {
     }
   }
 
-  return { units, stars } satisfies Inspected;
+  return { units, named: indexDeclarations(units), stars } satisfies Inspected;
 });
 
 /**
@@ -133,9 +129,9 @@ const inspect = Effect.fn(function* (file: string) {
  * It follows names, so a step that imports one helper is not charged for the others beside it.
  * Effects inside packages stay invisible, which makes the list a lower bound.
  */
-export const moduleEffects = Effect.fn(function* (entry: string) {
-  const modules = new Map<string, Inspected>();
+export const moduleEffects = Effect.fn(function* (entry: string, modules: Map<string, Inspected>) {
   const reached = new Map<Unit, boolean>();
+  const loaded = new Set<Inspected>();
   const seen = new Set<string>();
   const queue: Target[] = [{ file: entry, name: "default", loop: false }];
 
@@ -152,13 +148,26 @@ export const moduleEffects = Effect.fn(function* (entry: string) {
     modules.set(file, module);
     queue.push(...module.stars.map((star) => ({ file: star, name: wanted, loop })));
 
-    for (const unit of module.units) {
+    // The first visit must interleave load-time effects with the requested declarations.
+    const units =
+      loaded.has(module) && wanted !== "*" ? (module.named.get(wanted) ?? []) : module.units;
+
+    loaded.add(module);
+
+    for (const unit of units) {
       const loads = unit.names.length === 0;
 
+      // A module loads once. Follow an already reached declaration again only if a
+      // loop now repeats it, so its helpers inherit that loop too.
+      const repeated = loop && !loads;
+      const prior = reached.get(unit);
+
+      if (prior !== undefined && (prior || !repeated)) {
+        continue;
+      }
+
       if (loads || wanted === "*" || unit.names.includes(wanted)) {
-        // A module loads once, so a loop that uses it does not repeat its loading code.
-        const repeated = loop && !loads;
-        reached.set(unit, repeated || (reached.get(unit) ?? false));
+        reached.set(unit, repeated);
         queue.push(...unit.uses.map((use) => ({ ...use, loop: use.loop || repeated })));
       }
     }

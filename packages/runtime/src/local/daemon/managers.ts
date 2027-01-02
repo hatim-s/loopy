@@ -1,5 +1,5 @@
-import { join } from "node:path";
 import { Effect } from "effect";
+import { LAUNCHD_LABEL, launchdFile, SYSTEMD_UNIT, systemdFile } from "../daemon-service-file";
 import {
   checkedExec,
   DaemonControlError,
@@ -28,8 +28,6 @@ const SERVICE_STOP_TIMEOUT_S = 75;
 
 const installedWith = (operations: DaemonOperations, file: string, line: string) =>
   Effect.map(operations.readFile(file), (content) => content?.includes(line) ?? false);
-
-const LAUNCHD_LABEL = "com.loopy.daemon";
 
 // bootout exits 3 or 113 when the service is not loaded; print exits 113 for an unknown service.
 const LAUNCHD_NOT_LOADED = [3, 113];
@@ -75,7 +73,7 @@ export function launchdManager(options: {
   const { operations } = options;
   const domain = `gui/${options.uid}`;
   const target = `${domain}/${LAUNCHD_LABEL}`;
-  const file = join(options.userHome, "Library/LaunchAgents", `${LAUNCHD_LABEL}.plist`);
+  const file = launchdFile(options.userHome);
 
   // Older launchctl lacks bootstrap and bootout, so both fall back to load and unload.
   const start = Effect.gen(function* () {
@@ -89,11 +87,9 @@ export function launchdManager(options: {
     yield* checkedExec(operations, ["launchctl", "load", "-w", file]);
 
     if ((yield* operations.exec(["launchctl", "print", target])).code !== 0) {
-      return yield* Effect.fail(
-        new DaemonControlError({
-          message: `Daemon did not load. Check launchctl print ${target} and the daemon logs, then retry installation.`,
-        }),
-      );
+      return yield* new DaemonControlError({
+        message: `Daemon did not load. Check launchctl print ${target} and the daemon logs, then retry installation.`,
+      });
     }
   });
 
@@ -110,11 +106,9 @@ export function launchdManager(options: {
     yield* checkedExec(operations, ["launchctl", "unload", "-w", file], SERVICE_CONTROL_TIMEOUT_MS);
 
     if ((yield* operations.exec(["launchctl", "print", target])).code !== LAUNCHD_UNKNOWN) {
-      return yield* Effect.fail(
-        new DaemonControlError({
-          message: `Cannot confirm the daemon was unloaded. Check launchctl print ${target} and retry uninstallation. The plist has been kept.`,
-        }),
-      );
+      return yield* new DaemonControlError({
+        message: `Cannot confirm the daemon was unloaded. Check launchctl print ${target} and retry uninstallation. The plist has been kept.`,
+      });
     }
   });
 
@@ -126,8 +120,6 @@ export function launchdManager(options: {
     start,
   };
 }
-
-const SYSTEMD_UNIT = "loopy-daemon.service";
 
 // systemctl exits 5 when the unit is not loaded.
 const SYSTEMD_NOT_LOADED = 5;
@@ -171,24 +163,26 @@ export function systemdManager(options: {
   operations: DaemonOperations;
 }): ServiceManager {
   const { operations } = options;
-  const file = join(options.userHome, ".config/systemd/user", SYSTEMD_UNIT);
+  const file = systemdFile(options.userHome);
 
   // Restart and disable --now wait for the running daemon's bounded drain.
   const systemctl = (...args: string[]) =>
     checkedExec(operations, ["systemctl", "--user", ...args], SERVICE_CONTROL_TIMEOUT_MS);
 
-  const stop = Effect.gen(function* () {
+  const stopUnit = Effect.fnUntraced(function* (action: "stop" | "disable") {
+    const args = action === "stop" ? ["stop"] : ["disable", "--now"];
+
     const { code } = yield* operations.exec(
-      ["systemctl", "--user", "disable", "--now", SYSTEMD_UNIT],
+      ["systemctl", "--user", ...args, SYSTEMD_UNIT],
       SERVICE_CONTROL_TIMEOUT_MS,
     );
 
     if (code !== 0 && code !== SYSTEMD_NOT_LOADED) {
-      return yield* Effect.fail(
-        new DaemonControlError({
-          message: `Cannot disable the daemon. Check systemctl --user status ${SYSTEMD_UNIT} and retry.`,
-        }),
-      );
+      const operation = action === "stop" ? "stop the daemon service" : "disable the daemon";
+
+      return yield* new DaemonControlError({
+        message: `Cannot ${operation}. Check systemctl --user status ${SYSTEMD_UNIT} and retry.`,
+      });
     }
   });
 
@@ -197,29 +191,17 @@ export function systemdManager(options: {
       Effect.gen(function* () {
         yield* operations.writeFile(file, unit(spec));
         yield* systemctl("daemon-reload");
-        yield* systemctl("enable", "--now", SYSTEMD_UNIT);
+        // restart starts an inactive unit, too. Enabling with --now would launch it twice.
+        yield* systemctl("enable", SYSTEMD_UNIT);
         yield* systemctl("restart", SYSTEMD_UNIT);
       }),
     uninstall: Effect.gen(function* () {
-      yield* stop;
+      yield* stopUnit("disable");
       yield* operations.removeFile(file);
       yield* systemctl("daemon-reload");
     }),
     installedFor: (home) => installedWith(operations, file, systemdHomeLine(home)),
-    stop: Effect.gen(function* () {
-      const { code } = yield* operations.exec(
-        ["systemctl", "--user", "stop", SYSTEMD_UNIT],
-        SERVICE_CONTROL_TIMEOUT_MS,
-      );
-
-      if (code !== 0 && code !== SYSTEMD_NOT_LOADED) {
-        return yield* Effect.fail(
-          new DaemonControlError({
-            message: `Cannot stop the daemon service. Check systemctl --user status ${SYSTEMD_UNIT} and retry.`,
-          }),
-        );
-      }
-    }),
+    stop: stopUnit("stop"),
     start: systemctl("start", SYSTEMD_UNIT).pipe(Effect.asVoid),
   };
 }

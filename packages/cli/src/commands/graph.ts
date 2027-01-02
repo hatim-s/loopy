@@ -10,7 +10,13 @@ import { printJson, printLine, report } from "../output";
 import { stepNoticeLines } from "../step-notices";
 
 function text(graph: GraphView) {
-  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  const nodes = new Map(
+    graph.nodes.map(({ id, scope }) => [id, { scope, outgoing: new Array<string>() }]),
+  );
+
+  for (const { from, kind, to } of graph.edges) {
+    nodes.get(from)?.outgoing.push(`${kind} -> ${to}`);
+  }
 
   return graph.nodes
     .map((node) => {
@@ -21,9 +27,7 @@ function text(graph: GraphView) {
       }
 
       const edges = [
-        ...graph.edges
-          .filter((edge) => edge.from === node.id)
-          .map((edge) => `${edge.kind} -> ${edge.to}`),
+        ...(nodes.get(node.id)?.outgoing ?? []),
         ...arms(node).map(([name, entry]) => `arm ${name} -> ${entry}`),
       ].join(", ");
 

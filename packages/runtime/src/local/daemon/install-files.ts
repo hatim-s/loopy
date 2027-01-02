@@ -54,7 +54,7 @@ export const daemonOperations: DaemonOperations = {
       const [program, ...args] = argv;
 
       if (!program) {
-        return yield* Effect.fail(new DaemonControlError({ message: "Service command is empty." }));
+        return yield* new DaemonControlError({ message: "Service command is empty." });
       }
 
       const result = yield* spawnCaptured(
@@ -80,11 +80,9 @@ export function checkedExec(operations: DaemonOperations, argv: string[], timeou
     const result = yield* operations.exec(argv, timeoutMs);
 
     if (result.code !== 0) {
-      return yield* Effect.fail(
-        new DaemonControlError({
-          message: `${argv.join(" ")} failed: ${result.stderr.trim() || result.stdout.trim() || result.code}. Check your user service manager and retry.`,
-        }),
-      );
+      return yield* new DaemonControlError({
+        message: `${argv.join(" ")} failed: ${result.stderr.trim() || result.stdout.trim() || result.code}. Check your user service manager and retry.`,
+      });
     }
 
     return result;

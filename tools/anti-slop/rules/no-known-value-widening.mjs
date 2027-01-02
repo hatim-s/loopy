@@ -1,123 +1,100 @@
 import {
   classifyUnsafeDictionaryValue,
-  classifyWideningTarget,
-  createTypeEnvironment,
-  isKnownEvidenceExpression
+  classifyWideningTarget
 } from "../shared/dictionary-types.mjs";
 import {
   containsUnknownType,
+  enclosingFunction,
   functionParameterBindingName,
-  functionParameterTypeAnnotation
+  functionParameterTypeAnnotation,
+  isFunctionDefinition
 } from "../shared/function-parameters.mjs";
-import { resolveVariable } from "../shared/scope.mjs";
-function unwrapExpression(expression) {
-  let current = expression;
-  while (current.type === "ParenthesizedExpression" || current.type === "TSAsExpression" || current.type === "TSSatisfiesExpression" || current.type === "TSTypeAssertion" || current.type === "TSNonNullExpression") {
-    current = current.expression;
+import { constDeclarator, resolveVariable, sourceBindings } from "../shared/scope.mjs";
+
+function isAssertion(node) {
+  return node.type === "TSAsExpression" || node.type === "TSTypeAssertion";
+}
+
+function unwrapExpression(expression, keepAssertions = false) {
+  let node = expression;
+  while (node.type === "ParenthesizedExpression" || node.type === "TSSatisfiesExpression" ||
+    node.type === "TSNonNullExpression" || !keepAssertions && isAssertion(node)) {
+    node = node.expression;
   }
-  return current;
+  return node;
 }
-function variableDeclarator(variable) {
-  if (variable.defs.length !== 1)
-    return null;
-  const [definition] = variable.defs;
-  return definition?.type === "Variable" && definition.node.type === "VariableDeclarator" ? definition.node : null;
+
+function definitionOf(sourceCode, identifier) {
+  const definitions = resolveVariable(sourceCode, identifier)?.defs;
+  return definitions?.length === 1 ? definitions[0] : null;
 }
-function isStableConstVariable(variable, declarator) {
-  return declarator.parent.type === "VariableDeclaration" && declarator.parent.kind === "const" && variable.references.every((reference) => reference.init || !reference.isWrite());
-}
-function hasKnownEvidence(sourceCode, expression, visitedVariables = new Set) {
-  if (isKnownEvidenceExpression(expression))
-    return true;
-  const unwrapped = unwrapExpression(expression);
-  if (unwrapped.type !== "Identifier")
-    return false;
-  const variable = resolveVariable(sourceCode, unwrapped);
-  if (variable === null || visitedVariables.has(variable))
-    return false;
-  const declarator = variableDeclarator(variable);
-  if (declarator === null || declarator.init === null || !isStableConstVariable(variable, declarator)) {
-    return false;
-  }
-  visitedVariables.add(variable);
-  return hasKnownEvidence(sourceCode, declarator.init, visitedVariables);
-}
-function isFunctionExpression(node) {
-  return node.type === "ArrowFunctionExpression" || node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "TSDeclareFunction" || node.type === "TSEmptyBodyFunctionExpression";
-}
+
 function localFunctionForCall(sourceCode, callee) {
-  const unwrapped = unwrapExpression(callee);
-  if (isFunctionExpression(unwrapped))
-    return unwrapped;
-  if (unwrapped.type !== "Identifier")
-    return null;
-  const variable = resolveVariable(sourceCode, unwrapped);
-  if (variable === null || variable.defs.length !== 1)
-    return null;
-  const [definition] = variable.defs;
-  if (definition === undefined)
-    return null;
-  if (definition.type === "FunctionName" && isFunctionExpression(definition.node)) {
-    return definition.node;
+  let target = unwrapExpression(callee);
+  if (target.type === "Identifier") {
+    const definition = definitionOf(sourceCode, target);
+    if (definition?.type === "FunctionName") {
+      return definition.node;
+    }
+    if (definition?.type !== "Variable" || !definition.node.init) {
+      return null;
+    }
+    target = unwrapExpression(definition.node.init);
   }
-  if (definition.type !== "Variable" || definition.node.type !== "VariableDeclarator") {
-    return null;
-  }
-  const initializer = definition.node.init;
-  if (initializer === null)
-    return null;
-  const unwrappedInitializer = unwrapExpression(initializer);
-  return isFunctionExpression(unwrappedInitializer) ? unwrappedInitializer : null;
+  return isFunctionDefinition(target) ? target : null;
 }
+
 function variableTypeAnnotation(sourceCode, variable) {
-  if (variable.defs.length !== 1)
-    return null;
   const [definition] = variable.defs;
-  if (definition === undefined)
-    return null;
-  if (definition.type === "Variable" && definition.node.type === "VariableDeclarator" && definition.node.id.type === "Identifier") {
-    return definition.node.id.typeAnnotation ?? null;
+  if (definition.type === "Variable" && definition.node.id.type === "Identifier") {
+    return definition.node.id.typeAnnotation?.typeAnnotation;
   }
-  if (definition.type !== "Parameter" || !isFunctionExpression(definition.node)) {
-    return null;
+  if (definition.type === "Parameter" && isFunctionDefinition(definition.node)) {
+    const parameter = definition.node.params.find((item) =>
+      functionParameterBindingName(item, sourceCode) === variable.name);
+    return parameter && functionParameterTypeAnnotation(parameter)?.typeAnnotation;
   }
-  const parameter = definition.node.params.find((candidate) => functionParameterBindingName(candidate, sourceCode) === variable.name);
-  return parameter === undefined ? null : functionParameterTypeAnnotation(parameter) ?? null;
 }
-function hasInformativeType(type, environment) {
-  return classifyUnsafeDictionaryValue(type, environment) === null;
+
+function isKnownEvidenceExpression(node) {
+  return node.type === "ObjectExpression" || node.type === "ArrayExpression" ||
+    node.type === "ArrowFunctionExpression" || node.type === "FunctionExpression" ||
+    node.type === "ClassExpression" || node.type === "NewExpression" ||
+    node.type === "Literal" || node.type === "TemplateLiteral" || node.type === "UnaryExpression";
 }
-function hasKnownCallArgumentEvidence(sourceCode, expression, environment, visitedVariables = new Set) {
-  if (expression.type === "ParenthesizedExpression" || expression.type === "TSNonNullExpression") {
-    return hasKnownCallArgumentEvidence(sourceCode, expression.expression, environment, visitedVariables);
+
+// Predicate calls can discard information from annotations as well as const initializers.
+function hasKnownEvidence(sourceCode, expression, argumentBindings) {
+  const visited = new Set();
+  let current = expression;
+  while (current) {
+    const node = unwrapExpression(current, argumentBindings !== undefined);
+    if (argumentBindings && isAssertion(node)) {
+      return classifyUnsafeDictionaryValue(node.typeAnnotation, argumentBindings) === null;
+    }
+    if (argumentBindings && node.type === "CallExpression") {
+      const result = localFunctionForCall(sourceCode, node.callee)?.returnType?.typeAnnotation;
+      return result !== undefined && classifyUnsafeDictionaryValue(result, argumentBindings) === null;
+    }
+    if (node.type !== "Identifier") {
+      return isKnownEvidenceExpression(node);
+    }
+    const variable = resolveVariable(sourceCode, node);
+    if (variable?.defs.length !== 1 || visited.has(variable)) {
+      return false;
+    }
+    if (argumentBindings) {
+      const type = variableTypeAnnotation(sourceCode, variable);
+      if (type) {
+        return classifyUnsafeDictionaryValue(type, argumentBindings) === null;
+      }
+    }
+    visited.add(variable);
+    current = constDeclarator(variable)?.init;
   }
-  if (expression.type === "TSAsExpression" || expression.type === "TSTypeAssertion") {
-    return hasInformativeType(expression.typeAnnotation, environment);
-  }
-  if (expression.type === "TSSatisfiesExpression") {
-    return hasKnownCallArgumentEvidence(sourceCode, expression.expression, environment, visitedVariables);
-  }
-  if (expression.type === "CallExpression") {
-    const owner = localFunctionForCall(sourceCode, expression.callee);
-    const returnType = owner?.returnType?.typeAnnotation;
-    return returnType !== undefined && hasInformativeType(returnType, environment);
-  }
-  if (expression.type !== "Identifier")
-    return isKnownEvidenceExpression(expression);
-  const variable = resolveVariable(sourceCode, expression);
-  if (variable === null || visitedVariables.has(variable))
-    return false;
-  const annotation = variableTypeAnnotation(sourceCode, variable);
-  if (annotation !== null) {
-    return hasInformativeType(annotation.typeAnnotation, environment);
-  }
-  const declarator = variableDeclarator(variable);
-  if (declarator === null || declarator.init === null || !isStableConstVariable(variable, declarator)) {
-    return false;
-  }
-  visitedVariables.add(variable);
-  return hasKnownCallArgumentEvidence(sourceCode, declarator.init, environment, visitedVariables);
+  return false;
 }
+
 function typePredicateSubjectIndex(sourceCode, owner) {
   const predicate = owner.returnType?.typeAnnotation;
   if (predicate?.type !== "TSTypePredicate" || predicate.parameterName.type !== "Identifier") {
@@ -126,19 +103,6 @@ function typePredicateSubjectIndex(sourceCode, owner) {
   const predicateParameterName = predicate.parameterName.name;
   const index = owner.params.findIndex((parameter) => functionParameterBindingName(parameter, sourceCode) === predicateParameterName);
   return index === -1 ? null : index;
-}
-function annotationTarget(annotation, environment) {
-  return annotation === null || annotation === undefined ? null : classifyWideningTarget(annotation.typeAnnotation, environment);
-}
-function enclosingFunction(node) {
-  let current = node.parent;
-  while (current !== null && current.type !== "Program") {
-    if (current.type === "ArrowFunctionExpression" || current.type === "FunctionDeclaration" || current.type === "FunctionExpression") {
-      return current;
-    }
-    current = current.parent;
-  }
-  return null;
 }
 function sourceKeyName(sourceCode, key) {
   if (key.type === "Identifier" || key.type === "PrivateIdentifier")
@@ -164,10 +128,7 @@ function isEmptyObjectExpression(expression) {
   return unwrapped.type === "ObjectExpression" && unwrapped.properties.length === 0;
 }
 function isDictionaryAccumulatorTarget(destination) {
-  return destination.kind === "open dictionary" || destination.kind === "generic container";
-}
-function hasParentAssertion(node) {
-  return node.parent?.type === "TSAsExpression" || node.parent?.type === "TSTypeAssertion";
+  return destination === "open dictionary" || destination === "generic container";
 }
 export const noKnownValueWideningRule = {
   meta: {
@@ -180,7 +141,7 @@ export const noKnownValueWideningRule = {
     }
   },
   create(context) {
-    let environment = null;
+    const environment = sourceBindings(context.sourceCode);
     const reportFlow = (expression, destination, subject) => {
       if (destination === null)
         return;
@@ -192,43 +153,40 @@ export const noKnownValueWideningRule = {
       context.report({
         node: expression,
         messageId: "widening",
-        data: { subject, target: destination.kind }
+        data: { subject, target: destination }
       });
     };
-    const targetFromAnnotation = (annotation) => environment === null ? null : annotationTarget(annotation, environment);
+    const targetFromAnnotation = (annotation) =>
+      annotation ? classifyWideningTarget(annotation.typeAnnotation, environment) : null;
+    const checkProperty = (node) => {
+      if (node.value !== null) {
+        reportFlow(node.value, targetFromAnnotation(node.typeAnnotation), `property \`${sourceKeyName(context.sourceCode, node.key)}\``);
+      }
+    };
+    const checkAssertion = (node) => {
+      if (!isAssertion(node.parent)) {
+        reportFlow(node.expression, classifyWideningTarget(node.typeAnnotation, environment), "assertion");
+      }
+    };
     return {
-      Program(node) {
-        environment = createTypeEnvironment(node, context.sourceCode.visitorKeys);
-      },
       VariableDeclarator(node) {
         if (node.init === null || node.id.type !== "Identifier")
           return;
         reportFlow(node.init, targetFromAnnotation(node.id.typeAnnotation), `binding \`${node.id.name}\``);
       },
-      PropertyDefinition(node) {
-        if (node.value === null)
-          return;
-        reportFlow(node.value, targetFromAnnotation(node.typeAnnotation), `property \`${sourceKeyName(context.sourceCode, node.key)}\``);
-      },
-      AccessorProperty(node) {
-        if (node.value === null)
-          return;
-        reportFlow(node.value, targetFromAnnotation(node.typeAnnotation), `property \`${sourceKeyName(context.sourceCode, node.key)}\``);
-      },
+      PropertyDefinition: checkProperty,
+      AccessorProperty: checkProperty,
       AssignmentExpression(node) {
         if (node.operator !== "=" || node.left.type !== "Identifier")
           return;
-        const variable = resolveVariable(context.sourceCode, node.left);
-        if (variable === null)
+        const definition = definitionOf(context.sourceCode, node.left);
+        if (definition?.type !== "Variable" || definition.node.id.type !== "Identifier") {
           return;
-        const declarator = variableDeclarator(variable);
-        if (declarator === null || declarator.id.type !== "Identifier")
-          return;
+        }
+        const declarator = definition.node;
         reportFlow(node.right, targetFromAnnotation(declarator.id.typeAnnotation), `binding \`${declarator.id.name}\``);
       },
       CallExpression(node) {
-        if (environment === null)
-          return;
         const owner = localFunctionForCall(context.sourceCode, node.callee);
         if (owner === null)
           return;
@@ -244,7 +202,7 @@ export const noKnownValueWideningRule = {
         if (parameterAnnotation === null || parameterAnnotation === undefined || !containsUnknownType(parameterAnnotation.typeAnnotation)) {
           return;
         }
-        if (!hasKnownCallArgumentEvidence(context.sourceCode, argument, environment)) {
+        if (!hasKnownEvidence(context.sourceCode, argument, environment)) {
           return;
         }
         context.report({
@@ -267,16 +225,8 @@ export const noKnownValueWideningRule = {
           return;
         reportFlow(node.body, targetFromAnnotation(node.returnType), `return value of \`${functionName(context.sourceCode, node)}\``);
       },
-      TSAsExpression(node) {
-        if (environment === null || hasParentAssertion(node))
-          return;
-        reportFlow(node.expression, classifyWideningTarget(node.typeAnnotation, environment), "assertion");
-      },
-      TSTypeAssertion(node) {
-        if (environment === null || hasParentAssertion(node))
-          return;
-        reportFlow(node.expression, classifyWideningTarget(node.typeAnnotation, environment), "assertion");
-      }
+      TSAsExpression: checkAssertion,
+      TSTypeAssertion: checkAssertion
     };
   }
 };

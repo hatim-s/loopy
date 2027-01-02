@@ -1,8 +1,14 @@
 import { open } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { decodeBoundary, routes } from "@loopy/contract";
+import {
+  decodeRouteResponse,
+  type RunSnapshotView,
+  type RunView,
+  routes,
+  routeUrl,
+} from "@loopy/contract";
 import { readDaemonFile } from "@loopy/runtime/local";
-import { Data, Effect } from "effect";
+import { Data, Effect, Schedule } from "effect";
 
 const cliPath = resolve(import.meta.dir, "../../../cli/src/index.ts");
 
@@ -14,8 +20,10 @@ export class AcceptanceError extends Data.TaggedError("AcceptanceError")<{
 export const io = <A>(operation: string, body: (signal: AbortSignal) => Promise<A>) =>
   Effect.tryPromise({ try: body, catch: (cause) => new AcceptanceError({ operation, cause }) });
 
-export const verify = (body: () => void) =>
+export const verify = <A>(body: () => A) =>
   Effect.try({ try: body, catch: (cause) => new AcceptanceError({ operation: "verify", cause }) });
+
+type RunRead = typeof routes.run | typeof routes.runGraph | typeof routes.runSummary;
 
 export class Runtime {
   private child?: ReturnType<typeof Bun.spawn>;
@@ -39,23 +47,32 @@ export class Runtime {
     };
   }
 
+  private command(...args: string[]) {
+    return [
+      process.execPath,
+      "--no-env-file",
+      cliPath,
+      "--home",
+      this.home,
+      "--cwd",
+      this.workspace,
+      ...args,
+    ];
+  }
+
   cli(...args: string[]) {
     return Effect.acquireUseRelease(
-      Effect.sync(() =>
-        Bun.spawn(
-          [
-            process.execPath,
-            "--no-env-file",
-            cliPath,
-            "--home",
-            this.home,
-            "--cwd",
-            this.workspace,
-            ...args,
-          ],
-          { cwd: this.workspace, env: this.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-        ),
-      ),
+      Effect.try({
+        try: () =>
+          Bun.spawn(this.command(...args), {
+            cwd: this.workspace,
+            env: this.env,
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          }),
+        catch: (cause) => new AcceptanceError({ operation: "spawn CLI", cause }),
+      }),
       (child) =>
         io(`CLI ${args[0]}`, async (signal) => {
           const abort = () => child.kill("SIGKILL");
@@ -105,14 +122,7 @@ export class Runtime {
 
           this.log = await open(join(this.root, "daemon.log"), "a", 0o600);
           this.child = Bun.spawn(
-            [
-              process.execPath,
-              "--no-env-file",
-              cliPath,
-              "--home",
-              this.home,
-              "--cwd",
-              this.workspace,
+            this.command(
               "--lease-ms",
               "2000",
               "daemon",
@@ -121,7 +131,7 @@ export class Runtime {
               "0",
               "--concurrency",
               "4",
-            ],
+            ),
             {
               cwd: this.workspace,
               env: this.env,
@@ -145,7 +155,9 @@ export class Runtime {
     });
   }
 
-  response(path: string) {
+  read<R extends RunRead>(route: R, id: string) {
+    const path = routeUrl<RunRead>(route, { params: { id } });
+
     return io(`GET ${path}`, async (signal) => {
       const record = readDaemonFile(this.home);
 
@@ -153,49 +165,49 @@ export class Runtime {
         throw new Error("Daemon ownership mismatch.");
       }
 
-      const response = await fetch(`http://127.0.0.1:${record.port}/api${path}`, {
+      const response = await fetch(`http://127.0.0.1:${record.port}${path}`, {
         headers: { Authorization: `Bearer ${record.token}` },
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
       });
 
-      if (!response.ok) {
-        throw new Error(`Snapshot HTTP ${response.status}`);
+      const result = decodeRouteResponse(route, response.status, await response.text());
+
+      if (result.kind !== "ok") {
+        throw new Error(`GET ${path} returned HTTP ${response.status}: ${result.kind}`);
       }
 
-      const value: unknown = await response.json();
-
-      return value;
+      return result.value;
     });
   }
 
-  snapshot(id: string) {
-    return this.response(`/runs/${encodeURIComponent(id)}`).pipe(
-      Effect.map(decodeBoundary(routes.run.response)),
+  summary(id: string, until?: (run: RunView) => boolean) {
+    const read = this.read(routes.runSummary, id);
+
+    // Paused, suspended and terminal states can be polled less often than a transient retry.
+    return until ? this.until(read, ({ run }) => until(run), 250) : read;
+  }
+
+  snapshot(id: string, until?: (run: RunView) => boolean) {
+    const read = this.read(routes.run, id);
+
+    return until ? this.summary(id, until).pipe(Effect.andThen(read)) : read;
+  }
+
+  writeSnapshot(name: string, snapshot: RunSnapshotView) {
+    return io(`write ${name}`, () =>
+      Bun.write(join(this.root, `${name}.json`), JSON.stringify(snapshot, null, 2)),
     );
   }
 
-  graph(id: string) {
-    return this.response(`/runs/${encodeURIComponent(id)}/graph`).pipe(
-      Effect.map(decodeBoundary(routes.runGraph.response)),
+  until<A, E>(read: Effect.Effect<A, E>, until: (value: A) => boolean = Boolean, interval = 100) {
+    return read.pipe(
+      Effect.repeat({ until, schedule: Schedule.spaced(interval) }),
+      Effect.timeoutOrElse({
+        duration: 30_000,
+        orElse: () =>
+          Effect.fail(new AcceptanceError({ operation: "deadline", cause: "30s exceeded" })),
+      }),
     );
-  }
-
-  until<E>(predicate: Effect.Effect<boolean, E>, timeout = 30_000) {
-    return Effect.gen(function* () {
-      const deadline = Date.now() + timeout;
-
-      while (Date.now() < deadline) {
-        if (yield* predicate) {
-          return;
-        }
-
-        yield* Effect.sleep("100 millis");
-      }
-
-      return yield* Effect.fail(
-        new AcceptanceError({ operation: "deadline", cause: `${timeout}ms exceeded` }),
-      );
-    });
   }
 
   stop(signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {

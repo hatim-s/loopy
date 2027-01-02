@@ -11,14 +11,9 @@
   },
   "dependencies": {
     "@fontsource-variable/geist": "catalog:",
-    "@fontsource-variable/geist-mono": "catalog:",
-    "react": "catalog:",
-    "react-dom": "catalog:"
+    "@fontsource-variable/geist-mono": "catalog:"
   },
   "devDependencies": {
-    "@types/react": "catalog:",
-    "@types/react-dom": "catalog:",
-    "@vitejs/plugin-react": "catalog:",
     "vite": "catalog:"
   }
 }

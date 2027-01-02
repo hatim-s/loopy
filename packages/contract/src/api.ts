@@ -7,7 +7,7 @@ import {
 } from "@loopy/core";
 import { Schema, SchemaGetter } from "effect";
 import { isIsoDateTime, isoDateTime, pageLimit, queryCounter, queryPositiveInt } from "./codec";
-import { putLoopyBodySchema } from "./compiled-loopy";
+import { putLoopyBodySchema, saveRevisionBodySchema } from "./compiled-loopy";
 import {
   eventHistoryPageSchema,
   eventHistoryQuerySchema,
@@ -35,6 +35,7 @@ import {
   daemonViewSchema,
   loopyViewSchema,
   runSnapshotViewSchema,
+  runSummaryViewSchema,
   runViewSchema,
   scheduleViewSchema,
   serverEventSchema,
@@ -60,7 +61,10 @@ const runCursorSchema = Schema.String.check(
   }),
 );
 
+const payloadQuery = struct({ payload: Schema.optional(Schema.Literals(["omit", "omit-input"])) });
+
 export const runsQuerySchema = struct({
+  ...payloadQuery.fields,
   ...runFilterFields,
   status: Schema.optional(Schema.Union([runStatusSchema, Schema.Literal("active")])),
   waiting: Schema.optional(
@@ -103,9 +107,15 @@ export function decodeRunCursor(cursor: NonNullable<RunsQuery["before"]>) {
 const logsQuerySchema = struct({
   limit: pageLimit(PAGE_LIMIT),
   after: Schema.optional(queryCounter),
+  order: Schema.optional(Schema.Literals(["asc", "desc"])),
 });
 
-const eventsQuerySchema = struct({ after: queryCounter, epoch: Schema.String });
+const eventsQuerySchema = struct({
+  after: queryCounter,
+  epoch: Schema.String,
+  runId: Schema.optional(Schema.String),
+  watch: Schema.optional(Schema.Literals(["status", "logs", "dashboard"])),
+});
 
 const startRunBodySchema = struct({
   input: jsonSchema,
@@ -138,117 +148,91 @@ export type Route = {
   readonly response: Schema.Codec<unknown, unknown>;
 };
 
+const get = {
+  method: "GET",
+  params: emptySchema,
+  query: emptySchema,
+  body: Schema.Undefined,
+} as const;
+
+const getRun = { ...get, params: runParamsSchema };
+
+const getDefinition = { ...get, params: slugParamsSchema, query: workspaceQuerySchema };
+
+const runAction = { ...getRun, method: "POST", response: runViewSchema } as const;
+
 export const routes = {
+  runSummary: {
+    ...getRun,
+    path: "/runs/:id/summary",
+    query: payloadQuery,
+    response: runSummaryViewSchema,
+  },
+  runOutput: {
+    ...getRun,
+    path: "/runs/:id/output",
+    response: struct({ output: Schema.optional(jsonSchema) }),
+  },
   runPayload: {
-    method: "GET",
+    ...getRun,
     path: "/runs/:id/payload",
-    params: runParamsSchema,
-    query: emptySchema,
-    body: Schema.Undefined,
     response: struct({ input: jsonSchema, output: Schema.optional(jsonSchema) }),
   },
   scopes: {
-    method: "GET",
+    ...getRun,
     path: "/runs/:id/scopes",
-    params: runParamsSchema,
     query: scopesQuerySchema,
-    body: Schema.Undefined,
     response: Schema.Array(scopeCountsSchema).pipe(Schema.mutable),
   },
-  overview: {
-    method: "GET",
-    path: "/overview",
-    params: emptySchema,
-    query: overviewQuerySchema,
-    body: Schema.Undefined,
-    response: overviewSchema,
-  },
+  overview: { ...get, path: "/overview", query: overviewQuerySchema, response: overviewSchema },
   executions: {
-    method: "GET",
+    ...getRun,
     path: "/runs/:id/executions",
-    params: runParamsSchema,
     query: executionQuerySchema,
-    body: Schema.Undefined,
     response: executionPageSchema,
   },
   execution: {
-    method: "GET",
+    ...getRun,
     path: "/runs/:id/execution",
-    params: runParamsSchema,
     query: executionDetailQuerySchema,
-    body: Schema.Undefined,
     response: executionDetailSchema,
   },
   scopeItems: {
-    method: "GET",
+    ...getRun,
     path: "/runs/:id/scope-items",
-    params: runParamsSchema,
     query: scopeItemsQuerySchema,
-    body: Schema.Undefined,
     response: scopeItemsPageSchema,
   },
   globalLogs: {
-    method: "GET",
+    ...get,
     path: "/logs",
-    params: emptySchema,
     query: globalLogsQuerySchema,
-    body: Schema.Undefined,
     response: globalLogsPageSchema,
   },
   log: {
-    method: "GET",
+    ...get,
     path: "/logs/:id",
     params: struct({ id: queryPositiveInt }),
-    query: emptySchema,
-    body: Schema.Undefined,
     response: logDetailSchema,
   },
   eventHistory: {
-    method: "GET",
+    ...get,
     path: "/event-history",
-    params: emptySchema,
     query: eventHistoryQuerySchema,
-    body: Schema.Undefined,
     response: eventHistoryPageSchema,
   },
   event: {
-    method: "GET",
+    ...get,
     path: "/event-history/:sequence",
     params: struct({ sequence: queryPositiveInt }),
-    query: emptySchema,
-    body: Schema.Undefined,
     response: serverEventSchema,
   },
-  source: {
-    method: "GET",
-    path: "/loopies/:slug/source",
-    params: slugParamsSchema,
-    query: workspaceQuerySchema,
-    body: Schema.Undefined,
-    response: sourceArtifactSchema,
-  },
-  runSource: {
-    method: "GET",
-    path: "/runs/:id/source",
-    params: runParamsSchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: sourceArtifactSchema,
-  },
-  secrets: {
-    method: "GET",
-    path: "/secrets",
-    params: emptySchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: Schema.Array(Schema.String).pipe(Schema.mutable),
-  },
+  source: { ...getDefinition, path: "/loopies/:slug/source", response: sourceArtifactSchema },
+  runSource: { ...getRun, path: "/runs/:id/source", response: sourceArtifactSchema },
+  secrets: { ...get, path: "/secrets", response: Schema.Array(Schema.String).pipe(Schema.mutable) },
   secretStatus: {
-    method: "GET",
+    ...get,
     path: "/secrets/status",
-    params: emptySchema,
-    query: emptySchema,
-    body: Schema.Undefined,
     response: struct({ backend: Schema.String, updatedAt: Schema.NullOr(isoDateTime) }),
   },
   putSecret: {
@@ -287,6 +271,7 @@ export const routes = {
     query: emptySchema,
     body: struct({
       binary: Schema.String,
+      includeHelp: Schema.optional(Schema.Boolean),
       path: Schema.Array(Schema.String).pipe(Schema.mutable),
       name: Schema.NullOr(Schema.String),
     }),
@@ -297,12 +282,36 @@ export const routes = {
     }),
   },
   resolveNamedHook: {
-    method: "POST",
+    ...runAction,
     path: "/runs/:id/hooks/:name",
     params: struct({ id: Schema.String, name: Schema.String }),
-    query: emptySchema,
     body: resolveHookBodySchema,
-    response: runViewSchema,
+  },
+  catalog: {
+    ...get,
+    path: "/catalog",
+    query: workspaceQuerySchema,
+    response: Schema.Array(
+      struct({
+        slug: Schema.String,
+        description: Schema.NullOr(Schema.String),
+        workspace: Schema.String,
+        scope: loopyViewSchema.fields.scope,
+      }),
+    ).pipe(Schema.mutable),
+  },
+  definition: {
+    ...getDefinition,
+    path: "/loopies/:slug/definition",
+    response: struct({ revision: Schema.String, input: graphViewSchema.fields.input }),
+  },
+  saveRevision: {
+    method: "PUT",
+    path: "/loopies/:slug/definition",
+    params: slugParamsSchema,
+    query: emptySchema,
+    body: saveRevisionBodySchema,
+    response: struct({ revision: Schema.String }),
   },
   putLoopy: {
     method: "PUT",
@@ -312,39 +321,16 @@ export const routes = {
     body: putLoopyBodySchema,
     response: graphViewSchema,
   },
-  graph: {
-    method: "GET",
-    path: "/loopies/:slug/graph",
-    params: slugParamsSchema,
-    query: workspaceQuerySchema,
-    body: Schema.Undefined,
-    response: graphRevisionViewSchema,
-  },
-  runGraph: {
-    method: "GET",
-    path: "/runs/:id/graph",
-    params: runParamsSchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: graphRevisionViewSchema,
-  },
-  scheduleOverview: {
-    method: "GET",
-    path: "/schedules/overview",
-    params: emptySchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: scheduleOverviewSchema,
-  },
+  graph: { ...getDefinition, path: "/loopies/:slug/graph", response: graphRevisionViewSchema },
+  runGraph: { ...getRun, path: "/runs/:id/graph", response: graphRevisionViewSchema },
+  scheduleOverview: { ...get, path: "/schedules/overview", response: scheduleOverviewSchema },
   schedules: {
-    method: "GET",
+    ...get,
     path: "/schedules",
-    params: emptySchema,
     query: struct({
       ...workspaceQuerySchema.fields,
       scope: Schema.optional(Schema.Literal("all")),
     }),
-    body: Schema.Undefined,
     response: Schema.Array(scheduleViewSchema).pipe(Schema.mutable),
   },
   putSchedule: {
@@ -372,35 +358,34 @@ export const routes = {
     response: struct({ deleted: Schema.Literal(true) }),
   },
   loopies: {
-    method: "GET",
+    ...get,
     path: "/loopies",
-    params: emptySchema,
-    query: workspaceQuerySchema,
-    body: Schema.Undefined,
+    query: struct({
+      ...workspaceQuerySchema.fields,
+      payload: Schema.optional(Schema.Literal("omit")),
+    }),
     response: Schema.Array(loopyViewSchema).pipe(Schema.mutable),
   },
-  runs: {
-    method: "GET",
-    path: "/runs",
-    params: emptySchema,
-    query: runsQuerySchema,
-    body: Schema.Undefined,
-    response: runPageSchema,
+  recentRuns: {
+    ...get,
+    path: "/recent-runs",
+    query: struct({ slug: runFilterFields.slug, limit: runsQuerySchema.fields.limit }),
+    response: Schema.Array(
+      struct({
+        id: Schema.String,
+        slug: Schema.String,
+        workspace: Schema.String,
+        status: runStatusSchema,
+        updatedAt: Schema.String,
+      }),
+    ).pipe(Schema.mutable),
   },
-  run: {
-    method: "GET",
-    path: "/runs/:id",
-    params: runParamsSchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: runSnapshotViewSchema,
-  },
+  runs: { ...get, path: "/runs", query: runsQuerySchema, response: runPageSchema },
+  run: { ...getRun, path: "/runs/:id", response: runSnapshotViewSchema },
   logs: {
-    method: "GET",
+    ...getRun,
     path: "/runs/:id/logs",
-    params: runParamsSchema,
     query: logsQuerySchema,
-    body: Schema.Undefined,
     response: Schema.Array(logRecordSchema).pipe(Schema.mutable),
   },
   startRun: {
@@ -411,60 +396,16 @@ export const routes = {
     body: startRunBodySchema,
     response: runViewSchema,
   },
-  pauseRun: {
-    method: "POST",
-    path: "/runs/:id/pause",
-    params: runParamsSchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: runViewSchema,
-  },
-  resumeRun: {
-    method: "POST",
-    path: "/runs/:id/resume",
-    params: runParamsSchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: runViewSchema,
-  },
-  cancelRun: {
-    method: "POST",
-    path: "/runs/:id/cancel",
-    params: runParamsSchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: runViewSchema,
-  },
+  pauseRun: { ...runAction, path: "/runs/:id/pause" },
+  resumeRun: { ...runAction, path: "/runs/:id/resume" },
+  cancelRun: { ...runAction, path: "/runs/:id/cancel" },
   resolveHook: {
-    method: "POST",
+    ...runAction,
     path: "/hooks/:token",
     params: struct({ token: Schema.String }),
-    query: emptySchema,
     body: resolveHookBodySchema,
-    response: runViewSchema,
   },
-  daemon: {
-    method: "GET",
-    path: "/daemon",
-    params: emptySchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: daemonViewSchema,
-  },
-  events: {
-    method: "GET",
-    path: "/events",
-    params: emptySchema,
-    query: eventsQuerySchema,
-    body: Schema.Undefined,
-    response: serverEventSchema,
-  },
-  cursor: {
-    method: "GET",
-    path: "/cursor",
-    params: emptySchema,
-    query: emptySchema,
-    body: Schema.Undefined,
-    response: cursorViewSchema,
-  },
+  daemon: { ...get, path: "/daemon", response: daemonViewSchema },
+  events: { ...get, path: "/events", query: eventsQuerySchema, response: serverEventSchema },
+  cursor: { ...get, path: "/cursor", response: cursorViewSchema },
 } as const satisfies Record<string, Route>;

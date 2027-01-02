@@ -1,17 +1,38 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { hasBubblewrap, run, workspace } from "./fixtures/local-command";
 import { onCleanup } from "./fixtures/test-scope";
 
+function sandboxWorkspace() {
+  if (!hasBubblewrap) {
+    return workspace();
+  }
+
+  // Bubblewrap hides /tmp. This workspace must remain writable even when TMPDIR points elsewhere.
+  const cwd = mkdtempSync("/tmp/loopy-process-");
+  onCleanup(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, ".loopy/loopies"), { recursive: true });
+
+  return cwd;
+}
+
 describe("sandbox profiles", () => {
-  test.skipIf(process.platform !== "darwin")(
+  test.skipIf(process.platform !== "darwin" && !hasBubblewrap)(
     "sandbox confines writes and rejects escaped directories",
     async () => {
-      const cwd = workspace();
-      const outside = workspace();
+      const cwd = sandboxWorkspace();
+      const outside = sandboxWorkspace();
 
       const direct = await Effect.runPromise(
         run(
@@ -27,7 +48,7 @@ describe("sandbox profiles", () => {
         ),
       );
 
-      expect(direct.exitCode).toBe(0);
+      expect(direct.exitCode, direct.stderr).toBe(0);
       expect(readFileSync(join(cwd, "inside"), "utf8")).toBe("ok");
 
       const denied = await Effect.runPromise(
@@ -74,40 +95,32 @@ describe("sandbox profiles", () => {
     },
   );
 
-  test.skipIf(process.platform !== "darwin")("sandbox denies network access", async () => {
-    const cwd = workspace();
-    const server = Bun.serve({ port: 0, fetch: () => new Response("reachable") });
+  test.skipIf(process.platform !== "darwin" && !hasBubblewrap)(
+    "sandbox denies network access",
+    async () => {
+      const cwd = sandboxWorkspace();
+      const server = Bun.serve({ port: 0, fetch: () => new Response("reachable") });
 
-    try {
-      const command = {
-        program: process.execPath,
-        args: ["-e", `console.log(await (await fetch('http://127.0.0.1:${server.port}')).text())`],
-        timeoutMs: 5_000,
-      };
+      try {
+        const command = {
+          program: process.execPath,
+          args: [
+            "-e",
+            `console.log(await (await fetch('http://127.0.0.1:${server.port}')).text())`,
+          ],
+          timeoutMs: 5_000,
+        };
 
-      expect(
-        (
-          await Effect.runPromise(
-            run(command, {
-              workspace: cwd,
-              mode: "full",
-            }),
-          )
-        ).stdout,
-      ).toContain("reachable");
+        const allowed = await Effect.runPromise(run(command, { workspace: cwd, mode: "full" }));
+        const denied = await Effect.runPromise(run(command, { workspace: cwd, mode: "sandbox" }));
 
-      const denied = await Effect.runPromise(
-        run(command, {
-          workspace: cwd,
-          mode: "sandbox",
-        }),
-      );
-
-      expect(denied.exitCode).not.toBe(0);
-    } finally {
-      server.stop(true);
-    }
-  });
+        expect(allowed.stdout).toContain("reachable");
+        expect(denied.exitCode).not.toBe(0);
+      } finally {
+        await server.stop(true);
+      }
+    },
+  );
 
   test.skipIf(process.platform !== "darwin")(
     "sandbox denies reads from a protected fixture home",
@@ -125,107 +138,16 @@ describe("sandbox profiles", () => {
         ],
       };
 
-      expect(
-        (
-          await Effect.runPromise(
-            run(command, {
-              workspace: cwd,
-              mode: "full",
-            }),
-          )
-        ).stdout,
-      ).toContain("read");
+      const allowed = await Effect.runPromise(run(command, { workspace: cwd, mode: "full" }));
 
       const denied = await Effect.runPromise(
-        run(command, {
-          workspace: cwd,
-          mode: "sandbox",
-          protectedHome,
-        }),
+        run(command, { workspace: cwd, mode: "sandbox", protectedHome }),
       );
 
+      expect(allowed.stdout).toContain("read");
       expect(denied.exitCode).not.toBe(0);
     },
   );
-
-  test.skipIf(!hasBubblewrap)("Linux sandbox keeps a /tmp workspace writable", async () => {
-    // A literal /tmp, because this case proves bubblewrap keeps a /tmp workspace writable.
-    const cwd = mkdtempSync("/tmp/loopy-process-");
-    const outside = mkdtempSync("/tmp/loopy-process-");
-
-    onCleanup(() => {
-      rmSync(cwd, { recursive: true, force: true });
-      rmSync(outside, { recursive: true, force: true });
-    });
-
-    const inside = await Effect.runPromise(
-      run(
-        {
-          program: process.execPath,
-          args: ["-e", "require('node:fs').writeFileSync('inside', process.env.LOOPY_TEST_VALUE)"],
-          env: { LOOPY_TEST_VALUE: "ok" },
-        },
-        { workspace: cwd, mode: "sandbox" },
-      ),
-    );
-
-    if (inside.exitCode !== 0) {
-      throw new Error(
-        `Linux sandbox exited ${inside.exitCode}: stdout=${JSON.stringify(inside.stdout)} stderr=${JSON.stringify(inside.stderr)}`,
-      );
-    }
-
-    expect(readFileSync(join(cwd, "inside"), "utf8")).toBe("ok");
-
-    const denied = await Effect.runPromise(
-      run(
-        {
-          program: process.execPath,
-          args: [
-            "-e",
-            "require('node:fs').writeFileSync(process.argv[1], 'no')",
-            join(outside, "escape"),
-          ],
-        },
-        { workspace: cwd, mode: "sandbox" },
-      ),
-    );
-
-    expect(denied.exitCode).not.toBe(0);
-    expect(existsSync(join(outside, "escape"))).toBe(false);
-
-    const server = Bun.serve({ port: 0, fetch: () => new Response("reachable") });
-
-    try {
-      const network = {
-        program: process.execPath,
-        args: ["-e", `console.log(await (await fetch('http://127.0.0.1:${server.port}')).text())`],
-      };
-
-      expect(
-        (
-          await Effect.runPromise(
-            run(network, {
-              workspace: cwd,
-              mode: "full",
-            }),
-          )
-        ).stdout,
-      ).toContain("reachable");
-      expect(
-        (
-          await Effect.runPromise(
-            run(network, {
-              workspace: cwd,
-              mode: "sandbox",
-            }),
-          )
-        ).exitCode,
-      ).not.toBe(0);
-    } finally {
-      server.stop(true);
-    }
-  });
 
   test.skipIf(!hasBubblewrap || !existsSync("/usr/bin/cc"))(
     "Linux sandbox does not load command libraries in the launcher",

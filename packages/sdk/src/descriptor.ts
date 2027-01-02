@@ -130,24 +130,43 @@ export type RawInput<D extends CommandDeclaration> = Operands<D> & {
   flags?: Flags<D>;
 };
 
-export function platformVariant(
-  descriptor: CommandDeclaration,
-  platform: (typeof COMMAND_PLATFORMS)[number],
-): CommandDefinition {
-  const variant = descriptor.variants?.[platform];
+type PlatformVariant = CommandDefinition & { platform: (typeof COMMAND_PLATFORMS)[number] };
 
-  return { ...descriptor, ...variant, flags: { ...descriptor.flags, ...variant?.flags } };
+export function platformVariants(descriptor: CommandDeclaration): PlatformVariant[] {
+  if (!descriptor.variants) {
+    return [];
+  }
+
+  return COMMAND_PLATFORMS.flatMap((platform) => {
+    const variant = descriptor.variants?.[platform];
+
+    if (variant === undefined) {
+      return [];
+    }
+
+    const flags = { ...descriptor.flags, ...variant?.flags };
+
+    return [{ ...descriptor, ...variant, flags, platform }];
+  });
 }
 
-export function parsedFlags<Value>(
+export function parsedPreset<Value>(
   descriptor: CommandDefinition,
   input: { flags?: Readonly<Record<string, Value>> },
 ) {
-  const flags = descriptor.flags ?? {};
-  const preset = descriptor.preset?.flags ?? {};
-  const protectedOptions = new Set(Object.keys(preset).map((name) => optionIdentity(flags[name])));
+  const preset = descriptor.preset?.flags;
 
-  for (const name of Object.keys(input.flags ?? {})) {
+  if (!input.flags || (!preset && !descriptor.exclude)) {
+    return preset;
+  }
+
+  const flags = descriptor.flags ?? {};
+
+  const protectedOptions = new Set(
+    Object.keys(preset ?? {}).map((name) => optionIdentity(flags[name])),
+  );
+
+  for (const name of Object.keys(input.flags)) {
     if (descriptor.exclude?.includes(name) || protectedOptions.has(optionIdentity(flags[name]))) {
       throw new Error(
         `Flag '${name}' changes the parsed output format. Use .raw() to supply this flag.`,
@@ -155,7 +174,7 @@ export function parsedFlags<Value>(
     }
   }
 
-  return { ...input.flags, ...preset };
+  return preset;
 }
 
 function optionIdentity(flag: CommandFlag | undefined): string {
@@ -163,10 +182,7 @@ function optionIdentity(flag: CommandFlag | undefined): string {
 }
 
 export function validateCommandDeclaration(descriptor: CommandDeclaration): void {
-  for (const definition of [
-    descriptor,
-    ...COMMAND_PLATFORMS.map((platform) => platformVariant(descriptor, platform)),
-  ]) {
+  for (const definition of [descriptor, ...platformVariants(descriptor)]) {
     const seen = new Map<string, string>();
 
     for (const [name, flag] of Object.entries(definition.flags ?? {})) {

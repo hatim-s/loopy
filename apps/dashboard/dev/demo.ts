@@ -9,7 +9,7 @@ import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { decodeBoundary, type Json, routes, runViewSchema } from "@loopy/contract";
+import { decodeBoundary, type Json, routes } from "@loopy/contract";
 import { Schema } from "effect";
 
 // The same entry as the root `loopy` script.
@@ -37,10 +37,11 @@ const env = {
 const globals = ["--no-env-file", cli, "--home", home, "--cwd", workspace];
 
 async function loopy(...args: string[]): Promise<string> {
-  const child = Bun.spawn([process.execPath, ...globals, ...args], {
+  const child = Bun.spawn([process.execPath, ...globals, "--require-daemon", ...args], {
     cwd: workspace,
     env,
     stdin: "ignore",
+    timeout: args.includes("--wait") ? 60_000 : undefined,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -62,24 +63,20 @@ const daemonFile = Schema.Struct({ port: Schema.Number, token: Schema.String });
 
 const runView = decodeBoundary(routes.startRun.response);
 
-const runList = decodeBoundary(Schema.Array(runViewSchema));
+const pending = new Set<string>();
 
-async function start(slug: string, input: Json): Promise<string> {
-  return runView(JSON.parse(await loopy("run", slug, "--input-json", JSON.stringify(input)))).id;
-}
+async function start(slug: string, input: Json, wait = false) {
+  const { id } = runView(
+    JSON.parse(await loopy("run", slug, "--input-json", JSON.stringify(input))),
+  );
 
-async function settled(slug: string, id: string): Promise<void> {
-  for (let tries = 0; tries < 300; tries++) {
-    const run = runList(JSON.parse(await loopy("runs", slug))).find((item) => item.id === id);
+  pending.add(id);
 
-    if (run?.status === "succeeded" || run?.status === "failed") {
-      return;
-    }
-
-    await Bun.sleep(200);
+  if (wait) {
+    // Inspect follows this run's status and treats the demo's intentional failure as data.
+    await loopy("inspect", id, "--wait", "--result");
+    pending.delete(id);
   }
-
-  throw new Error(`Run ${id} did not settle. Inspect ${join(root, "daemon.log")}.`);
 }
 
 function source(file: string, text: string): string {
@@ -174,12 +171,15 @@ const logFd = openSync(logPath, "a");
 
 const daemon = Bun.spawn(
   [process.execPath, ...globals, "daemon", "run", "--port", values.port, "--concurrency", "6"],
-  { cwd: workspace, env, stdin: "ignore", stdout: logFd, stderr: logFd },
+  // Keep the daemon alive on Ctrl-C until its workers have stopped.
+  { cwd: workspace, env, detached: true, stdin: "ignore", stdout: logFd, stderr: logFd },
 );
 
 closeSync(logFd);
 
 async function stop(): Promise<void> {
+  // Detached workers can otherwise recreate the deleted home to write their receipts.
+  await Promise.allSettled(Array.from(pending, (id) => loopy("cancel", id, "--wait")));
   daemon.kill();
   await daemon.exited;
   rmSync(root, { recursive: true, force: true });
@@ -221,13 +221,13 @@ try {
   }
 
   // The first triage run pins revision 1; saving again makes the next run use revision 2.
-  await settled("triage-inbox", await start("triage-inbox", { mailbox: "support@acme.dev" }));
+  await start("triage-inbox", { mailbox: "support@acme.dev" }, true);
   writeFileSync(files.triage, triage(2));
   await loopy("save", files.triage);
   await start("triage-inbox", { mailbox: "support@acme.dev" });
   await start("review-changes", { packages: ["core", "runtime", "sdk", "cli", "dashboard"] });
   await start("release", { version: "1.4.0" });
-  await settled("flaky-check", await start("flaky-check", {}));
+  await start("flaky-check", {}, true);
   await loopy("schedule", "daily-digest", "--cron", "*/5 * * * *", "--tz", "UTC");
 
   const fragment = `#token=${address.token}`;

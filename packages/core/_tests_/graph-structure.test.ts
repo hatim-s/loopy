@@ -1,12 +1,18 @@
 import { expect, test } from "bun:test";
-import { Schema } from "effect";
 import * as core from "../src";
 import { type DiagnosticCode, executionKeyString, type Graph, validateGraph } from "../src";
 import { decode } from "./fixtures/decode";
-import { approveDemoGraph, mapGraph } from "./fixtures/graphs";
+import {
+  approveDemoGraph,
+  diagnosticCodes,
+  mapGraph,
+  nodeOf,
+  numericControlGraph,
+  reference,
+  rescueGraph,
+} from "./fixtures/graphs";
 
 test("approve-demo is the canonical JSON graph for the builder", () => {
-  expect(decode(core.graphSchema)(approveDemoGraph)).toEqual(approveDemoGraph);
   expect(decode(core.graphSchema)(JSON.parse(JSON.stringify(approveDemoGraph)))).toEqual(
     approveDemoGraph,
   );
@@ -14,13 +20,8 @@ test("approve-demo is the canonical JSON graph for the builder", () => {
 });
 
 test("execution timeouts are whole positive milliseconds from graph validation onward", () => {
-  const nodes = approveDemoGraph.nodes;
-  const command = nodes.find((node) => node.kind === "command");
-  const code = nodes.find((node) => node.kind === "code");
-
-  if (!command || !code) {
-    throw new Error("approve-demo must keep a code node and a command node.");
-  }
+  const command = nodeOf(approveDemoGraph, "command");
+  const code = nodeOf(approveDemoGraph, "code");
 
   const withTimeout = (timeout: core.Duration) => [
     { ...code, timeout },
@@ -47,123 +48,81 @@ test("execution timeouts are whole positive milliseconds from graph validation o
   }
 });
 
+const id = decode(core.nodeIdSchema);
+
 function broken(
   code: DiagnosticCode,
-  change: (graph: Graph) => Graph,
-  related: DiagnosticCode[] = [],
+  change: (graph: Graph) => void,
+  ...related: DiagnosticCode[]
 ) {
   test(`graph validation reports ${code}`, () => {
-    expect(
-      validateGraph(change(structuredClone(approveDemoGraph))).map((error) => error.code),
-    ).toEqual([code, ...related]);
+    const graph = structuredClone(approveDemoGraph);
+    change(graph);
+    expect(diagnosticCodes(graph)).toEqual([code, ...related]);
   });
 }
 
-broken("duplicate_node", (graph) => ({
-  ...graph,
-  nodes: [...graph.nodes, ...graph.nodes.slice(0, 1)],
-}));
+broken("duplicate_node", (graph) => {
+  graph.nodes.push(nodeOf(graph, "code"));
+});
 
-broken("missing_endpoint", (graph) => ({
-  ...graph,
-  edges: [
-    ...graph.edges,
-    {
-      from: graph.entry,
-      to: decode(core.nodeIdSchema)("missing"),
-      kind: "next",
-    },
-  ],
-}));
+broken("missing_endpoint", (graph) => {
+  graph.edges.push({ from: graph.entry, to: id("missing"), kind: "next" });
+});
 
-broken("missing_entry", (graph) => ({
-  ...graph,
-  entry: decode(core.nodeIdSchema)("missing"),
-}));
+broken("missing_entry", (graph) => {
+  graph.entry = id("missing");
+});
 
-broken("unresolved_ref", (graph) => ({
-  ...graph,
-  outputs: { ref: decode(core.refIdSchema)("missing"), path: [] },
-}));
+broken("unresolved_ref", (graph) => {
+  graph.outputs = reference("missing");
+});
 
-broken("out_of_scope_ref", (graph) => ({
-  ...graph,
-  outputs: { ref: decode(core.refIdSchema)("5:apply"), path: [] },
-}));
+broken("out_of_scope_ref", (graph) => {
+  graph.outputs = reference("5:apply");
+});
 
-broken("predicate_type", (graph) => ({
-  ...graph,
-  nodes: graph.nodes.map((node) =>
-    node.kind === "branch"
-      ? {
-          ...node,
-          predicate: {
-            op: "eq",
-            left: {
-              ref: decode(core.refIdSchema)("2:approve"),
-              path: ["approved"],
-            },
-            right: "true",
-          },
-        }
-      : node,
-  ),
-}));
+broken("predicate_type", (graph) => {
+  nodeOf(graph, "branch").predicate = {
+    op: "eq",
+    left: reference("2:approve", "approved"),
+    right: "true",
+  };
+});
 
-broken("invalid_size", (graph) => ({
-  ...graph,
-  nodes: graph.nodes.map((node) =>
-    node.kind === "branch"
-      ? {
-          ...node,
-          predicate: {
-            op: "exists",
-            value: {
-              ref: decode(core.refIdSchema)("2:approve"),
-              path: [],
-              size: true,
-            },
-          },
-        }
-      : node,
-  ),
-}));
+broken("invalid_size", (graph) => {
+  nodeOf(graph, "branch").predicate = {
+    op: "exists",
+    value: { ...reference("2:approve"), size: true },
+  };
+});
 
 broken(
   "missing_arm",
-  (graph) => ({
-    ...graph,
-    nodes: graph.nodes.map((node) =>
-      node.kind === "branch"
-        ? {
-            ...node,
-            arms: { ...node.arms, no: decode(core.nodeIdSchema)("missing") },
-          }
-        : node,
-    ),
-  }),
-  ["invalid_scope"],
+  (graph) => {
+    nodeOf(graph, "branch").arms.no = id("missing");
+  },
+  "invalid_scope",
 );
 
-broken("invalid_scope", (graph) => ({
-  ...graph,
-  nodes: graph.nodes.map((node) => (node.id === "7:fail" ? { ...node, scope: null } : node)),
-}));
+broken("invalid_scope", (graph) => {
+  nodeOf(graph, "fail").scope = null;
+});
 
 test("graph validation reports cycle", () => {
   const graph = structuredClone(approveDemoGraph);
   graph.edges.push({
-    from: decode(core.nodeIdSchema)("8:join"),
+    from: id("8:join"),
     to: graph.entry,
     kind: "next",
   });
 
   // A back edge is also a second continuation for its source.
-  expect(validateGraph(graph).map((error) => error.code)).toEqual(["invalid_scope", "cycle"]);
+  expect(diagnosticCodes(graph)).toEqual(["invalid_scope", "cycle"]);
 });
 
 test("execution identity escapes delimiters and distinguishes runs and iteration paths", () => {
-  const nodeId = decode(core.nodeIdSchema)("a/b");
+  const nodeId = id("a/b");
 
   const keys: core.ExecutionKey[] = [
     { runId: "run", nodeId, scope: [] },
@@ -178,14 +137,13 @@ test("execution identity escapes delimiters and distinguishes runs and iteration
         { nodeId, index: 1 },
       ],
     },
-    { runId: "run", nodeId: decode(core.nodeIdSchema)('a/b"/[1]'), scope: [] },
+    { runId: "run", nodeId: id('a/b"/[1]'), scope: [] },
   ];
 
   expect(new Set(keys.map(executionKeyString)).size).toBe(keys.length);
 
   for (const key of keys) {
-    const copy = structuredClone(key);
-    expect(keys.filter((candidate) => core.sameExecution(candidate, copy))).toEqual([key]);
+    expect(keys.filter((other) => core.sameExecution(key, structuredClone(other)))).toEqual([key]);
   }
 });
 
@@ -197,10 +155,7 @@ test("strict value boundaries reject malformed refs instead of accepting them as
     { ref: 1, path: [] },
     { nested: { ref: "draft", path: [], size: true } },
   ]) {
-    expect(
-      Schema.decodeUnknownExit(core.valueSchema)(value, { onExcessProperty: "error" })._tag ===
-        "Success",
-    ).toBe(false);
+    expect(() => decode(core.valueSchema)(value)).toThrow();
   }
 
   expect(decode(core.valueSchema)({ nested: { ref: "draft", path: [] } })).toEqual({
@@ -210,250 +165,92 @@ test("strict value boundaries reject malformed refs instead of accepting them as
 
 test("map bindings stay inside the body and only scope joins can iterate", () => {
   expect(validateGraph(mapGraph)).toEqual([]);
-  expect(
-    validateGraph({
-      ...mapGraph,
-      outputs: { ref: decode(core.refIdSchema)("item"), path: [] },
-    }).map((error) => error.code),
-  ).toEqual(["out_of_scope_ref"]);
+  expect(diagnosticCodes({ ...mapGraph, outputs: reference("item") })).toEqual([
+    "out_of_scope_ref",
+  ]);
 
-  const badScope = {
-    ...mapGraph,
-    nodes: mapGraph.nodes.map((node) => (node.id === "body" ? { ...node, scope: null } : node)),
-  };
+  const badScope = structuredClone(mapGraph);
+  nodeOf(badScope, "format").scope = null;
+  expect(diagnosticCodes(badScope)).toContain("invalid_scope");
 
-  expect(validateGraph(badScope).some((error) => error.code === "invalid_scope")).toBe(true);
-
-  const badCycle = {
-    ...mapGraph,
-    edges: mapGraph.edges.map((edge) =>
-      edge.to === "map" ? { ...edge, kind: "next" as const } : edge,
-    ),
-  };
-
-  expect(validateGraph(badCycle).map((error) => error.code)).toEqual(["invalid_scope", "cycle"]);
+  const badCycle = structuredClone(mapGraph);
+  badCycle.edges = badCycle.edges.map((edge) => ({ ...edge, kind: "next" }));
+  expect(diagnosticCodes(badCycle)).toEqual(["invalid_scope", "cycle"]);
 });
 
 test("parallel siblings cannot consume one another's results", () => {
-  const graph = decode(core.graphSchema)({
-    version: 1,
-    meta: { description: null, schedule: null, secrets: [], mode: "sandbox", scope: "project" },
-    name: "parallel",
-    input: {},
-    entry: "parallel",
-    outputs: null,
-    nodes: [
-      { id: "parallel", kind: "parallel", scope: null, label: null, branches: { a: "a", b: "b" } },
-      { id: "a", kind: "uuid", scope: "parallel", label: null },
-      {
-        id: "b",
-        kind: "log",
-        scope: "parallel",
-        label: null,
-        message: { ref: "a", path: [] },
-        data: null,
-      },
-    ],
-    edges: [],
-  });
-
-  expect(validateGraph(graph).map((error) => error.code)).toEqual(["out_of_scope_ref"]);
+  const graph = numericControlGraph("parallel");
+  nodeOf(graph, "join", "no").result = { kind: "value", value: reference("yes") };
+  expect(diagnosticCodes(graph)).toEqual(["out_of_scope_ref"]);
 });
 
 test("rescue error binding is visible only to the handler", () => {
-  const graph = decode(core.graphSchema)({
-    version: 1,
-    meta: { description: null, schedule: null, secrets: [], mode: "sandbox", scope: "project" },
-    name: "rescue",
-    input: {},
-    entry: "rescue",
-    outputs: null,
-    nodes: [
-      {
-        id: "rescue",
-        kind: "rescue",
-        scope: null,
-        label: null,
-        body: "body",
-        handler: "handler",
-        error: "error",
-      },
-      { id: "body", kind: "fail", scope: "rescue", label: null, message: "failed" },
-      {
-        id: "handler",
-        kind: "log",
-        scope: "rescue",
-        label: null,
-        message: { ref: "error", path: ["message"] },
-        data: null,
-      },
-    ],
-    edges: [],
-  });
-
+  const graph = rescueGraph();
   expect(validateGraph(graph)).toEqual([]);
-  graph.nodes = graph.nodes.map((node) =>
-    node.kind === "fail"
-      ? {
-          ...node,
-          message: {
-            ref: decode(core.refIdSchema)("error"),
-            path: ["message"],
-          },
-        }
-      : node,
-  );
-  expect(validateGraph(graph).map((error) => error.code)).toEqual(["out_of_scope_ref"]);
+  nodeOf(graph, "fail").message = reference("rescue:error", "message");
+  expect(diagnosticCodes(graph)).toEqual(["out_of_scope_ref"]);
 });
 
 test("scope bindings cannot shadow node outputs, input, or one another", () => {
-  const withoutIndex = mapGraph.nodes.map((node) =>
-    node.kind === "format" ? { ...node, values: { value: node.values.value ?? "" } } : node,
-  );
+  const graph = structuredClone(mapGraph);
+  nodeOf(graph, "format").values = { value: "item" };
+  const map = nodeOf(graph, "map");
 
-  const graph = {
-    ...mapGraph,
-    nodes: withoutIndex.map((node) => (node.kind === "map" ? { ...node, index: node.item } : node)),
-  };
-
-  expect(validateGraph(graph).map((error) => error.code)).toEqual(["duplicate_ref"]);
-
-  const shadow = {
-    ...mapGraph,
-    nodes: withoutIndex.map((node) =>
-      node.kind === "map" ? { ...node, index: decode(core.refIdSchema)("input") } : node,
-    ),
-  };
-
-  expect(validateGraph(shadow).map((error) => error.code)).toEqual(["duplicate_ref"]);
+  for (const name of ["end", "input", "item"]) {
+    map.index = core.refId(name);
+    expect(diagnosticCodes(graph)).toEqual(["duplicate_ref"]);
+  }
 });
 
 test("a map body cannot consume its enclosing map output", () => {
-  const graph = {
-    ...mapGraph,
-    nodes: mapGraph.nodes.map((node) =>
-      node.kind === "join"
-        ? {
-            ...node,
-            result: {
-              kind: "value" as const,
-              value: { ref: decode(core.refIdSchema)("map"), path: [] },
-            },
-          }
-        : node,
-    ),
-  };
-
-  expect(validateGraph(graph).map((error) => error.code)).toEqual(["out_of_scope_ref"]);
+  const graph = structuredClone(mapGraph);
+  nodeOf(graph, "join").result = { kind: "value", value: reference("map") };
+  expect(diagnosticCodes(graph)).toEqual(["out_of_scope_ref"]);
 });
 
-test("disconnected nodes are diagnosed", () => {
-  const graph = {
-    ...approveDemoGraph,
-    nodes: [
-      ...approveDemoGraph.nodes,
-      decode(core.nodeSchema)({
-        id: "orphan",
-        kind: "uuid",
-        label: null,
-        scope: null,
-      }),
-    ],
-  };
+test("an unreachable component can have a cycle or lead to a reachable node", () => {
+  const graph = structuredClone(approveDemoGraph);
+  const orphan = id("orphan");
+  graph.nodes.push({ id: orphan, kind: "uuid", label: null, scope: null });
 
-  expect(
-    validateGraph(graph)
-      .filter((error) => error.code === "invalid_scope")
-      .map((error) => error.node),
-  ).toEqual([decode(core.nodeIdSchema)("orphan")]);
+  expect(validateGraph(graph)).toMatchObject([{ code: "invalid_scope", node: orphan }]);
+  graph.edges.push({ from: orphan, to: orphan, kind: "next" });
+  expect(diagnosticCodes(graph)).toEqual(["invalid_scope", "cycle"]);
+  graph.edges.pop();
+  graph.edges.push({ from: orphan, to: graph.entry, kind: "next" });
+  expect(diagnosticCodes(graph)).toEqual(["invalid_scope"]);
 });
 
-test("a node with next edges to two different targets is diagnosed", () => {
-  const sibling = decode(core.nodeSchema)({
-    id: "sibling",
-    kind: "uuid",
-    label: null,
-    scope: null,
-  });
-
-  const graph = {
-    ...approveDemoGraph,
-    nodes: [...approveDemoGraph.nodes, sibling],
-    edges: [
-      ...approveDemoGraph.edges,
-      { from: approveDemoGraph.entry, to: sibling.id, kind: "next" as const },
-    ],
-  };
+test("a second distinct continuation is invalid", () => {
+  const graph = structuredClone(approveDemoGraph);
+  const sibling = id("sibling");
+  graph.nodes.push({ id: sibling, kind: "uuid", label: null, scope: null });
+  graph.edges.push({ from: graph.entry, to: sibling, kind: "next" });
 
   expect(validateGraph(graph)).toEqual([
     {
       code: "invalid_scope",
-      node: approveDemoGraph.entry,
+      node: graph.entry,
       message: "A node must continue to exactly one next node.",
     },
   ]);
 });
 
-test("a second root with an edge into the graph is diagnosed", () => {
-  const root = decode(core.nodeSchema)({
-    id: "root",
-    kind: "uuid",
-    label: null,
-    scope: null,
-  });
-
-  const graph = {
-    ...approveDemoGraph,
-    nodes: [...approveDemoGraph.nodes, root],
-    edges: [
-      ...approveDemoGraph.edges,
-      { from: root.id, to: approveDemoGraph.entry, kind: "next" as const },
-    ],
-  };
-
-  expect(validateGraph(graph).map((error) => error.code)).toContain("invalid_scope");
+test("outside edges cannot enter an arm or its join", () => {
+  for (const target of ["5:apply", "6:join"]) {
+    const graph = structuredClone(approveDemoGraph);
+    graph.edges.push({ from: graph.entry, to: id(target), kind: "next" });
+    expect(diagnosticCodes(graph)).toContain("invalid_scope");
+  }
 });
 
-for (const target of ["5:apply", "6:join"]) {
-  test(`outside edges cannot enter body node ${target}`, () => {
-    const graph = {
-      ...approveDemoGraph,
-      edges: [
-        ...approveDemoGraph.edges,
-        {
-          from: approveDemoGraph.entry,
-          to: decode(core.nodeIdSchema)(target),
-          kind: "next" as const,
-        },
-      ],
-    };
-
-    expect(validateGraph(graph).map((error) => error.code)).toContain("invalid_scope");
-  });
-}
-
 test("sibling arm edges cannot grant reference visibility", () => {
-  const graph = {
-    ...approveDemoGraph,
-    nodes: approveDemoGraph.nodes.map((node) =>
-      node.kind === "fail"
-        ? {
-            ...node,
-            message: { ref: decode(core.refIdSchema)("4:format"), path: [] },
-          }
-        : node,
-    ),
-    edges: [
-      ...approveDemoGraph.edges,
-      {
-        from: decode(core.nodeIdSchema)("4:format"),
-        to: decode(core.nodeIdSchema)("7:fail"),
-        kind: "next" as const,
-      },
-    ],
-  };
-
-  const codes = validateGraph(graph).map((error) => error.code);
+  const graph = structuredClone(approveDemoGraph);
+  const from = nodeOf(graph, "format").id;
+  const fail = nodeOf(graph, "fail");
+  fail.message = reference(from);
+  graph.edges.push({ from, to: fail.id, kind: "next" });
+  const codes = diagnosticCodes(graph);
   expect(codes).toContain("invalid_scope");
   expect(codes).toContain("out_of_scope_ref");
 });

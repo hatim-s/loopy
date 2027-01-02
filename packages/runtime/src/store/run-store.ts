@@ -8,12 +8,12 @@ import {
   type RunPageQuery,
   type ScopeItemsQuery,
 } from "@loopy/contract";
+import type { EventListener, EventsQuery } from "@loopy/contract/server";
 import {
   type ExecutionKey,
   executionKeyString,
-  type Json,
+  type NamedHookSignal,
   type RunRecord,
-  type RuntimeEvent,
   type Store,
 } from "@loopy/core";
 import { Clock, Effect } from "effect";
@@ -21,62 +21,18 @@ import { appendAttemptLogs, applyBatch } from "./apply";
 import type { SqlContext, SqlWrite } from "./context";
 import type { SqlDriver } from "./driver";
 import { EventListeners } from "./event-outbox";
-import {
-  pruneEvents,
-  readEpoch,
-  readEvent,
-  readEventCursor,
-  readEvents,
-  readOldestEventSequence,
-  readTransactionEvents,
-} from "./events";
+import * as events from "./events";
 import { readLog, readLogs } from "./logs";
 import { readNode, readNodes } from "./nodes";
 import { ownedStorageOperation, storageOperation } from "./operation";
 import type { SqlStoreOptions } from "./owner-policy";
 import { readEventPage, readLogPage } from "./query/feeds";
-import {
-  readDashboardSnapshot,
-  readExecution,
-  readNodePage,
-  readScopeCounts,
-  readScopeItems,
-} from "./query/nodes";
-import {
-  queryRuns,
-  readOverview,
-  readPendingHooks,
-  readRunCountsByDefinition,
-  readRunReference,
-} from "./query/runs";
+import * as nodeQueries from "./query/nodes";
+import * as runQueries from "./query/runs";
 import { acquireRateLimit } from "./rate-limits";
-import { rowToRun } from "./rows";
 import { pauseRun, recoverPauses, requestCancel, stalePauses } from "./run-pauses";
-import {
-  claimRun,
-  heartbeatRun,
-  insertRun,
-  isStaleRun,
-  readDueRuns,
-  readNextWakeAt,
-  readRun,
-  readRunningCount,
-  releaseRun,
-  wakeRun,
-} from "./runs";
-import {
-  deleteSchedule,
-  failSchedule,
-  fireSchedule,
-  putSchedule,
-  readDueSchedules,
-  readNextScheduleAt,
-  readScheduleFailures,
-  readScheduleOverview,
-  readSchedules,
-  setScheduleEnabled,
-  skipSchedule,
-} from "./schedules";
+import * as runs from "./runs";
+import * as schedules from "./schedules";
 import { initializeSchema } from "./schema/fresh";
 import { utc } from "./timestamps";
 import { readWaits, resolveWait } from "./waits";
@@ -134,8 +90,12 @@ export class SqlRunStore implements Store, DashboardReader {
     );
   }
 
-  subscribe(listener: (events: RuntimeEvent[]) => void, scope?: "control"): () => void {
-    return this.listeners.subscribe(listener, scope);
+  subscribe(listener: EventListener, query?: EventsQuery): () => void {
+    return this.listeners.subscribe(listener, query);
+  }
+
+  subscribeWake(runId: string | null, wake: () => void) {
+    return this.listeners.subscribeWake(runId, wake);
   }
 
   close() {
@@ -143,27 +103,31 @@ export class SqlRunStore implements Store, DashboardReader {
   }
 
   oldestEventSequence() {
-    return this.query("oldestEventSequence", readOldestEventSequence);
+    return this.query("oldestEventSequence", events.readOldestEventSequence);
   }
 
   events(after: number, limit: number) {
-    return this.query("events", (ctx) => readEvents(ctx, after, limit));
+    return this.query("events", (ctx) => events.readEvents(ctx, after, limit));
   }
 
   transactionEvents(txn: string, after: number) {
-    return this.query("transactionEvents", (ctx) => readTransactionEvents(ctx, txn, after));
+    return this.query("transactionEvents", (ctx) => events.readTransactionEvents(ctx, txn, after));
+  }
+
+  eventBatch(query: EventsQuery) {
+    return this.snapshot("eventBatch", (ctx) => events.readEventBatch(ctx, query));
   }
 
   epoch() {
-    return this.query("epoch", readEpoch);
+    return this.query("epoch", (ctx) => events.readEventCursor(ctx).epoch);
   }
 
   eventCursor() {
-    return this.snapshot("eventCursor", readEventCursor);
+    return this.query("eventCursor", events.readEventCursor);
   }
 
   pruneEvents(now: string) {
-    return this.query("pruneEvents", (ctx) => pruneEvents(ctx, now));
+    return this.query("pruneEvents", (ctx) => events.pruneEvents(ctx, now));
   }
 
   acquireRateLimit(key: string, count: number, windowMs: number, now: string) {
@@ -173,27 +137,23 @@ export class SqlRunStore implements Store, DashboardReader {
   }
 
   createRun(run: RunRecord) {
-    return this.write("createRun", (write) => insertRun(write, run));
+    return this.write("createRun", (write) => runs.insertRun(write, run));
   }
 
   ownerStale(run: RunRecord, now: string) {
-    return isStaleRun(this.ctx, run, Date.parse(now));
+    return runs.isStaleRun(this.ctx, run, Date.parse(now));
   }
 
   getRun(id: string) {
-    return this.query("getRun", (ctx) => {
-      const row = readRun(ctx, id);
-
-      return row ? rowToRun(row) : undefined;
-    });
+    return this.query("getRun", (ctx) => runs.readRun(ctx, id));
   }
 
   claim(runId: string, token: string) {
-    return this.ownedWrite("claim", (write) => claimRun(write, runId, token));
+    return this.ownedWrite("claim", (write) => runs.claimRun(write, runId, token));
   }
 
   wakeRun(runId: string, at: string) {
-    return this.write("wakeRun", (write) => wakeRun(write, runId, at));
+    return this.write("wakeRun", (write) => runs.wakeRun(write, runId, at));
   }
 
   pauseRun(runId: string) {
@@ -216,19 +176,19 @@ export class SqlRunStore implements Store, DashboardReader {
   }
 
   heartbeat(runId: string, token: string) {
-    return this.write("heartbeat", (write) => heartbeatRun(write, runId, token));
+    return this.write("heartbeat", (write) => runs.heartbeatRun(write, runId, token));
   }
 
   release(runId: string, token: string) {
-    return this.ownedWrite("release", (write) => releaseRun(write, runId, token));
+    return this.ownedWrite("release", (write) => runs.releaseRun(write, runId, token));
   }
 
   dueRuns(now: string, limit: number) {
-    return this.query("dueRuns", (ctx) => readDueRuns(ctx, now, limit));
+    return this.snapshot("dueRuns", (ctx) => runs.readDueRuns(ctx, now, limit));
   }
 
   nextWakeAt() {
-    return this.query("nextWakeAt", readNextWakeAt);
+    return this.query("nextWakeAt", runs.readNextWakeAt);
   }
 
   getNodeRun(key: ExecutionKey) {
@@ -251,104 +211,146 @@ export class SqlRunStore implements Store, DashboardReader {
     return this.query("getLogs", (ctx) => readLogs(ctx, runId, after, limit));
   }
 
+  recentLogs(id: string, after: number, limit: number) {
+    return this.query("recentLogs", (ctx) => readLogs(ctx, id, after, limit, "desc"));
+  }
+
   getWaits(runId: string) {
     return this.query("getWaits", (ctx) => readWaits(ctx, runId));
   }
 
-  resolveWait(options: { token: string; payload: Json; at: string }) {
+  resolveWait(options: Parameters<typeof resolveWait>[1]) {
     return this.write("resolveWait", (write) => resolveWait(write, options));
   }
 
+  resolveNamedWait(options: NamedHookSignal) {
+    return this.resolveWait(options);
+  }
+
   putSchedule(schedule: Parameters<Store["putSchedule"]>[0]) {
-    return this.write("putSchedule", (write) => putSchedule(write, schedule));
+    return this.write("putSchedule", (write) => schedules.putSchedule(write, schedule));
   }
 
   setScheduleEnabled(options: Parameters<Store["setScheduleEnabled"]>[0]) {
-    return this.write("setScheduleEnabled", (write) => setScheduleEnabled(write, options));
+    return this.write("setScheduleEnabled", (write) =>
+      schedules.setScheduleEnabled(write, options),
+    );
   }
 
   listSchedules() {
-    return this.query("listSchedules", readSchedules);
+    return this.query("listSchedules", schedules.readSchedules);
+  }
+
+  scheduleViews(workspace?: string) {
+    return this.query("scheduleViews", (ctx) => schedules.readScheduleViews(ctx, workspace));
+  }
+
+  scheduleSummaries(workspace: string) {
+    return this.query("scheduleSummaries", (ctx) =>
+      schedules.readScheduleSummaries(ctx, workspace),
+    );
+  }
+
+  hasSchedule(workspace: string, slug: string) {
+    return this.query("hasSchedule", (ctx) => schedules.hasSchedule(ctx, workspace, slug));
   }
 
   nextScheduleAt() {
-    return this.query("nextScheduleAt", readNextScheduleAt);
+    return this.query("nextScheduleAt", schedules.readNextScheduleAt);
   }
 
   deleteSchedule(workspace: string, slug: string) {
-    return this.write("deleteSchedule", (write) => deleteSchedule(write, { workspace, slug }));
+    return this.write("deleteSchedule", (write) =>
+      schedules.deleteSchedule(write, { workspace, slug }),
+    );
   }
 
   dueSchedules(now: string, limit: number) {
-    return this.query("dueSchedules", (ctx) => readDueSchedules(ctx, now, limit));
+    return this.query("dueSchedules", (ctx) => schedules.readDueSchedules(ctx, now, limit));
   }
 
   fireSchedule(options: Parameters<Store["fireSchedule"]>[0]) {
-    return this.write("fireSchedule", (write) => fireSchedule(write, options));
+    return this.write("fireSchedule", (write) => schedules.fireSchedule(write, options));
   }
 
   skipSchedule(options: Parameters<Store["skipSchedule"]>[0]) {
-    return this.write("skipSchedule", (write) => skipSchedule(write, options));
+    return this.write("skipSchedule", (write) => schedules.skipSchedule(write, options));
   }
 
   failSchedule(options: Parameters<Store["failSchedule"]>[0]) {
-    return this.write("failSchedule", (write) => failSchedule(write, options));
+    return this.write("failSchedule", (write) => schedules.failSchedule(write, options));
   }
 
   scheduleFailures(limit: number) {
-    return this.query("scheduleFailures", (ctx) => readScheduleFailures(ctx, limit));
+    return this.query("scheduleFailures", (ctx) => schedules.readScheduleFailures(ctx, limit));
   }
 
   scheduleOverview() {
-    return this.snapshot("scheduleOverview", readScheduleOverview);
+    return this.snapshot("scheduleOverview", schedules.readScheduleOverview);
   }
 
   dashboardSnapshot(id: string) {
-    return this.snapshot("dashboardSnapshot", (ctx) => readDashboardSnapshot(ctx, id));
+    return this.snapshot("dashboardSnapshot", (ctx) => nodeQueries.readDashboardSnapshot(ctx, id));
+  }
+
+  runSummary(id: string, payload?: RunPageQuery["payload"]) {
+    return this.query("runSummary", (ctx) => nodeQueries.readRunSummary(ctx, id, payload));
+  }
+
+  runOutput(id: string) {
+    return this.query("runOutput", (ctx) => runQueries.readRunOutput(ctx, id));
+  }
+
+  definitionRuns(...args: Parameters<Required<DashboardReader>["definitionRuns"]>) {
+    return this.snapshot("definitionRuns", (ctx) => runQueries.readDefinitionRuns(ctx, ...args));
   }
 
   runReference(id: string) {
-    return this.query("runReference", (ctx) => readRunReference(ctx, id));
+    return this.query("runReference", (ctx) => runQueries.readRunReference(ctx, id));
   }
 
   runningCount() {
-    return this.query("runningCount", readRunningCount);
+    return this.query("runningCount", runs.readRunningCount);
+  }
+
+  recentRuns(query: RunPageQuery) {
+    return this.query("recentRuns", (ctx) => runQueries.recentRuns(ctx, query));
   }
 
   queryRuns(query: RunPageQuery) {
-    return this.query("queryRuns", (ctx) => queryRuns(ctx, query));
+    return this.query("queryRuns", (ctx) => runQueries.queryRuns(ctx, query));
   }
 
   runCountsByDefinition() {
-    return this.query("runCountsByDefinition", readRunCountsByDefinition);
+    return this.query("runCountsByDefinition", runQueries.readRunCountsByDefinition);
   }
 
   pendingHooks(ids: string[], now: string) {
-    return this.query("pendingHooks", (ctx) => readPendingHooks(ctx, ids, now));
+    return this.query("pendingHooks", (ctx) => runQueries.readPendingHooks(ctx, ids, now));
   }
 
   overview(query: OverviewQuery) {
-    return this.query("overview", (ctx) => readOverview(ctx, query));
+    return this.query("overview", (ctx) => runQueries.readOverview(ctx, query));
   }
 
   nodePage(runId: string, query: NodePageQuery) {
-    return this.query("nodePage", (ctx) => readNodePage(ctx, runId, query));
+    return this.query("nodePage", (ctx) => nodeQueries.readNodePage(ctx, runId, query));
   }
 
   scopeCounts(runId: string, parentScope: string) {
-    return this.query("scopeCounts", (ctx) => readScopeCounts(ctx, runId, parentScope));
+    return this.query("scopeCounts", (ctx) => nodeQueries.readScopeCounts(ctx, runId, parentScope));
   }
 
   scopeItems(runId: string, query: ScopeItemsQuery) {
-    return this.query("scopeItems", (ctx) => readScopeItems(ctx, runId, query));
+    return this.query("scopeItems", (ctx) => nodeQueries.readScopeItems(ctx, runId, query));
   }
 
   execution(runId: string, key: string, after = 0) {
-    return this.query("execution", (ctx) => readExecution(ctx, runId, key, after));
+    return this.query("execution", (ctx) => nodeQueries.readExecution(ctx, runId, key, after));
   }
 
   logPage(query: LogPageQuery) {
-    return this.query("logPage", (ctx) => readLogPage(ctx, query));
+    return this.snapshot("logPage", (ctx) => readLogPage(ctx, query));
   }
 
   logDetail(id: number) {
@@ -356,10 +358,10 @@ export class SqlRunStore implements Store, DashboardReader {
   }
 
   eventPage(query: EventPageQuery) {
-    return this.query("eventPage", (ctx) => readEventPage(ctx, query));
+    return this.snapshot("eventPage", (ctx) => readEventPage(ctx, query));
   }
 
   eventDetail(sequence: number) {
-    return this.query("eventDetail", (ctx) => readEvent(ctx, sequence));
+    return this.query("eventDetail", (ctx) => events.readEvent(ctx, sequence));
   }
 }

@@ -1,14 +1,15 @@
 import { expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { decodeBoundary, nodeIdSchema } from "@loopy/contract";
+import { decodeBoundary, encodeBoundary, nodeIdSchema, routes } from "@loopy/contract";
 import { StorageError } from "@loopy/core";
+import { code, loopy } from "@loopy/sdk";
 import { Cause, Effect, Exit } from "effect";
 import { Registry } from "../src/local/registry";
 import { makeLocalService } from "../src/local/service";
 import { makeService, ServiceError } from "../src/service";
 import { makeSqliteRunStore } from "../src/store";
-import { compiledBody } from "./fixtures/compiled";
+import { builtBody, compiledBody } from "./fixtures/compiled";
 import { serveHttp } from "./fixtures/http-server";
 import { qualityTestRoot } from "./fixtures/quality-test-root";
 import { fixtureSecretStore } from "./fixtures/secret-store";
@@ -31,6 +32,42 @@ async function fixture(options: { concurrency?: number } = {}) {
 
   return { root, home, store, service, request, causes };
 }
+
+test("shared bundles upload once and validate every supplied copy before publishing", async () => {
+  const f = await fixture();
+  const step = { module: "./step.ts", in: {}, out: { kind: "value", type: "number" } } as const;
+
+  const graph = loopy("shared", {
+    input: {},
+    run: () => {
+      code("first", step);
+
+      return code("second", step);
+    },
+  });
+
+  const body = await builtBody(graph, { path: join(f.root, "shared.ts"), workspace: f.root });
+  const wire = encodeBoundary(routes.saveRevision.body)(body);
+  const [first, second] = wire.bundles;
+  expect(first?.bytes).toBeString();
+  expect(second).not.toHaveProperty("bytes");
+
+  const save = (bundles: unknown[]) =>
+    f.request("/loopies/shared/definition", {
+      method: "PUT",
+      body: JSON.stringify({ ...wire, bundles }),
+    });
+
+  expect((await save([{ ...first, bytes: undefined }, second])).status).toBe(400);
+  expect((await save([first, { ...second, bytes: "YQ==" }])).status).toBe(400);
+  expect((await f.request("/loopies/shared/definition")).status).toBe(404);
+  const accepted = await save([first, second]);
+  expect(accepted.status).toBe(200);
+  expect(await accepted.json()).toEqual({ revision: body.revision });
+  expect((await Effect.runPromise(f.service.graph("shared"))).graph.nodes).toHaveLength(
+    graph.nodes.length,
+  );
+});
 
 test("HTTP preserves input rejection, durable queued admission and terminal cancellation guards", async () => {
   const f = await fixture();
@@ -103,7 +140,7 @@ test("hook routes resolve once and SSE refuses a cursor inside a commit", async 
         {
           kind: "register_wait",
           executionKey: key,
-          name: "approval",
+          name: "approve/release",
           payload: { kind: "record", fields: { ok: "boolean" } },
           at,
         },
@@ -128,14 +165,14 @@ test("hook routes resolve once and SSE refuses a cursor inside a commit", async 
   const stored = async () =>
     (await Effect.runPromise(f.store.getWaits(run.id))).find((hook) => hook.token === wait.token);
 
-  expect((await resolve(`/runs/${run.id}/hooks/approval`, "invalid")).status).toBe(400);
+  expect((await resolve(`/runs/${run.id}/hooks/approve%2Frelease`, "invalid")).status).toBe(400);
   expect((await resolve(`/hooks/${wait.token}`, "invalid")).status).toBe(400);
   expect((await stored())?.resolvedAt).toBeUndefined();
   const started = Date.now();
   expect((await resolve(`/hooks/${wait.token}`, true)).status).toBe(200);
   expect(Date.parse((await stored())?.resolvedAt ?? "")).toBeGreaterThanOrEqual(started);
   expect((await resolve(`/hooks/${wait.token}`, false)).status).toBe(404);
-  expect((await resolve(`/runs/${run.id}/hooks/approval`, false)).status).toBe(404);
+  expect((await resolve(`/runs/${run.id}/hooks/approve%2Frelease`, false)).status).toBe(404);
 });
 
 test("successful cancellation commits and releases ownership", async () => {

@@ -1,56 +1,38 @@
 import { expect, test } from "bun:test";
-import { type Graph, graphSchema, isRecord, type Json, nodeRunSchema, outputBytes } from "../src";
-import { type EngineState, initialState, step } from "../src/engine";
+import { type Graph, isRecord, type Json, nodeRunSchema, outputBytes } from "../src";
+import { initialState, step } from "../src/engine";
 import { decode } from "./fixtures/decode";
-import { at, dispatches, failed, start } from "./fixtures/engine-control";
-import { approveDemoGraph, commandGraph } from "./fixtures/graphs";
+import { at, completed, dispatches, failed, onlyDispatch, start } from "./fixtures/engine-control";
+import { approveDemoGraph, commandGraph, mapGraph, nodeOf } from "./fixtures/graphs";
 
 function codeGraph(): Graph {
   const graph = structuredClone(approveDemoGraph);
-  const node = graph.nodes[0];
-
-  if (node?.kind !== "code") {
-    throw new Error("Expected code fixture.");
-  }
-
+  const node = nodeOf(graph, "code");
   node.module.bundleHash = "a".repeat(64);
-  graph.nodes = [node];
-  graph.edges = [];
-  graph.outputs = null;
 
-  return graph;
+  return { ...graph, nodes: [node], edges: [], outputs: null };
 }
 
-function succeed(graph: Graph, state: EngineState, attempt = 1) {
-  const run = state.nodeRuns[0];
+function succeed(graph: Graph, turn: ReturnType<typeof start>) {
+  const { executionKey, attempt } = onlyDispatch(turn);
 
-  if (!run) {
-    throw new Error("Expected captured execution.");
-  }
-
-  return step(graph, state, {
-    kind: "execution_completed",
-    executionKey: run.key,
-    attempt,
-    at,
-    result: { kind: "succeeded", output: { words: 1 }, logs: [] },
-  });
+  return step(graph, turn.state, completed(executionKey, attempt, { words: 1 }));
 }
 
 test("code records resolved inputs before dispatch and keeps its own snapshot", () => {
   const graph = codeGraph();
   const input = { subject: { nested: ["first"] }, unused: "not passed to code" };
   const result = start(graph, input);
-  const [dispatch] = dispatches(result.effects);
+  const dispatch = onlyDispatch(result);
   const recorded = result.state.nodeRuns[0];
 
-  if (!recorded || dispatch?.spec.kind !== "code") {
+  if (!recorded || dispatch.spec.kind !== "code") {
     throw new Error("Expected captured code dispatch.");
   }
 
-  expect(dispatch?.spec).toMatchObject({ kind: "code", input: { subject: input.subject } });
-  expect(recorded?.inputView).toEqual({ state: "available", value: { subject: input.subject } });
-  expect(decode(nodeRunSchema)(recorded).inputView).toEqual(recorded?.inputView);
+  expect(dispatch.spec).toMatchObject({ kind: "code", input: { subject: input.subject } });
+  expect(recorded.inputView).toEqual({ state: "available", value: { subject: input.subject } });
+  expect(decode(nodeRunSchema)(recorded).inputView).toEqual(recorded.inputView);
   expect(result.effects[0]).toEqual({ kind: "write_node_run", nodeRun: recorded });
   expect(result.effects[1]).toBe(dispatch);
 
@@ -63,73 +45,28 @@ test("code records resolved inputs before dispatch and keeps its own snapshot", 
   Object.assign(subject, { nested: ["executor mutation"] });
   expect(input.subject).toEqual({ nested: ["first"] });
   dispatch.spec.input.subject = "executor mutation";
-  expect(recorded?.inputView).toEqual({ state: "available", value: { subject: input.subject } });
-  const done = succeed(graph, result.state);
+  expect(recorded.inputView).toEqual({ state: "available", value: { subject: input.subject } });
+  const done = succeed(graph, result);
   expect(done.state.nodeRuns[0]).toMatchObject({
     status: "succeeded",
     receipt: "finished",
-    inputView: recorded?.inputView,
+    inputView: recorded.inputView,
   });
   expect(dispatches(done.effects)).toEqual([]);
 });
 
 test("map iterations capture their own resolved item and index", () => {
-  // The builder's graph for map(input.items, (item, index) => code("item", { in: { item, index } })).
-  const graph = decode(graphSchema)({
-    version: 1,
-    meta: approveDemoGraph.meta,
-    name: "iteration-input",
-    input: { items: "string[]" },
-    entry: "0:map",
-    outputs: { ref: "3:join", path: [] },
-    nodes: [
-      {
-        id: "0:map",
-        kind: "map",
-        label: null,
-        scope: null,
-        over: { ref: "input", path: ["items"] },
-        body: "1:item",
-        item: "0:map:item",
-        index: "0:map:index",
-        concurrency: 2,
-        onError: "fail",
-      },
-      {
-        id: "1:item",
-        kind: "code",
-        label: "item",
-        scope: "0:map",
-        in: { item: { ref: "0:map:item", path: [] }, index: { ref: "0:map:index", path: [] } },
-        out: { kind: "value", type: "string" },
-        module: { path: "./item.ts", bundleHash: "a".repeat(64) },
-        rateLimit: null,
-        retry: { attempts: 3, retryOnExit: false },
-        timeout: null,
-      },
-      {
-        id: "2:join",
-        kind: "join",
-        label: null,
-        scope: "0:map",
-        result: { kind: "value", value: { ref: "1:item", path: [] } },
-      },
-      {
-        id: "3:join",
-        kind: "join",
-        label: null,
-        scope: null,
-        result: { kind: "value", value: { ref: "0:map", path: [] } },
-      },
-    ],
-    edges: [
-      { from: "0:map", to: "3:join", kind: "next" },
-      { from: "1:item", to: "2:join", kind: "next" },
-      { from: "2:join", to: "0:map", kind: "join" },
-    ],
-  });
+  const graph = structuredClone(mapGraph);
+  const map = nodeOf(graph, "map");
+  const code = nodeOf(codeGraph(), "code");
+  map.concurrency = 2;
+  code.id = map.body;
+  code.scope = map.id;
+  code.in = { item: { ref: map.item, path: [] }, index: { ref: map.index, path: [] } };
+  graph.nodes = [map, code, nodeOf(graph, "join")];
 
-  const result = start(graph, { items: ["first", "second"] });
+  const input = { items: ["first", "second", "queued"] };
+  const result = start(graph, input);
   expect(dispatches(result.effects).map((dispatch) => dispatch.spec)).toMatchObject([
     { input: { item: "first", index: 0 } },
     { input: { item: "second", index: 1 } },
@@ -143,16 +80,16 @@ test("map iterations capture their own resolved item and index", () => {
     { scope: [0], inputView: { state: "available", value: { item: "first", index: 0 } } },
     { scope: [1], inputView: { state: "available", value: { item: "second", index: 1 } } },
   ]);
+
+  const reversed = initialState("run", input, [...result.state.nodeRuns].reverse());
+  const replay = step(graph, reversed, { kind: "run_started", at });
+  expect(dispatches(replay.effects)).toEqual(dispatches(result.effects));
 });
 
 test("each retry captures the actual resolved input and retains failure metadata", () => {
   const graph = codeGraph();
   const first = start(graph, { subject: "first" });
-  const [dispatch] = dispatches(first.effects);
-
-  if (!dispatch) {
-    throw new Error("Expected code dispatch.");
-  }
+  const dispatch = onlyDispatch(first);
 
   const retrying = failed(graph, first.state, dispatch.executionKey);
   expect(retrying.state.nodeRuns[0]?.inputView).toEqual({
@@ -169,12 +106,12 @@ test("each retry captures the actual resolved input and retains failure metadata
     },
   );
 
-  expect(dispatches(retried.effects)[0]?.spec).toMatchObject({ input: { subject: "second" } });
+  expect(onlyDispatch(retried).spec).toMatchObject({ input: { subject: "second" } });
   expect(retried.state.nodeRuns[0]).toMatchObject({
     attempt: 2,
     inputView: { state: "available", value: { subject: "second" } },
   });
-  expect(succeed(graph, retried.state, 2).state.nodeRuns[0]?.inputView).toEqual(
+  expect(succeed(graph, retried).state.nodeRuns[0]?.inputView).toEqual(
     retried.state.nodeRuns[0]?.inputView,
   );
 
@@ -208,8 +145,8 @@ test("input cap counts UTF-8 JSON bytes and stores no partial value above 16 KiB
     state: "truncated",
     bytes: 16 * 1024 + 4,
   });
-  expect(dispatches(captured.effects)[0]?.spec).toMatchObject({ input: oversized });
-  expect(succeed(graph, captured.state).state.nodeRuns[0]?.inputView).toEqual({
+  expect(onlyDispatch(captured).spec).toMatchObject({ input: oversized });
+  expect(succeed(graph, captured).state.nodeRuns[0]?.inputView).toEqual({
     state: "truncated",
     bytes: outputBytes(oversized),
   });
@@ -218,15 +155,11 @@ test("input cap counts UTF-8 JSON bytes and stores no partial value above 16 KiB
 test("redispatch and rate-limit admission preserve metadata and historical omission", () => {
   const graph = codeGraph();
   const first = start(graph, { subject: "saved" });
-  const [dispatch] = dispatches(first.effects);
+  const dispatch = onlyDispatch(first);
   expect(first.state.nodeRuns[0]?.inputView).toEqual({
     state: "available",
     value: { subject: "saved" },
   });
-
-  if (!dispatch) {
-    throw new Error("Expected code dispatch.");
-  }
 
   const resumed = step(graph, initialState("run", { subject: "saved" }, first.state.nodeRuns), {
     kind: "run_started",
@@ -270,13 +203,8 @@ test("redispatch and rate-limit admission preserve metadata and historical omiss
 test("cancel and pre-dispatch validation failures retain the previous attempt input", () => {
   const graph = codeGraph();
   const first = start(graph, { subject: "saved" });
-  expect(first.state.nodeRuns[0]?.inputView).toEqual({
-    state: "available",
-    value: { subject: "saved" },
-  });
-
   const requested = step(graph, first.state, { kind: "cancel_requested", at });
-  const key = first.state.nodeRuns[0]!.key;
+  const key = onlyDispatch(first).executionKey;
 
   const cancelled = step(graph, requested.state, {
     kind: "execution_failed",
@@ -291,7 +219,7 @@ test("cancel and pre-dispatch validation failures retain the previous attempt in
     key,
     status: "cancelled",
     attempt: 1,
-    maxAttempts: first.state.nodeRuns[0]!.maxAttempts,
+    maxAttempts: nodeOf(graph, "code").retry.attempts,
     startedAt: at,
     endedAt: at,
     receipt: "finished",
@@ -317,7 +245,7 @@ test("capture excludes command environment and runtime-declared secrets", () => 
 
   graph.meta.secrets = ["PRIVATE_TOKEN"];
   const command = start(graph);
-  expect(dispatches(command.effects)[0]?.spec).toMatchObject({ env: { PRIVATE_TOKEN: secret } });
+  expect(onlyDispatch(command).spec).toMatchObject({ env: { PRIVATE_TOKEN: secret } });
   expect(command.state.nodeRuns[0]).not.toHaveProperty("inputView");
   expect(JSON.stringify(command.state.nodeRuns)).not.toContain(secret);
 
